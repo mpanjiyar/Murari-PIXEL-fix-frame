@@ -21,7 +21,9 @@ import {
 import {
   OfferPopupConfig,
   DEFAULT_OFFER_POPUP_CONFIG,
-  FestivalThemeType
+  FestivalThemeType,
+  normalizeOfferPopupConfig,
+  normalizePujaOfferText
 } from '../types';
 import { OfferSectionAdminModal } from './OfferSectionAdminModal';
 
@@ -50,17 +52,19 @@ export const DurgaPujaOfferPopup: React.FC<DurgaPujaOfferPopupProps> = ({
   const [mounted, setMounted] = useState(false);
   const [isAdminModalOpen, setIsAdminModalOpen] = useState(false);
 
-  // Initialize config with local storage cache or defaults
+  // Initialize config with normalized local storage cache or defaults
   const [config, setConfig] = useState<OfferPopupConfig>(() => {
     try {
       const cached = localStorage.getItem('mp_offer_popup_config');
       if (cached) {
-        return { ...DEFAULT_OFFER_POPUP_CONFIG, ...JSON.parse(cached) };
+        const normalized = normalizeOfferPopupConfig(JSON.parse(cached));
+        localStorage.setItem('mp_offer_popup_config', JSON.stringify(normalized));
+        return normalized;
       }
     } catch (e) {
       console.warn('Error reading cached offer popup config:', e);
     }
-    return DEFAULT_OFFER_POPUP_CONFIG;
+    return normalizeOfferPopupConfig(DEFAULT_OFFER_POPUP_CONFIG);
   });
 
   // Admin setting option will ONLY show when admin is logged in from main admin page
@@ -80,9 +84,10 @@ export const DurgaPujaOfferPopup: React.FC<DurgaPujaOfferPopupProps> = ({
       if (res.ok) {
         const data = await res.json();
         if (data.success && data.config) {
-          setConfig(prev => ({ ...prev, ...data.config }));
+          const normalized = normalizeOfferPopupConfig(data.config);
+          setConfig(normalized);
           try {
-            localStorage.setItem('mp_offer_popup_config', JSON.stringify(data.config));
+            localStorage.setItem('mp_offer_popup_config', JSON.stringify(normalized));
           } catch {}
         }
       }
@@ -106,11 +111,13 @@ export const DurgaPujaOfferPopup: React.FC<DurgaPujaOfferPopupProps> = ({
         try {
           const payload = JSON.parse(event.data);
           if (payload.eventType === 'POPUP_CONFIG_UPDATED' && payload.config) {
-            setConfig(payload.config);
-            localStorage.setItem('mp_offer_popup_config', JSON.stringify(payload.config));
+            const normalized = normalizeOfferPopupConfig(payload.config);
+            setConfig(normalized);
+            localStorage.setItem('mp_offer_popup_config', JSON.stringify(normalized));
           } else if (payload.eventType === 'INITIAL_STATE' && payload.popupConfig) {
-            setConfig(payload.popupConfig);
-            localStorage.setItem('mp_offer_popup_config', JSON.stringify(payload.popupConfig));
+            const normalized = normalizeOfferPopupConfig(payload.popupConfig);
+            setConfig(normalized);
+            localStorage.setItem('mp_offer_popup_config', JSON.stringify(normalized));
           }
         } catch {}
       };
@@ -125,15 +132,16 @@ export const DurgaPujaOfferPopup: React.FC<DurgaPujaOfferPopupProps> = ({
 
   // Save handler called by Admin Modal
   const handleSaveConfig = async (newConfig: OfferPopupConfig) => {
-    setConfig(newConfig);
+    const normalized = normalizeOfferPopupConfig(newConfig);
+    setConfig(normalized);
     try {
-      localStorage.setItem('mp_offer_popup_config', JSON.stringify(newConfig));
+      localStorage.setItem('mp_offer_popup_config', JSON.stringify(normalized));
     } catch {}
 
     const res = await fetch('/api/reels/admin/popup-config', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(newConfig),
+      body: JSON.stringify(normalized),
     });
 
     if (!res.ok) {
@@ -280,9 +288,9 @@ export const DurgaPujaOfferPopup: React.FC<DurgaPujaOfferPopupProps> = ({
                         />
                       )
                     ) : (
-                      <Sparkles size={13} className={isLight ? 'text-amber-800 fill-amber-700/30 animate-pulse' : 'text-amber-400 fill-amber-400/30 animate-pulse'} />
+                      <Sparkles size={13} className={isLight ? 'text-amber-800 fill-amber-700/30' : 'text-amber-400 fill-amber-400/30'} />
                     )}
-                    <span>{config.badgeText || '🎉 PUJA SPECIAL OFFER'}</span>
+                    <span>{normalizePujaOfferText(config.badgeText, 'PUJA OFFER').toUpperCase()}</span>
                   </div>
 
                   {config.discountBadge && (
@@ -423,7 +431,7 @@ export const DurgaPujaOfferPopup: React.FC<DurgaPujaOfferPopupProps> = ({
                     onClick={handlePrimaryAction}
                     className="flex-1 py-3.5 px-6 rounded-xl sm:rounded-2xl font-mono font-black text-xs sm:text-sm tracking-wider uppercase text-slate-950 bg-gradient-to-r from-amber-400 via-orange-400 to-amber-500 hover:from-amber-300 hover:to-orange-400 active:scale-[0.98] transition-all shadow-[0_4px_20px_rgba(245,158,11,0.35)] flex items-center justify-center gap-2 cursor-pointer"
                   >
-                    <span>{config.primaryButtonText || 'CLAIM PUJA OFFER — ₹199'}</span>
+                    <span>{normalizePujaOfferText(config.primaryButtonText, 'CLAIM PUJA OFFER — ₹199')}</span>
                     <ArrowRight size={16} className="stroke-[3]" />
                   </button>
 
@@ -477,90 +485,99 @@ export const DurgaPujaOfferPopup: React.FC<DurgaPujaOfferPopupProps> = ({
         )}
       </AnimatePresence>
 
-      {/* 2. Floating Reopen Trigger (Shows on all pages when popup is closed) */}
-      <AnimatePresence>
-        {!isOpen && !isCheckoutActive && config.floatingBadgeEnabled !== false && (!onlyShowOnBooking || activeTab === 'contact') && (
-          <motion.div
-            initial={{ opacity: 0, scale: 0.8, y: 15 }}
-            animate={{ opacity: 1, scale: 1, y: 0 }}
-            exit={{ opacity: 0, scale: 0.8, y: 15 }}
-            transition={{ duration: 0.2 }}
-            className="fixed bottom-20 left-4 sm:bottom-6 sm:left-6 z-[90] select-none flex items-center gap-2"
+      {/* 2. Floating Puja Offer Trigger (Optimized, responsive across all devices) */}
+      {!isOpen && !isCheckoutActive && config.floatingBadgeEnabled !== false && (!onlyShowOnBooking || activeTab === 'contact') && (
+        <div className="fixed bottom-[max(1rem,env(safe-area-inset-bottom))] left-3 sm:bottom-6 sm:left-6 z-[90] max-w-[calc(100vw-1.5rem)] sm:max-w-none select-none flex items-center gap-2">
+          {/* Target Button Selected by User: Opens Puja Offer */}
+          <button
+            type="button"
+            onClick={handleReopen}
+            onDoubleClick={(e) => {
+              if (!effectiveIsAdmin) return;
+              e.stopPropagation();
+              setIsAdminModalOpen(true);
+            }}
+            onContextMenu={(e) => {
+              if (!effectiveIsAdmin) return;
+              e.preventDefault();
+              setIsAdminModalOpen(true);
+            }}
+            aria-label="Open Puja Offer"
+            title={effectiveIsAdmin ? 'Open Puja Offer · Double-click for Admin Edit' : 'Open Puja Offer'}
+            className={`group relative flex items-center gap-2.5 min-h-[46px] sm:min-h-[50px] py-2 px-3 sm:py-2.5 sm:px-4 max-w-full rounded-full border shadow-lg transition-transform duration-200 hover:-translate-y-0.5 active:scale-[0.98] cursor-pointer text-left focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-400 focus-visible:ring-offset-2 ${
+              isLight
+                ? 'bg-white hover:bg-amber-50/90 border-amber-400/90 text-slate-900 shadow-amber-900/10 focus-visible:ring-offset-white'
+                : isMono
+                ? 'bg-zinc-950 hover:bg-zinc-900 border-zinc-700 text-white shadow-black/50 focus-visible:ring-offset-black'
+                : 'bg-zinc-950 hover:bg-zinc-900 border-amber-500/50 text-white shadow-black/50 focus-visible:ring-offset-zinc-950'
+            }`}
           >
-            {/* Target Button Selected by User: Reopens Offer */}
+            {/* Compact Emblem or Status Dot */}
+            {config.customLogoUrl ? (
+              <img
+                src={config.customLogoUrl}
+                alt="Puja Offer"
+                className="w-5 h-5 object-contain rounded-sm shrink-0"
+                loading="lazy"
+                decoding="async"
+              />
+            ) : (
+              <span
+                className={`flex h-7 w-7 sm:h-8 sm:w-8 items-center justify-center rounded-full shrink-0 ${
+                  isLight
+                    ? 'bg-amber-100 text-amber-800 border border-amber-300/80'
+                    : 'bg-amber-500/15 text-amber-400 border border-amber-500/30'
+                }`}
+                aria-hidden="true"
+              >
+                <Sparkles size={14} className="stroke-[2.2]" />
+              </span>
+            )}
+
+            <div className="flex flex-col min-w-0 leading-tight">
+              <span
+                className={`text-[11px] sm:text-xs font-mono font-black tracking-wider uppercase truncate ${
+                  isLight ? 'text-amber-900' : 'text-amber-400'
+                }`}
+              >
+                {normalizePujaOfferText(config.floatingBadgeTitle, 'PUJA OFFER').toUpperCase()}
+              </span>
+              <span
+                className={`text-[10.5px] sm:text-[11px] font-mono font-semibold truncate ${
+                  isLight ? 'text-slate-700' : 'text-zinc-300'
+                }`}
+              >
+                {config.floatingBadgeSubtext || `150K+ Reels Pack · ₹${config.offerPrice}`}
+              </span>
+            </div>
+
+            <span
+              className={`ml-0.5 p-1.5 rounded-full shrink-0 transition-transform duration-200 group-hover:translate-x-0.5 ${
+                isLight ? 'bg-amber-100 text-amber-900' : 'bg-amber-500/20 text-amber-400'
+              }`}
+              aria-hidden="true"
+            >
+              <ArrowRight size={13} className="stroke-[2.5]" />
+            </span>
+          </button>
+
+          {/* Quick Admin Customizer Button directly on the floating badge - ONLY visible when admin is logged in from main admin page */}
+          {effectiveIsAdmin && (
             <button
               type="button"
-              onClick={handleReopen}
-              onDoubleClick={(e) => {
-                if (!effectiveIsAdmin) return;
+              onClick={(e) => {
                 e.stopPropagation();
                 setIsAdminModalOpen(true);
               }}
-              onContextMenu={(e) => {
-                if (!effectiveIsAdmin) return;
-                e.preventDefault();
-                setIsAdminModalOpen(true);
-              }}
-              aria-label="Reopen Puja Offer"
-              title={effectiveIsAdmin ? "Reopen Offer · Double-click for Admin Edit" : "Reopen Puja Offer"}
-              className={`group relative flex items-center gap-2.5 py-2.5 px-3.5 sm:py-3 sm:px-4 rounded-full border shadow-xl backdrop-blur-md transition-all duration-300 hover:scale-105 active:scale-95 cursor-pointer text-left ${
-                isLight
-                  ? 'bg-white hover:bg-amber-50/70 border-amber-400 text-slate-900 shadow-amber-500/20'
-                  : 'bg-zinc-950/95 hover:bg-zinc-900 border-amber-500/50 text-white shadow-black/60'
-              }`}
+              className="flex h-10 w-10 items-center justify-center rounded-full shrink-0 bg-zinc-950 hover:bg-[#FF5500] text-amber-300 hover:text-white border border-amber-500/50 shadow-lg cursor-pointer transition-transform duration-200 hover:scale-105 active:scale-95 focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-400"
+              title="Admin Customizer: Edit Puja Offer settings"
+              aria-label="Admin edit Puja Offer section"
             >
-              {/* Glowing Pulse Dot or Custom Logo */}
-              {config.customLogoUrl ? (
-                <img
-                  src={config.customLogoUrl}
-                  alt="Badge Logo"
-                  className="w-4 h-4 object-contain rounded-xs shrink-0"
-                />
-              ) : (
-                <span className="relative flex h-2.5 w-2.5">
-                  <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-amber-400 opacity-75"></span>
-                  <span className="relative inline-flex rounded-full h-2.5 w-2.5 bg-amber-500"></span>
-                </span>
-              )}
-
-              <div className="flex flex-col">
-                <span className={`text-[10px] sm:text-xs font-mono font-black tracking-wider uppercase flex items-center gap-1 ${
-                  isLight ? 'text-amber-900' : 'text-amber-400'
-                }`}>
-                  <span>{config.floatingBadgeTitle || '🎉 PUJA OFFER'}</span>
-                </span>
-                <span className={`text-[9px] sm:text-[10px] font-mono font-bold ${
-                  isLight ? 'text-slate-700' : 'text-zinc-300'
-                }`}>
-                  {config.floatingBadgeSubtext || `150K+ Reels Pack · ₹${config.offerPrice}`}
-                </span>
-              </div>
-
-              <div className={`ml-1 p-1 rounded-full group-hover:translate-x-0.5 transition-transform ${
-                isLight ? 'bg-amber-100 text-amber-900' : 'bg-amber-500/20 text-amber-400'
-              }`}>
-                <ArrowRight size={12} className="stroke-[3]" />
-              </div>
+              <Sliders size={15} className="stroke-[2.5]" />
             </button>
-
-            {/* Quick Admin Customizer Button directly on the floating badge - ONLY visible when admin is logged in from main admin page */}
-            {effectiveIsAdmin && (
-              <button
-                type="button"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  setIsAdminModalOpen(true);
-                }}
-                className="p-2 sm:p-2.5 rounded-full bg-black/85 hover:bg-[#FF5500] text-amber-300 hover:text-white border border-amber-500/50 shadow-lg backdrop-blur-md cursor-pointer transition-all hover:scale-110 active:scale-95"
-                title="Admin Customizer: Change link, text, logo, prices, and categories in this section"
-                aria-label="Admin edit offer section"
-              >
-                <Sliders size={14} className="stroke-[2.5]" />
-              </button>
-            )}
-          </motion.div>
-        )}
-      </AnimatePresence>
+          )}
+        </div>
+      )}
 
       {/* 3. Offer Section Admin Customizer Modal - ONLY opens for authenticated admin */}
       {effectiveIsAdmin && (

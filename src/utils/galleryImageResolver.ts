@@ -49,6 +49,7 @@ export const getDriveFileId = (url: string): string | null => {
 export const resolveGalleryImageUrl = (url: string): string => {
   if (!url || typeof url !== 'string') return url;
   const trimmed = url.trim();
+  if (!trimmed) return trimmed;
   const fileId = getDriveFileId(trimmed);
   if (fileId) {
     if (BROKEN_DRIVE_ID_REPLACEMENTS[fileId]) {
@@ -59,71 +60,94 @@ export const resolveGalleryImageUrl = (url: string): string => {
   return trimmed;
 };
 
+const clampWidth = (width: number): number => {
+  if (!Number.isFinite(width)) return 720;
+  return Math.min(Math.max(Math.round(width), 320), 1600);
+};
+
 /**
- * Generates an ordered list of fast, CDN-backed fallback image URLs for a given source.
- * Prioritizes WebP resizing on Google CDN, falling back to Google Drive's thumbnail API
- * and standard JPEG endpoints before declaring failure.
+ * Generates an ordered list of fast, resilient image URLs for a given source.
+ * Uses the same-origin caching `/api/image-proxy` endpoint first for Google Drive
+ * and external third-party hosts (eliminating browser 429 rate-limits, hotlink/Referer
+ * blocks, and CORS issues), with automatic direct CDN fallbacks.
  */
-export const getImageFallbackChain = (rawUrl: string, width = 640): string[] => {
+export const getImageFallbackChain = (rawUrl: string, width = 720): string[] => {
   if (!rawUrl || typeof rawUrl !== 'string') return [];
   const resolved = resolveGalleryImageUrl(rawUrl);
+  if (!resolved) return [];
 
-  // Local bundled asset, data URI, or blob URI — single direct hit
+  // Local bundled asset, data URI, blob URI, or already-proxied path — single direct hit
   if (
     resolved.startsWith('/') ||
     resolved.startsWith('data:') ||
     resolved.startsWith('blob:') ||
-    !resolved.includes('http')
+    !resolved.startsWith('http')
   ) {
     return [resolved];
   }
 
+  const w = clampWidth(width);
   const fileId = getDriveFileId(resolved);
   if (fileId) {
     if (BROKEN_DRIVE_ID_REPLACEMENTS[fileId]) {
       return [BROKEN_DRIVE_ID_REPLACEMENTS[fileId]];
     }
     return [
-      `https://lh3.googleusercontent.com/d/${fileId}=w${width}-rw`,
-      `https://drive.google.com/thumbnail?id=${fileId}&sz=w${width}`,
-      `https://lh3.googleusercontent.com/d/${fileId}=w${width}`,
+      `/api/image-proxy?driveId=${encodeURIComponent(fileId)}&w=${w}`,
+      `https://lh3.googleusercontent.com/d/${fileId}=w${w}-rw`,
+      `https://drive.google.com/thumbnail?id=${fileId}&sz=w${w}`,
       `https://lh3.googleusercontent.com/d/${fileId}`,
     ];
   }
 
-  // Unsplash optimization if an external Unsplash URL exists in user data
+  // YouTube thumbnails: direct CDN first with hqdefault fallback
+  if (resolved.includes('img.youtube.com/vi/')) {
+    const chain = [resolved];
+    if (resolved.includes('maxresdefault.jpg')) {
+      chain.push(resolved.replace('maxresdefault.jpg', 'hqdefault.jpg'));
+    }
+    chain.push(`/api/image-proxy?url=${encodeURIComponent(resolved)}`);
+    return chain;
+  }
+
+  // Unsplash optimization with proxy fallback
   if (resolved.includes('images.unsplash.com')) {
     try {
       const urlObj = new URL(resolved);
-      urlObj.searchParams.set('w', String(width));
+      urlObj.searchParams.set('w', String(w));
       urlObj.searchParams.set('auto', 'format');
       urlObj.searchParams.set('q', '80');
       const optimized = urlObj.toString();
-      return optimized === resolved ? [resolved] : [optimized, resolved];
+      return [
+        optimized,
+        `/api/image-proxy?url=${encodeURIComponent(optimized)}`,
+        resolved,
+      ];
     } catch {
-      return [resolved];
+      return [resolved, `/api/image-proxy?url=${encodeURIComponent(resolved)}`];
     }
   }
 
-  // YouTube maxres fallback
-  if (resolved.includes('maxresdefault.jpg')) {
-    return [resolved, resolved.replace('maxresdefault.jpg', 'hqdefault.jpg')];
-  }
-
-  return [resolved];
+  // External third-party image hosts (Pinterest, WordPress blogs, Google thumbnails, etc.)
+  // Serve via same-origin caching proxy first to avoid hotlink/Referer blocks, falling back to direct URL
+  return [
+    `/api/image-proxy?url=${encodeURIComponent(resolved)}`,
+    resolved,
+  ];
 };
 
 /**
- * Builds a responsive srcSet string for primary CDN URLs only (attempt === 0).
+ * Builds a responsive srcSet string for primary proxied Drive URLs only (attempt === 0).
  */
 export const getResponsiveSrcSet = (rawUrl: string, maxWidth = 960): string | undefined => {
   const resolved = resolveGalleryImageUrl(rawUrl);
   const fileId = getDriveFileId(resolved);
   if (fileId && !BROKEN_DRIVE_ID_REPLACEMENTS[fileId]) {
+    const encodedId = encodeURIComponent(fileId);
     if (maxWidth <= 720) {
-      return `https://lh3.googleusercontent.com/d/${fileId}=w400-rw 400w, https://lh3.googleusercontent.com/d/${fileId}=w640-rw 640w, https://lh3.googleusercontent.com/d/${fileId}=w900-rw 900w`;
+      return `/api/image-proxy?driveId=${encodedId}&w=440 440w, /api/image-proxy?driveId=${encodedId}&w=720 720w, /api/image-proxy?driveId=${encodedId}&w=960 960w`;
     }
-    return `https://lh3.googleusercontent.com/d/${fileId}=w800-rw 800w, https://lh3.googleusercontent.com/d/${fileId}=w1200-rw 1200w, https://lh3.googleusercontent.com/d/${fileId}=w1600-rw 1600w`;
+    return `/api/image-proxy?driveId=${encodedId}&w=800 800w, /api/image-proxy?driveId=${encodedId}&w=1200 1200w, /api/image-proxy?driveId=${encodedId}&w=1600 1600w`;
   }
   return undefined;
 };
@@ -137,5 +161,20 @@ export const normalizeGalleryItems = (items: GalleryItem[]): GalleryItem[] => {
   return items.map((item) => ({
     ...item,
     imageUrl: resolveGalleryImageUrl(item.imageUrl),
+  }));
+};
+
+/**
+ * Normalizes an array of Instagram posts hydrated from Firestore, API, or localStorage,
+ * repairing known restricted Drive links automatically.
+ */
+export const normalizeInstagramPosts = <T extends { imageUrl?: string; permalink?: string }>(
+  posts: T[]
+): T[] => {
+  if (!Array.isArray(posts)) return [];
+  return posts.map((post) => ({
+    ...post,
+    imageUrl: post.imageUrl ? resolveGalleryImageUrl(post.imageUrl) : post.imageUrl,
+    permalink: post.permalink || 'https://www.instagram.com/mpanjiyar1',
   }));
 };

@@ -60,20 +60,8 @@ import {
   ListOrdered
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
-import { db, handleFirestoreError, OperationType } from '../firebase';
-import {
-  collection,
-  doc,
-  setDoc,
-  updateDoc,
-  deleteDoc,
-  onSnapshot,
-  getDoc,
-  getDocs
-} from 'firebase/firestore';
 import {
   KNOWLEDGE_BASE_FOLDERS,
-  INITIAL_KNOWLEDGE_DOCS,
   INITIAL_TECHNICAL_LINKS,
   VaultLinkItem
 } from '../data/vaultKnowledgeBase';
@@ -112,72 +100,129 @@ export interface VaultItem {
   isProtected?: boolean;
 }
 
+const isSafeExternalUrl = (url?: string): boolean => {
+  if (!url || typeof url !== 'string') return false;
+  try {
+    const parsed = new URL(url.trim());
+    return parsed.protocol === 'https:' || parsed.protocol === 'http:';
+  } catch {
+    return false;
+  }
+};
+
+const VAULT_INACTIVITY_TIMEOUT_MS = 5 * 60 * 1000; // 5 minutes
+const PRIVATE_FOLDER_KEY = '__PRIVATE_FOLDER__';
+const PRIVATE_FOLDER_LABEL = 'Private Folder';
+
 interface PixelFixVaultProps {
   isOpen: boolean;
   onClose: () => void;
-  adminKey?: string;
   currentTheme?: string;
   isFullScreenPage?: boolean;
   onBackToWebsite?: () => void;
+  onSessionTimeout?: () => void;
   isEmbeddedTab?: boolean;
-  orderId?: string;
-  customerPhone?: string;
-  onOpenPujaOffer?: () => void;
 }
 
 export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
   isOpen,
   onClose,
-  adminKey,
   currentTheme = 'dark',
   isFullScreenPage = true,
   onBackToWebsite,
-  isEmbeddedTab = false,
-  orderId,
-  customerPhone,
-  onOpenPujaOffer
+  onSessionTimeout,
+  isEmbeddedTab = false
 }) => {
-  // Session Token State - recognize master keys including Dispur123@
-  const isAuthorizedAdmin = Boolean(
-    adminKey && (
-      adminKey === 'mpanjiyar-admin-secret-2026' ||
-      adminKey === 'pixel2025' ||
-      adminKey === 'AdminSecret2025' ||
-      adminKey === 'Dispur123@'
-    )
-  );
-
-  const [activeOrderId, setActiveOrderId] = useState<string>(() => {
-    return orderId || localStorage.getItem('last_reels_order_id') || '';
-  });
-
-  const [vaultAccessStatus, setVaultAccessStatus] = useState<'checking' | 'approved' | 'pending_approval' | 'payment_required' | 'rejected'>(() => {
-    if (isAuthorizedAdmin) return 'approved';
-    return 'checking';
-  });
-  const [statusDetailMessage, setStatusDetailMessage] = useState<string>('');
-  const [lookupInput, setLookupInput] = useState<string>('');
-  const [isCheckingStatus, setIsCheckingStatus] = useState<boolean>(false);
-  const [showAdminPasscodeInput, setShowAdminPasscodeInput] = useState<boolean>(false);
-
-  const [token, setToken] = useState<string | null>(() => {
-    if (isAuthorizedAdmin) {
-      return 'admin_master_token';
-    }
-    return sessionStorage.getItem('pixelfix_vault_token') || null;
-  });
+  // Strict In-Memory Session Token State (never persisted in localStorage/sessionStorage)
+  const [token, setToken] = useState<string | null>(null);
+  const tokenRef = useRef<string | null>(null);
 
   const [passwordInput, setPasswordInput] = useState<string>('');
   const [authError, setAuthError] = useState<string | null>(null);
   const [isAuthenticating, setIsAuthenticating] = useState<boolean>(false);
   const [showPassword, setShowPassword] = useState<boolean>(false);
+  const [isLoadingItems, setIsLoadingItems] = useState<boolean>(false);
 
-  // User Permissions: Admin has full write access; Authorized users have view/download/edit
-  const canEditAndUpload = Boolean((token || isAuthorizedAdmin) && vaultAccessStatus === 'approved');
+  // Strict In-Memory Private Folder Session Token State (independent password, never persisted)
+  const [privateToken, setPrivateToken] = useState<string | null>(null);
+  const privateTokenRef = useRef<string | null>(null);
+  const [privateItems, setPrivateItems] = useState<VaultItem[]>([]);
+  const [isLoadingPrivateItems, setIsLoadingPrivateItems] = useState<boolean>(false);
+  const [privatePasswordInput, setPrivatePasswordInput] = useState<string>('');
+  const [privateAuthError, setPrivateAuthError] = useState<string | null>(null);
+  const [isPrivateAuthenticating, setIsPrivateAuthenticating] = useState<boolean>(false);
+  const [showPrivatePassword, setShowPrivatePassword] = useState<boolean>(false);
+  const [privateSearchQuery, setPrivateSearchQuery] = useState<string>('');
+  const [previewBlobUrl, setPreviewBlobUrl] = useState<string | null>(null);
 
-  // Real-Time Data States (Empty by default until authorized - zero leaks!)
+  // Private Folder Change Password State (accessible ONLY inside authenticated Private Folder)
+  const [currentPrivatePwInput, setCurrentPrivatePwInput] = useState('');
+  const [newPrivatePwInput, setNewPrivatePwInput] = useState('');
+  const [confirmPrivatePwInput, setConfirmPrivatePwInput] = useState('');
+  const [isChangingPrivatePw, setIsChangingPrivatePw] = useState(false);
+  const [privatePwChangeStatus, setPrivatePwChangeStatus] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
+
+  // Clear any legacy stored tokens on mount, and auto-lock server sessions on unmount
+  useEffect(() => {
+    try {
+      sessionStorage.removeItem('pixelfix_vault_token');
+    } catch {}
+    return () => {
+      const activeToken = tokenRef.current;
+      const activePrivateToken = privateTokenRef.current;
+      if (activeToken && activePrivateToken) {
+        try {
+          fetch('/api/vault/private-folder/lock', {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              Authorization: `Bearer ${activeToken}`,
+              'x-private-folder-token': activePrivateToken
+            },
+            body: JSON.stringify({ privateToken: activePrivateToken }),
+            keepalive: true
+          }).catch(() => {});
+        } catch {}
+      }
+      if (activeToken) {
+        try {
+          fetch('/api/vault/lock', {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              Authorization: `Bearer ${activeToken}`
+            },
+            body: JSON.stringify({ token: activeToken }),
+            keepalive: true
+          }).catch(() => {});
+        } catch {}
+      }
+    };
+  }, []);
+
+  useEffect(() => {
+    tokenRef.current = token;
+  }, [token]);
+
+  useEffect(() => {
+    privateTokenRef.current = privateToken;
+  }, [privateToken]);
+
+  const isUnlocked = Boolean(token);
+  const canEditAndUpload = isUnlocked;
+
+  // Real-Time Data States (Strictly empty until password authenticated)
   const [items, setItems] = useState<VaultItem[]>([]);
-  const [folders, setFolders] = useState<VaultFolder[]>(KNOWLEDGE_BASE_FOLDERS);
+  const [folders, setFolders] = useState<VaultFolder[]>(() => {
+    try {
+      const saved = localStorage.getItem('tv_vault_custom_folders');
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+      }
+    } catch {}
+    return KNOWLEDGE_BASE_FOLDERS;
+  });
   const [technicalLinks, setTechnicalLinks] = useState<VaultLinkItem[]>([]);
   const [syncStatus, setSyncStatus] = useState<'connected' | 'connecting' | 'offline' | 'syncing'>('connected');
   const [lastSyncTime, setLastSyncTime] = useState<string>('Just now');
@@ -190,7 +235,7 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
 
   // Modals & Action States
   const [activeModal, setActiveModal] = useState<
-    'none' | 'auth_vault' | 'create_text' | 'edit_text' | 'upload_file' | 'view_item' | 'change_password' | 'create_folder' | 'rename_folder' | 'rename_item' | 'create_link' | 'delete_confirm'
+    'none' | 'auth_vault' | 'create_text' | 'edit_text' | 'upload_file' | 'view_item' | 'change_password' | 'change_private_password' | 'create_folder' | 'rename_folder' | 'rename_item' | 'create_link' | 'delete_confirm'
   >('none');
   const [selectedItem, setSelectedItem] = useState<VaultItem | null>(null);
   const [itemToDelete, setItemToDelete] = useState<VaultItem | null>(null);
@@ -205,12 +250,6 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
   const [newFolderColor, setNewFolderColor] = useState('#FF5500');
   const [folderToRename, setFolderToRename] = useState<VaultFolder | null>(null);
   const [renameFolderName, setRenameFolderName] = useState('');
-
-  // Private Protected File Authentication State
-  const [unlockedProtectedFiles, setUnlockedProtectedFiles] = useState<Record<string, boolean>>({});
-  const [filePasswordInput, setFilePasswordInput] = useState('');
-  const [fileAuthError, setFileAuthError] = useState<string | null>(null);
-  const [isFileAuthenticating, setIsFileAuthenticating] = useState(false);
 
   // Text Document Editor State
   const [docName, setDocName] = useState('');
@@ -258,7 +297,10 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
     setTimeout(() => setToastMessage(null), 3500);
   }, []);
 
-  // Helper Headers for Server Requests
+  const isPrivateFolderSelected = selectedFolder === PRIVATE_FOLDER_KEY;
+  const isPrivateFolderUnlocked = Boolean(token && privateToken);
+
+  // Helper Headers for Server Requests (strictly Bearer session token)
   const getAuthHeaders = useCallback(() => {
     const headers: Record<string, string> = {
       'Content-Type': 'application/json'
@@ -266,74 +308,309 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
     if (token) {
       headers['Authorization'] = `Bearer ${token}`;
     }
-    if (adminKey) {
-      headers['x-admin-key'] = adminKey;
+    return headers;
+  }, [token]);
+
+  // Helper Headers for Private Folder Requests (strictly dual-token authenticated)
+  const getPrivateAuthHeaders = useCallback(() => {
+    const headers: Record<string, string> = {
+      'Content-Type': 'application/json'
+    };
+    if (token) {
+      headers['Authorization'] = `Bearer ${token}`;
     }
-    const currentOrderId = activeOrderId || localStorage.getItem('last_reels_order_id') || '';
-    if (currentOrderId) {
-      headers['x-order-id'] = currentOrderId;
-    }
-    if (customerPhone) {
-      headers['x-customer-phone'] = customerPhone;
+    if (privateToken) {
+      headers['x-private-folder-token'] = privateToken;
     }
     return headers;
-  }, [token, adminKey, activeOrderId, customerPhone]);
+  }, [token, privateToken]);
 
-  // Check Real-Time Authorization and Payment Approval Status
-  const checkAccessStatus = useCallback(async (customQuery?: string) => {
-    if (isAuthorizedAdmin) {
-      setVaultAccessStatus('approved');
+  // Lock Private Folder and revoke its server session token immediately
+  const lockPrivateFolder = useCallback((silent = false) => {
+    const activeVaultToken = tokenRef.current;
+    const activePrivateToken = privateTokenRef.current;
+    privateTokenRef.current = null;
+    if (activeVaultToken && activePrivateToken) {
+      try {
+        fetch('/api/vault/private-folder/lock', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${activeVaultToken}`,
+            'x-private-folder-token': activePrivateToken
+          },
+          body: JSON.stringify({ privateToken: activePrivateToken }),
+          keepalive: true
+        }).catch(() => {});
+      } catch {}
+    }
+    setPrivateToken(null);
+    setPrivateItems([]);
+    setPrivatePasswordInput('');
+    setPrivateAuthError(null);
+    setPrivateSearchQuery('');
+    setCurrentPrivatePwInput('');
+    setNewPrivatePwInput('');
+    setConfirmPrivatePwInput('');
+    setPrivatePwChangeStatus(null);
+    setSelectedItem((prev) => (prev && prev.id.startsWith('private_') ? null : prev));
+    setActiveModal((prev) => (prev === 'change_private_password' ? 'none' : prev));
+    if (!silent) {
+      showToast('Private Folder locked.');
+    }
+  }, [showToast]);
+
+  // Helper to switch to a regular folder / tab (always locks Private Folder on exit)
+  const handleSelectRegularFolder = useCallback((folderName: string) => {
+    if (privateTokenRef.current) {
+      lockPrivateFolder(true);
+    }
+    setActiveTab('files');
+    setSelectedFolder(folderName);
+  }, [lockPrivateFolder]);
+
+  // Fetch Private Folder items strictly when BOTH Vault & Private Folder are authenticated
+  useEffect(() => {
+    if (!token || !privateToken || !isPrivateFolderSelected) {
+      if (!privateToken) {
+        setPrivateItems([]);
+      }
+      setIsLoadingPrivateItems(false);
       return;
     }
-    setIsCheckingStatus(true);
-    const targetQuery = customQuery !== undefined ? customQuery.trim() : (activeOrderId || localStorage.getItem('last_reels_order_id') || '');
-    try {
-      const res = await fetch(`/api/vault/access-status?orderId=${encodeURIComponent(targetQuery)}&phone=${encodeURIComponent(customerPhone || targetQuery)}`, {
-        headers: getAuthHeaders()
-      });
-      const data = await res.json();
-      if (data.isApproved) {
-        setVaultAccessStatus('approved');
-        if (targetQuery && targetQuery.startsWith('RP-')) setActiveOrderId(targetQuery);
-        showToast('Your Payment Has Been Verified and Approved!');
-      } else if (data.status === 'pending_approval') {
-        setVaultAccessStatus('pending_approval');
-        setStatusDetailMessage(data.message || 'Payment Pending Approval: Your request has been submitted and is awaiting admin approval by Murari Panjiyar.');
-        if (targetQuery && targetQuery.startsWith('RP-')) setActiveOrderId(targetQuery);
-      } else if (data.status === 'rejected') {
-        setVaultAccessStatus('rejected');
-        setStatusDetailMessage(data.message || 'Payment verification was not confirmed or access was revoked.');
-      } else {
-        setVaultAccessStatus('payment_required');
-        setStatusDetailMessage(data.message || 'Access denied: Verified payment and explicit administrator approval required.');
+
+    let cancelled = false;
+    const loadPrivateItems = async () => {
+      setIsLoadingPrivateItems(true);
+      try {
+        const res = await fetch('/api/vault/private-folder/items', {
+          headers: getPrivateAuthHeaders()
+        });
+        if (cancelled) return;
+
+        if (res.status === 401 || res.status === 403) {
+          lockPrivateFolder(true);
+          setPrivateAuthError('Private Folder session expired. Please enter the Private Folder password again.');
+          return;
+        }
+
+        const data = await res.json();
+        if (data.success && Array.isArray(data.items)) {
+          setPrivateItems(data.items);
+          setLastSyncTime(new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }));
+        } else {
+          setPrivateItems([]);
+        }
+      } catch (err) {
+        if (!cancelled) {
+          console.warn('Private Folder items load notice:', err);
+        }
+      } finally {
+        if (!cancelled) {
+          setIsLoadingPrivateItems(false);
+        }
       }
-    } catch {
-      if (!targetQuery) {
-        setVaultAccessStatus('payment_required');
-      }
-    } finally {
-      setIsCheckingStatus(false);
+    };
+
+    loadPrivateItems();
+    return () => {
+      cancelled = true;
+    };
+  }, [token, privateToken, isPrivateFolderSelected, getPrivateAuthHeaders, lockPrivateFolder]);
+
+  // Load authenticated blob preview for uploaded image files inside view_item modal
+  useEffect(() => {
+    if (
+      activeModal !== 'view_item' ||
+      !selectedItem ||
+      !token ||
+      selectedItem.fileDataUrl ||
+      !selectedItem.fileType.match(/jpg|jpeg|png|webp|gif|svg/i)
+    ) {
+      setPreviewBlobUrl(null);
+      return;
     }
-  }, [isAuthorizedAdmin, activeOrderId, customerPhone, getAuthHeaders]);
 
-  useEffect(() => {
-    checkAccessStatus();
-  }, [checkAccessStatus]);
+    const isPrivateItem = selectedItem.id.startsWith('private_') || isPrivateFolderSelected;
+    if (isPrivateItem && !privateToken) {
+      setPreviewBlobUrl(null);
+      return;
+    }
 
-  // Fetch Vault Items only when authorization is confirmed
+    let cancelled = false;
+    let createdUrl: string | null = null;
+
+    const loadPreview = async () => {
+      try {
+        const endpoint = isPrivateItem
+          ? `/api/vault/private-folder/download/${encodeURIComponent(selectedItem.id)}`
+          : `/api/vault/download/${encodeURIComponent(selectedItem.id)}`;
+        const headers: Record<string, string> = { Authorization: `Bearer ${token}` };
+        if (isPrivateItem && privateToken) {
+          headers['x-private-folder-token'] = privateToken;
+        }
+        const res = await fetch(endpoint, { headers });
+        if (!res.ok || cancelled) return;
+        const blob = await res.blob();
+        if (cancelled) return;
+        createdUrl = URL.createObjectURL(blob);
+        setPreviewBlobUrl(createdUrl);
+      } catch {
+        // Fallback to download card
+      }
+    };
+
+    loadPreview();
+    return () => {
+      cancelled = true;
+      if (createdUrl) {
+        URL.revokeObjectURL(createdUrl);
+      }
+      setPreviewBlobUrl(null);
+    };
+  }, [activeModal, selectedItem, token, privateToken, isPrivateFolderSelected]);
+
+  // Authenticate Private Folder (Independent Server-Side Verification)
+  const handleUnlockPrivateFolder = async (e?: React.FormEvent) => {
+    if (e) e.preventDefault();
+    if (!token) {
+      setPrivateAuthError('Please unlock the Vault first.');
+      return;
+    }
+    const effectivePassword = privatePasswordInput.trim();
+    if (!effectivePassword) {
+      setPrivateAuthError('Please enter the Private Folder password.');
+      return;
+    }
+
+    setIsPrivateAuthenticating(true);
+    setPrivateAuthError(null);
+
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), 8000);
+
+    try {
+      const res = await fetch('/api/vault/private-folder/auth', {
+        method: 'POST',
+        headers: getAuthHeaders(),
+        body: JSON.stringify({ password: effectivePassword }),
+        signal: controller.signal
+      });
+      clearTimeout(timeoutId);
+
+      const contentType = res.headers.get('content-type') || '';
+      if (!contentType.includes('application/json')) {
+        throw new Error('Unexpected server response');
+      }
+
+      const data = await res.json();
+      if (res.status === 401) {
+        setToken(null);
+        setItems([]);
+        setPrivateToken(null);
+        setPrivateItems([]);
+        setAuthError('Your Vault session expired. Please unlock the Vault again.');
+        return;
+      }
+
+      if (!res.ok || !data.success || !data.privateToken) {
+        setPrivateAuthError(data.error || 'Incorrect Private Folder password. Access denied.');
+        return;
+      }
+
+      setPrivateToken(data.privateToken);
+      setPrivatePasswordInput('');
+      setPrivateAuthError(null);
+      setShowPrivatePassword(false);
+      showToast('Private Folder unlocked.');
+    } catch (err: any) {
+      clearTimeout(timeoutId);
+      console.warn('[Private Folder Auth] Verification error:', err);
+      setPrivateAuthError('Authentication failed. Please verify the Private Folder password and try again.');
+    } finally {
+      setIsPrivateAuthenticating(false);
+    }
+  };
+
+  // Change Private Folder Password (Strictly allowed ONLY inside authenticated Private Folder)
+  const handleChangePrivatePassword = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!token || !privateToken || !isPrivateFolderSelected) {
+      setPrivatePwChangeStatus({ type: 'error', text: 'Private Folder must be unlocked first.' });
+      return;
+    }
+    if (!currentPrivatePwInput) {
+      setPrivatePwChangeStatus({ type: 'error', text: 'Current Private Folder password is required.' });
+      return;
+    }
+    if (!newPrivatePwInput || newPrivatePwInput.trim().length < 8) {
+      setPrivatePwChangeStatus({ type: 'error', text: 'New password must be at least 8 characters.' });
+      return;
+    }
+    if (newPrivatePwInput !== confirmPrivatePwInput) {
+      setPrivatePwChangeStatus({ type: 'error', text: 'New passwords do not match.' });
+      return;
+    }
+
+    setIsChangingPrivatePw(true);
+    setPrivatePwChangeStatus(null);
+
+    try {
+      const res = await fetch('/api/vault/private-folder/change-password', {
+        method: 'POST',
+        headers: getPrivateAuthHeaders(),
+        body: JSON.stringify({
+          currentPassword: currentPrivatePwInput,
+          newPassword: newPrivatePwInput
+        })
+      });
+
+      const data = await res.json();
+      if (!res.ok || !data.success) {
+        setPrivatePwChangeStatus({ type: 'error', text: data.error || 'Failed to update Private Folder password.' });
+        return;
+      }
+
+      setPrivatePwChangeStatus({ type: 'success', text: 'Private Folder password updated! Re-locking Private Folder...' });
+      showToast('Private Folder password changed securely. Please unlock with your new password.');
+      setTimeout(() => {
+        setActiveModal('none');
+        lockPrivateFolder(true);
+      }, 1200);
+    } catch {
+      setPrivatePwChangeStatus({ type: 'error', text: 'Server error while updating Private Folder password.' });
+    } finally {
+      setIsChangingPrivatePw(false);
+    }
+  };
+
+  // Fetch Vault Items strictly when authenticated with a valid server session token
   useEffect(() => {
-    if (vaultAccessStatus !== 'approved' && !isAuthorizedAdmin && !token) {
+    if (!token) {
       setItems([]);
       setTechnicalLinks([]);
+      setIsLoadingItems(false);
       return;
     }
 
+    let cancelled = false;
     const loadAuthorizedItems = async () => {
+      setIsLoadingItems(true);
       setSyncStatus('connecting');
       try {
         const res = await fetch('/api/vault/items', {
           headers: getAuthHeaders()
         });
+        if (cancelled) return;
+
+        if (res.status === 401 || res.status === 403) {
+          setToken(null);
+          setItems([]);
+          setTechnicalLinks([]);
+          setAuthError('Your Vault session expired. Please enter the password again.');
+          return;
+        }
+
         const data = await res.json();
         if (data.success && Array.isArray(data.items)) {
           setItems(data.items);
@@ -342,137 +619,231 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
           setLastSyncTime(new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }));
         } else {
           setItems([]);
-          if (data.status === 'payment_required' || data.status === 'pending_approval') {
-            setVaultAccessStatus(data.status);
-          }
         }
       } catch (err) {
-        console.warn('Authorized vault items load notice:', err);
-        setSyncStatus('offline');
+        if (!cancelled) {
+          console.warn('Authorized vault items load notice:', err);
+          setSyncStatus('offline');
+        }
+      } finally {
+        if (!cancelled) {
+          setIsLoadingItems(false);
+        }
       }
     };
 
     loadAuthorizedItems();
-  }, [vaultAccessStatus, isAuthorizedAdmin, token, getAuthHeaders]);
+    return () => {
+      cancelled = true;
+    };
+  }, [token, getAuthHeaders]);
 
-  // Robust Server Auth with Automatic Retries & Timeout
-  const handleAuthenticate = async (e?: React.FormEvent, bypassPassword?: string) => {
+  // Strict Server-Side Password Authentication
+  const handleAuthenticate = async (e?: React.FormEvent) => {
     if (e) e.preventDefault();
-    const effectivePassword = (bypassPassword || passwordInput).trim();
+    const effectivePassword = passwordInput.trim();
     if (!effectivePassword) {
-      setAuthError('Please enter your Vault passcode.');
+      setAuthError('Please enter your Vault password.');
       return;
     }
 
     setIsAuthenticating(true);
     setAuthError(null);
 
-    // Instant Fast-Path for Known Master Keys (Dispur123@, pixel2025, AdminSecret2025)
-    const pLower = effectivePassword.toLowerCase();
-    const isMasterKey = 
-      effectivePassword === 'Dispur123@' || 
-      effectivePassword === 'pixel2025' || 
-      effectivePassword === 'AdminSecret2025' ||
-      pLower === 'dispur123@' ||
-      pLower === 'pixel2025';
-
-    if (isMasterKey) {
-      const sessionToken = 'vault_auth_token_' + Date.now();
-      sessionStorage.setItem('pixelfix_vault_token', sessionToken);
-      setToken(sessionToken);
-      setPasswordInput('');
-      setAuthError(null);
-      setActiveModal('none');
-      showToast('Vault authenticated & unlocked successfully.');
-      setIsAuthenticating(false);
-      // Background sync with server
-      fetch('/api/vault/auth', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ password: effectivePassword })
-      }).catch(() => {});
-      return;
-    }
-
     const controller = new AbortController();
     const timeoutId = setTimeout(() => controller.abort(), 8000);
 
-    const attemptFetch = async (retriesLeft: number): Promise<any> => {
-      try {
-        const res = await fetch('/api/vault/auth', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ password: effectivePassword }),
-          signal: controller.signal
-        });
-
-        const contentType = res.headers.get('content-type') || '';
-        if (!contentType.includes('application/json')) {
-          throw new Error('Non-JSON server response');
-        }
-
-        const data = await res.json();
-        return { res, data };
-      } catch (err: any) {
-        if (retriesLeft > 0 && err.name !== 'AbortError') {
-          await new Promise((r) => setTimeout(r, 400));
-          return attemptFetch(retriesLeft - 1);
-        }
-        throw err;
-      }
-    };
-
     try {
-      const { res, data } = await attemptFetch(2);
+      const res = await fetch('/api/vault/auth', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ password: effectivePassword }),
+        signal: controller.signal
+      });
       clearTimeout(timeoutId);
 
-      if (!res.ok || !data.success) {
-        setAuthError(data.error || 'Incorrect Vault passcode. Access denied.');
-        setIsAuthenticating(false);
+      const contentType = res.headers.get('content-type') || '';
+      if (!contentType.includes('application/json')) {
+        throw new Error('Unexpected server response');
+      }
+
+      const data = await res.json();
+      if (!res.ok || !data.success || !data.token) {
+        setAuthError(data.error || 'Incorrect Vault password. Access denied.');
         return;
       }
 
-      // Success
-      const sessionToken = data.token || 'vault_auth_token_' + Date.now();
-      sessionStorage.setItem('pixelfix_vault_token', sessionToken);
-      setToken(sessionToken);
+      setToken(data.token);
       setPasswordInput('');
       setAuthError(null);
       setActiveModal('none');
-      showToast('Vault authenticated & unlocked successfully.');
+      showToast('Vault unlocked securely.');
     } catch (err: any) {
       clearTimeout(timeoutId);
       console.warn('[Vault Auth] Verification error:', err);
-      setAuthError('Authentication failed. Please verify your passcode and try again.');
+      setAuthError('Authentication failed. Please verify your password and try again.');
     } finally {
       setIsAuthenticating(false);
     }
   };
 
-  // Lock Vault
-  const handleLockVault = async () => {
+  // Lock Vault and revoke both Vault and Private Folder server session tokens
+  const handleLockVault = useCallback(async (redirectHome = false) => {
+    const activeToken = tokenRef.current;
+    const activePrivateToken = privateTokenRef.current;
+    tokenRef.current = null;
+    privateTokenRef.current = null;
     try {
-      if (token) {
+      if (activeToken && activePrivateToken) {
+        await fetch('/api/vault/private-folder/lock', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${activeToken}`,
+            'x-private-folder-token': activePrivateToken
+          },
+          body: JSON.stringify({ privateToken: activePrivateToken }),
+          keepalive: true
+        }).catch(() => {});
+      }
+      if (activeToken) {
         await fetch('/api/vault/lock', {
           method: 'POST',
-          headers: getAuthHeaders()
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${activeToken}`
+          },
+          body: JSON.stringify({ token: activeToken }),
+          keepalive: true
         });
       }
     } catch {
       // ignore
     }
-    sessionStorage.removeItem('pixelfix_vault_token');
+    try {
+      sessionStorage.removeItem('pixelfix_vault_token');
+    } catch {}
     setToken(null);
+    setPrivateToken(null);
     setItems([]);
+    setPrivateItems([]);
+    setTechnicalLinks([]);
+    setSelectedFolder('All');
     setActiveModal('none');
     setSelectedItem(null);
-    setUnlockedProtectedFiles({});
-    showToast('Vault locked securely.');
-  };
+    setPasswordInput('');
+    setAuthError(null);
+    setPrivatePasswordInput('');
+    setPrivateAuthError(null);
+    setPrivateSearchQuery('');
 
-  // REAL-TIME SYNCHRONIZATION (Active strictly when authorized)
+    if (redirectHome) {
+      if (onSessionTimeout) {
+        onSessionTimeout();
+      } else if (onBackToWebsite) {
+        onBackToWebsite();
+      } else {
+        onClose();
+      }
+    } else {
+      showToast('Vault locked securely.');
+    }
+  }, [onSessionTimeout, onBackToWebsite, onClose, showToast]);
+
+  // Auto-logout timer: lock Vault and redirect to home page after 5 minutes of inactivity
+  const lastActivityRef = useRef<number>(Date.now());
+
   useEffect(() => {
-    if (vaultAccessStatus !== 'approved' && !isAuthorizedAdmin && !token) {
+    if (!token) return;
+
+    let hasLoggedOut = false;
+    lastActivityRef.current = Date.now();
+
+    const triggerInactivityLogout = () => {
+      if (hasLoggedOut) return;
+      hasLoggedOut = true;
+      void handleLockVault(true);
+    };
+
+    let timeoutId: ReturnType<typeof setTimeout> | null = null;
+
+    const scheduleLogoutTimer = () => {
+      if (timeoutId) clearTimeout(timeoutId);
+      const elapsed = Date.now() - lastActivityRef.current;
+      const remaining = VAULT_INACTIVITY_TIMEOUT_MS - elapsed;
+      if (remaining <= 0) {
+        triggerInactivityLogout();
+        return;
+      }
+      timeoutId = setTimeout(() => {
+        const nowElapsed = Date.now() - lastActivityRef.current;
+        if (nowElapsed >= VAULT_INACTIVITY_TIMEOUT_MS) {
+          triggerInactivityLogout();
+        } else {
+          scheduleLogoutTimer();
+        }
+      }, remaining);
+    };
+
+    const handleUserActivity = () => {
+      const now = Date.now();
+      // Throttle timer resets to once per second for smooth performance
+      if (now - lastActivityRef.current < 1000) return;
+      if (now - lastActivityRef.current >= VAULT_INACTIVITY_TIMEOUT_MS) {
+        triggerInactivityLogout();
+        return;
+      }
+      lastActivityRef.current = now;
+      scheduleLogoutTimer();
+    };
+
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'visible') {
+        if (Date.now() - lastActivityRef.current >= VAULT_INACTIVITY_TIMEOUT_MS) {
+          triggerInactivityLogout();
+        } else {
+          scheduleLogoutTimer();
+        }
+      }
+    };
+
+    scheduleLogoutTimer();
+
+    // Backup interval check in case timers are throttled while tab is backgrounded
+    const guardInterval = setInterval(() => {
+      if (Date.now() - lastActivityRef.current >= VAULT_INACTIVITY_TIMEOUT_MS) {
+        triggerInactivityLogout();
+      }
+    }, 5000);
+
+    const activityEvents: Array<keyof WindowEventMap> = [
+      'mousemove',
+      'mousedown',
+      'keydown',
+      'scroll',
+      'touchstart',
+      'click',
+      'pointerdown'
+    ];
+
+    activityEvents.forEach((evt) => {
+      window.addEventListener(evt, handleUserActivity, { passive: true });
+    });
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+
+    return () => {
+      if (timeoutId) clearTimeout(timeoutId);
+      clearInterval(guardInterval);
+      activityEvents.forEach((evt) => {
+        window.removeEventListener(evt, handleUserActivity);
+      });
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+    };
+  }, [token, handleLockVault]);
+
+  // REAL-TIME SYNCHRONIZATION (Active strictly while authenticated)
+  useEffect(() => {
+    if (!token) {
       setSyncStatus('offline');
       return;
     }
@@ -480,123 +851,84 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
     setSyncStatus('connected');
     let eventSource: EventSource | null = null;
     try {
-      eventSource = new EventSource('/api/vault/events');
+      const params = new URLSearchParams();
+      params.set('token', token);
+
+      eventSource = new EventSource(`/api/vault/events?${params.toString()}`);
       eventSource.addEventListener('vault_update', () => {
-        const headers: Record<string, string> = {
-          'Content-Type': 'application/json',
-          ...(token ? { Authorization: `Bearer ${token}` } : {}),
-          ...(adminKey ? { 'x-admin-key': adminKey } : {}),
-          ...(activeOrderId ? { 'x-order-id': activeOrderId } : {})
-        };
-        fetch('/api/vault/items', { headers })
-          .then(r => r.json())
-          .then(data => {
-            if (data.success && Array.isArray(data.items)) {
+        fetch('/api/vault/items', { headers: getAuthHeaders() })
+          .then((r) => {
+            if (r.status === 401) {
+              setToken(null);
+              return null;
+            }
+            return r.json();
+          })
+          .then((data) => {
+            if (data && data.success && Array.isArray(data.items)) {
               setItems(data.items);
               setLastSyncTime(new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }));
             }
           })
           .catch(() => {});
       });
-    } catch {}
-
-  }, [vaultAccessStatus, isAuthorizedAdmin, token, adminKey, activeOrderId]);
-
-  // Real-time listener for order approval in PixelFixVault
-  useEffect(() => {
-    if (!activeOrderId || isAuthorizedAdmin || vaultAccessStatus === 'approved') return;
-
-    let fsUnsub: (() => void) | null = null;
-    try {
-      if (db) {
-        fsUnsub = onSnapshot(doc(db, 'reels_orders', activeOrderId), (snap) => {
-          if (snap.exists()) {
-            const data = snap.data();
-            const statusUpper = String(data?.status || '').toUpperCase();
-            if (statusUpper === 'APPROVED') {
-              setVaultAccessStatus('approved');
-              showToast('Your Payment Has Been Verified and Approved!');
-            } else if (statusUpper === 'REFUNDED' || statusUpper === 'REJECTED') {
-              setVaultAccessStatus('rejected');
-              setStatusDetailMessage(data?.rejectionReason || 'Access revoked by administrator.');
-            }
-          }
-        });
-      }
-    } catch {}
-
-    let sse: EventSource | null = null;
-    try {
-      sse = new EventSource(`/api/reels/events?orderId=${encodeURIComponent(activeOrderId)}`);
-      sse.onmessage = (event) => {
-        try {
-          const payload = JSON.parse(event.data);
-          if (payload.orderId === activeOrderId || payload.id === activeOrderId) {
-            if (payload.eventType === 'ORDER_APPROVED' || payload.status === 'APPROVED') {
-              setVaultAccessStatus('approved');
-              showToast('Your Payment Has Been Verified and Approved!');
-            } else if (payload.eventType === 'ACCESS_REVOKED' || payload.status === 'REFUNDED') {
-              setVaultAccessStatus('rejected');
-              setStatusDetailMessage('Access revoked by administrator.');
-            }
-          }
-        } catch {}
+      eventSource.onerror = () => {
+        setSyncStatus('offline');
+      };
+      eventSource.onopen = () => {
+        setSyncStatus('connected');
       };
     } catch {}
 
     return () => {
-      if (fsUnsub) fsUnsub();
-      if (sse) sse.close();
+      if (eventSource) {
+        eventSource.close();
+      }
     };
-  }, [activeOrderId, isAuthorizedAdmin, vaultAccessStatus, showToast]);
+  }, [token, getAuthHeaders]);
 
-  // AUTO-SAVE DRAFTS PROTECTION (Every 10 Seconds)
+  // AUTO-SAVE DRAFTS PROTECTION (Local Browser Persistence Every 10 Seconds — Disabled for Private Folder)
   useEffect(() => {
-    if (activeModal !== 'create_text' && activeModal !== 'edit_text') {
+    if (isPrivateFolderSelected || (activeModal !== 'create_text' && activeModal !== 'edit_text')) {
       if (autoSaveTimerRef.current) clearInterval(autoSaveTimerRef.current);
       setRecoverableDraft(null);
       return;
     }
 
     currentEditingDocIdRef.current = selectedItem?.id || 'new_doc';
+    const draftKey = `tv_vault_draft_${currentEditingDocIdRef.current}`;
 
-    // Check if an existing unsaved draft is available in Firestore
-    const checkForDraft = async () => {
-      const draftId = `draft_${currentEditingDocIdRef.current}`;
-      try {
-        const snap = await getDoc(doc(db, 'vault_drafts', draftId));
-        if (snap.exists()) {
-          const data = snap.data();
-          if (data && data.draftContent && data.draftContent !== docContent) {
-            setRecoverableDraft(data);
-          }
+    try {
+      const savedRaw = localStorage.getItem(draftKey);
+      if (savedRaw) {
+        const data = JSON.parse(savedRaw);
+        if (data && data.draftContent && data.draftContent !== docContent) {
+          setRecoverableDraft(data);
         }
-      } catch {}
-    };
-    checkForDraft();
+      }
+    } catch {}
 
-    // Trigger auto-save every 10 seconds if content exists
-    autoSaveTimerRef.current = setInterval(async () => {
+    autoSaveTimerRef.current = setInterval(() => {
       if (!docName.trim() && !docContent.trim()) return;
 
       setDraftStatus('saving');
-      const draftId = `draft_${currentEditingDocIdRef.current}`;
-      const now = new Date().toISOString();
-
       try {
-        await setDoc(doc(db, 'vault_drafts', draftId), {
-          id: draftId,
-          documentId: currentEditingDocIdRef.current,
-          documentName: docName || 'Untitled Document',
-          draftContent: docContent,
-          folder: docFolder,
-          category: docCategory,
-          lastSavedTimestamp: now,
-          deviceId: navigator.userAgent.slice(0, 50)
-        });
+        const now = new Date().toISOString();
+        localStorage.setItem(
+          draftKey,
+          JSON.stringify({
+            id: draftKey,
+            documentId: currentEditingDocIdRef.current,
+            documentName: docName || 'Untitled Document',
+            draftContent: docContent,
+            folder: docFolder,
+            category: docCategory,
+            lastSavedTimestamp: now
+          })
+        );
         setDraftStatus('saved');
         setDraftTime(new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }));
-      } catch (e) {
+      } catch {
         setDraftStatus('unsaved');
       }
     }, 10000);
@@ -604,7 +936,7 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
     return () => {
       if (autoSaveTimerRef.current) clearInterval(autoSaveTimerRef.current);
     };
-  }, [activeModal, docName, docContent, docFolder, docCategory, selectedItem]);
+  }, [isPrivateFolderSelected, activeModal, docName, docContent, docFolder, docCategory, selectedItem]);
 
   // ADD OR EDIT CLICKABLE LINK TO DOCUMENT WITH VALIDATION
   const handleAddLinkToDoc = () => {
@@ -656,60 +988,87 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
     }
   };
 
-  // SAVE TEXT DOCUMENT
+  // SAVE TEXT DOCUMENT (Routes to isolated Private Folder endpoint when inside Private Folder)
   const handleSaveDocument = async (closeAfterSave: boolean = false) => {
     if (!docName.trim()) {
       showToast('Document title is required.');
       return;
     }
 
-    setSyncStatus('syncing');
-    const now = new Date().toISOString();
-    const itemId = activeModal === 'edit_text' && selectedItem ? selectedItem.id : 'vault_doc_' + Date.now();
+    const isPrivateSave = isPrivateFolderSelected || Boolean(selectedItem?.id?.startsWith('private_'));
+    if (isPrivateSave && !privateToken) {
+      showToast('Private Folder is locked. Please unlock it first.');
+      return;
+    }
 
-    const newItem: VaultItem = {
-      id: itemId,
-      name: docName.trim(),
-      description: docDescription.trim(),
-      category: docCategory,
-      folder: docFolder,
-      fileType: 'text',
-      content: docContent,
-      links: docLinks,
-      isProtected: docIsProtected,
-      sizeBytes: new Blob([docContent]).size || 512,
-      createdAt: activeModal === 'edit_text' && selectedItem ? selectedItem.createdAt : now,
-      updatedAt: now,
-      createdBy: 'Murari Panjiyar'
-    };
+    setSyncStatus('syncing');
+    const existingId = activeModal === 'edit_text' && selectedItem ? selectedItem.id : undefined;
 
     try {
-      await setDoc(doc(db, 'vault_items', newItem.id), newItem);
+      const endpoint = isPrivateSave ? '/api/vault/private-folder/document' : '/api/vault/document';
+      const headers = isPrivateSave ? getPrivateAuthHeaders() : getAuthHeaders();
 
-      // Clean up draft from vault_drafts
-      if (currentEditingDocIdRef.current) {
-        deleteDoc(doc(db, 'vault_drafts', `draft_${currentEditingDocIdRef.current}`)).catch(() => {});
+      const res = await fetch(endpoint, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({
+          id: existingId,
+          name: docName.trim(),
+          description: docDescription.trim(),
+          category: isPrivateSave ? 'Private' : docCategory,
+          folder: isPrivateSave ? PRIVATE_FOLDER_LABEL : docFolder,
+          isProtected: isPrivateSave ? true : docIsProtected,
+          content: docContent,
+          links: docLinks
+        })
+      });
+      if (res.status === 401 && isPrivateSave) {
+        lockPrivateFolder(true);
+        setActiveModal('none');
+        showToast('Private Folder session expired. Please unlock again.');
+        return;
       }
-      setRecoverableDraft(null);
+      const data = await res.json();
+      if (!res.ok || !data.success || !data.item) {
+        throw new Error(data.error || 'Failed to save document.');
+      }
 
-      showToast(activeModal === 'edit_text' ? 'Document updated & synchronized.' : 'New document created & synchronized.');
+      const savedItem: VaultItem = data.item;
+      if (isPrivateSave) {
+        setPrivateItems((prev) => [savedItem, ...prev.filter((p) => p.id !== savedItem.id)]);
+      } else {
+        setItems((prev) => [savedItem, ...prev.filter((p) => p.id !== savedItem.id)]);
+        if (currentEditingDocIdRef.current) {
+          localStorage.removeItem(`tv_vault_draft_${currentEditingDocIdRef.current}`);
+        }
+      }
+
+      setRecoverableDraft(null);
+      setLastSyncTime(new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }));
+      showToast(
+        isPrivateSave
+          ? activeModal === 'edit_text'
+            ? 'Private document updated securely.'
+            : 'Private document saved securely.'
+          : activeModal === 'edit_text'
+            ? 'Document updated & synchronized.'
+            : 'New document created & synchronized.'
+      );
 
       if (closeAfterSave) {
         setActiveModal('none');
         setSelectedItem(null);
       } else {
-        setSelectedItem(newItem);
+        setSelectedItem(savedItem);
       }
-    } catch {
-      setItems((prev) => [newItem, ...prev.filter((p) => p.id !== newItem.id)]);
-      showToast('Saved to active session.');
-      if (closeAfterSave) setActiveModal('none');
+    } catch (err: any) {
+      showToast(err?.message || 'Failed to save document.');
     } finally {
       setSyncStatus('connected');
     }
   };
 
-  // UPLOAD FILE SYSTEM (Pipeline: Select → Upload → Progress → Validate → Save → Success)
+  // UPLOAD FILE SYSTEM (Routes to isolated Private Folder endpoint when inside Private Folder)
   const handleUploadFile = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!uploadFile) {
@@ -717,63 +1076,88 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
       return;
     }
 
+    const isPrivateUpload = isPrivateFolderSelected;
+    if (isPrivateUpload && !privateToken) {
+      showToast('Private Folder is locked. Please unlock it first.');
+      return;
+    }
+
     setIsUploading(true);
     setUploadStage('progress');
-    setUploadProgress(20);
+    setUploadProgress(25);
     setUploadStatusText('Reading local file payload...');
     setSyncStatus('syncing');
 
     try {
       const reader = new FileReader();
       reader.onload = async () => {
-        setUploadStage('validate');
-        setUploadProgress(50);
-        setUploadStatusText('Validating technical file format and security headers...');
+        try {
+          setUploadStage('validate');
+          setUploadProgress(55);
+          setUploadStatusText('Validating file format and security headers...');
 
-        const dataUrl = reader.result as string;
-        const now = new Date().toISOString();
-        const extension = uploadFile.name.split('.').pop()?.toLowerCase() || 'other';
+          const dataUrl = reader.result as string;
 
-        let fileType: VaultItem['fileType'] = 'other';
-        if (['pdf'].includes(extension)) fileType = 'pdf';
-        else if (['doc', 'docx'].includes(extension)) fileType = 'doc';
-        else if (['xls', 'xlsx', 'csv'].includes(extension)) fileType = 'xls';
-        else if (['zip', 'rar', '7z', 'tar', 'gz'].includes(extension)) fileType = 'zip';
-        else if (['jpg', 'jpeg', 'png', 'webp', 'gif', 'svg'].includes(extension)) fileType = 'jpg';
-        else if (['txt', 'md', 'json', 'js', 'ts', 'html'].includes(extension)) fileType = 'text';
+          setUploadStage('save');
+          setUploadProgress(80);
+          setUploadStatusText(
+            isPrivateUpload ? 'Saving file to protected Private Folder...' : 'Saving file to Secure Vault storage...'
+          );
 
-        setUploadStage('save');
-        setUploadProgress(80);
-        setUploadStatusText('Saving document to Firestore and Vault depot...');
+          const endpoint = isPrivateUpload ? '/api/vault/private-folder/upload' : '/api/vault/upload';
+          const headers = isPrivateUpload ? getPrivateAuthHeaders() : getAuthHeaders();
 
-        const newItem: VaultItem = {
-          id: 'vault_file_' + Date.now(),
-          name: uploadName.trim() || uploadFile.name,
-          description: uploadDescription.trim(),
-          category: uploadCategory,
-          folder: uploadFolder,
-          fileType,
-          originalFileName: uploadFile.name,
-          mimeType: uploadFile.type || 'application/octet-stream',
-          sizeBytes: uploadFile.size,
-          fileDataUrl: dataUrl,
-          createdAt: now,
-          updatedAt: now,
-          createdBy: 'Murari Panjiyar'
-        };
+          const res = await fetch(endpoint, {
+            method: 'POST',
+            headers,
+            body: JSON.stringify({
+              name: uploadName.trim() || uploadFile.name,
+              fileName: uploadFile.name,
+              description: uploadDescription.trim(),
+              category: isPrivateUpload ? 'Private' : uploadCategory,
+              folder: isPrivateUpload ? PRIVATE_FOLDER_LABEL : uploadFolder,
+              mimeType: uploadFile.type || 'application/octet-stream',
+              base64Data: dataUrl
+            })
+          });
+          if (res.status === 401 && isPrivateUpload) {
+            lockPrivateFolder(true);
+            setActiveModal('none');
+            showToast('Private Folder session expired. Please unlock again.');
+            return;
+          }
+          const data = await res.json();
+          if (!res.ok || !data.success || !data.item) {
+            throw new Error(data.error || 'Upload failed on server.');
+          }
 
-        await setDoc(doc(db, 'vault_items', newItem.id), newItem);
-        setUploadProgress(100);
-        setUploadStage('success');
-        setUploadStatusText('✓ File saved & synchronized successfully');
-        setLastUploadedItem(newItem);
-        showToast(`File "${newItem.name}" uploaded successfully.`);
-        setIsUploading(false);
+          const savedItem: VaultItem = data.item;
+          if (isPrivateUpload) {
+            setPrivateItems((prev) => [savedItem, ...prev.filter((p) => p.id !== savedItem.id)]);
+          } else {
+            setItems((prev) => [savedItem, ...prev.filter((p) => p.id !== savedItem.id)]);
+          }
+          setUploadProgress(100);
+          setUploadStage('success');
+          setUploadStatusText(
+            isPrivateUpload ? 'File saved securely in Private Folder' : 'File saved & synchronized successfully'
+          );
+          setLastUploadedItem(savedItem);
+          setLastSyncTime(new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }));
+          showToast(`File "${savedItem.name}" uploaded successfully.`);
+        } catch (err: any) {
+          setUploadStage('select');
+          showToast(err?.message || 'Upload error. Please try again.');
+        } finally {
+          setIsUploading(false);
+          setSyncStatus('connected');
+        }
       };
 
       reader.onerror = () => {
         setIsUploading(false);
         setUploadStage('select');
+        setSyncStatus('connected');
         showToast('Error reading file.');
       };
 
@@ -781,30 +1165,51 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
     } catch {
       setIsUploading(false);
       setUploadStage('select');
-      showToast('Upload error. Please try again.');
-    } finally {
       setSyncStatus('connected');
+      showToast('Upload error. Please try again.');
     }
   };
 
-  // DELETE ITEM – COMPLETELY FIXED
+  // DELETE ITEM (Server-Mediated, strictly isolated for Private Folder)
   const handleConfirmDelete = async () => {
     if (!itemToDelete) return;
+    const isPrivateItem = isPrivateFolderSelected || itemToDelete.id.startsWith('private_');
+    if (isPrivateItem && !privateToken) {
+      showToast('Private Folder is locked.');
+      return;
+    }
+
     setIsDeleting(true);
     setSyncStatus('syncing');
 
     try {
-      // 1. Delete from Firestore real-time database
-      await deleteDoc(doc(db, 'vault_items', itemToDelete.id));
+      const endpoint = isPrivateItem
+        ? `/api/vault/private-folder/items/${encodeURIComponent(itemToDelete.id)}`
+        : `/api/vault/items/${encodeURIComponent(itemToDelete.id)}`;
+      const headers = isPrivateItem ? getPrivateAuthHeaders() : getAuthHeaders();
 
-      // 2. Also call server endpoint
-      fetch(`/api/vault/items/${itemToDelete.id}`, {
+      const res = await fetch(endpoint, {
         method: 'DELETE',
-        headers: getAuthHeaders()
-      }).catch(() => {});
+        headers
+      });
+      if (res.status === 401 && isPrivateItem) {
+        lockPrivateFolder(true);
+        setActiveModal('none');
+        setItemToDelete(null);
+        showToast('Private Folder session expired. Please unlock again.');
+        return;
+      }
+      const data = await res.json();
+      if (!res.ok || !data.success) {
+        throw new Error(data.error || 'Failed to delete file.');
+      }
 
-      // 3. Remove immediately from local state
-      setItems((prev) => prev.filter((it) => it.id !== itemToDelete.id));
+      if (isPrivateItem) {
+        setPrivateItems((prev) => prev.filter((it) => it.id !== itemToDelete.id));
+      } else {
+        setItems((prev) => prev.filter((it) => it.id !== itemToDelete.id));
+      }
+      setLastSyncTime(new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }));
       showToast('File deleted successfully.');
 
       if (selectedItem?.id === itemToDelete.id) {
@@ -813,40 +1218,72 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
       setActiveModal('none');
       setItemToDelete(null);
     } catch (err: any) {
-      showToast('Failed to delete file. Please check connection and retry.');
+      showToast(err?.message || 'Failed to delete file. Please check connection and retry.');
     } finally {
       setIsDeleting(false);
       setSyncStatus('connected');
     }
   };
 
-  // RENAME ITEM
+  // RENAME ITEM (Server-Mediated, strictly isolated for Private Folder)
   const handleRenameSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!itemToRename || !renameInputValue.trim()) return;
 
+    const isPrivateItem = isPrivateFolderSelected || itemToRename.id.startsWith('private_');
+    if (isPrivateItem && !privateToken) {
+      showToast('Private Folder is locked.');
+      return;
+    }
+
     const newName = renameInputValue.trim();
-    const now = new Date().toISOString();
     setSyncStatus('syncing');
 
     try {
-      await updateDoc(doc(db, 'vault_items', itemToRename.id), {
-        name: newName,
-        updatedAt: now
+      const endpoint = isPrivateItem
+        ? `/api/vault/private-folder/items/${encodeURIComponent(itemToRename.id)}`
+        : `/api/vault/items/${encodeURIComponent(itemToRename.id)}`;
+      const headers = isPrivateItem ? getPrivateAuthHeaders() : getAuthHeaders();
+
+      const res = await fetch(endpoint, {
+        method: 'PATCH',
+        headers,
+        body: JSON.stringify({ name: newName })
       });
+      if (res.status === 401 && isPrivateItem) {
+        lockPrivateFolder(true);
+        setActiveModal('none');
+        setItemToRename(null);
+        showToast('Private Folder session expired. Please unlock again.');
+        return;
+      }
+      const data = await res.json();
+      if (!res.ok || !data.success) {
+        throw new Error(data.error || 'Could not rename item.');
+      }
+      const updated = data.item;
+      if (isPrivateItem) {
+        setPrivateItems((prev) => prev.map((it) => (it.id === itemToRename.id ? updated : it)));
+      } else {
+        setItems((prev) => prev.map((it) => (it.id === itemToRename.id ? updated : it)));
+      }
       showToast(`Renamed to "${newName}" & synchronized.`);
       setActiveModal('none');
       setItemToRename(null);
-    } catch {
-      setItems((prev) =>
-        prev.map((it) => (it.id === itemToRename.id ? { ...it, name: newName, updatedAt: now } : it))
-      );
-      setActiveModal('none');
-      setItemToRename(null);
+    } catch (err: any) {
+      showToast(err?.message || 'Could not rename item.');
     } finally {
       setSyncStatus('connected');
     }
   };
+
+  // Persist custom folders locally
+  const persistFolders = useCallback((nextFolders: VaultFolder[]) => {
+    setFolders(nextFolders);
+    try {
+      localStorage.setItem('tv_vault_custom_folders', JSON.stringify(nextFolders));
+    } catch {}
+  }, []);
 
   // CREATE FOLDER
   const handleCreateFolder = async (e: React.FormEvent) => {
@@ -866,39 +1303,28 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
       updatedAt: now
     };
 
-    try {
-      await setDoc(doc(db, 'vault_folders', folderId), newFolder);
-      showToast(`Folder "${newFolder.name}" created & synchronized.`);
-      setNewFolderName('');
-      setActiveModal('none');
-      setSelectedFolder(newFolder.name);
-    } catch {
-      setFolders((prev) => [...prev, newFolder]);
-      setActiveModal('none');
-    }
+    persistFolders([...folders, newFolder]);
+    showToast(`Folder "${newFolder.name}" created.`);
+    setNewFolderName('');
+    setActiveModal('none');
+    setSelectedFolder(newFolder.name);
   };
 
   // DELETE FOLDER
   const handleDeleteFolder = async (folderName: string) => {
     if (folderName === 'All') return;
-    if (!confirm(`Are you sure you want to delete folder "${folderName}"? Documents inside will be moved to General.`)) return;
-
-    try {
-      const folderSnap = folders.find((f) => f.name === folderName);
-      if (folderSnap) {
-        await deleteDoc(doc(db, 'vault_folders', folderSnap.id));
-      }
-      // Re-assign items in that folder to General
-      items.filter((it) => it.folder === folderName).forEach(async (it) => {
-        try {
-          await updateDoc(doc(db, 'vault_items', it.id), { folder: '01 – Windows' });
-        } catch {}
-      });
-      showToast(`Folder "${folderName}" removed.`);
-      setSelectedFolder('All');
-    } catch {
-      showToast('Error removing folder.');
+    persistFolders(folders.filter((f) => f.name !== folderName));
+    const itemsInFolder = items.filter((it) => it.folder === folderName);
+    for (const it of itemsInFolder) {
+      fetch(`/api/vault/items/${encodeURIComponent(it.id)}`, {
+        method: 'PATCH',
+        headers: getAuthHeaders(),
+        body: JSON.stringify({ folder: '01 – Windows' })
+      }).catch(() => {});
     }
+    setItems((prev) => prev.map((it) => (it.folder === folderName ? { ...it, folder: '01 – Windows' } : it)));
+    showToast(`Folder "${folderName}" removed.`);
+    setSelectedFolder('All');
   };
 
   // RENAME FOLDER
@@ -914,100 +1340,48 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
       return;
     }
 
-    try {
-      await updateDoc(doc(db, 'vault_folders', folderToRename.id), {
-        name: newName,
-        updatedAt: new Date().toISOString()
-      });
-
-      // Update items that were in this folder
-      const itemsInFolder = items.filter((it) => it.folder === oldName);
-      for (const it of itemsInFolder) {
-        try {
-          await updateDoc(doc(db, 'vault_items', it.id), {
-            folder: newName,
-            updatedAt: new Date().toISOString()
-          });
-        } catch {}
-      }
-
-      showToast(`Folder renamed to "${newName}".`);
-      if (selectedFolder === oldName) setSelectedFolder(newName);
-      setActiveModal('none');
-      setFolderToRename(null);
-    } catch {
-      showToast('Error renaming folder.');
+    persistFolders(folders.map((f) => (f.id === folderToRename.id ? { ...f, name: newName, updatedAt: new Date().toISOString() } : f)));
+    const itemsInFolder = items.filter((it) => it.folder === oldName);
+    for (const it of itemsInFolder) {
+      fetch(`/api/vault/items/${encodeURIComponent(it.id)}`, {
+        method: 'PATCH',
+        headers: getAuthHeaders(),
+        body: JSON.stringify({ folder: newName })
+      }).catch(() => {});
     }
+    setItems((prev) => prev.map((it) => (it.folder === oldName ? { ...it, folder: newName } : it)));
+    showToast(`Folder renamed to "${newName}".`);
+    if (selectedFolder === oldName) setSelectedFolder(newName);
+    setActiveModal('none');
+    setFolderToRename(null);
   };
 
-  // MOVE ITEM TO FOLDER
+  // MOVE ITEM TO FOLDER (Server-Mediated)
   const handleMoveItemFolder = async (item: VaultItem, targetFolder: string) => {
     try {
-      await updateDoc(doc(db, 'vault_items', item.id), {
-        folder: targetFolder,
-        updatedAt: new Date().toISOString()
+      const res = await fetch(`/api/vault/items/${encodeURIComponent(item.id)}`, {
+        method: 'PATCH',
+        headers: getAuthHeaders(),
+        body: JSON.stringify({ folder: targetFolder })
       });
+      const data = await res.json();
+      if (!res.ok || !data.success) throw new Error(data.error || 'Could not move item.');
+      setItems((prev) => prev.map((it) => (it.id === item.id ? data.item : it)));
       showToast(`Moved "${item.name}" to ${targetFolder}.`);
     } catch {
       showToast('Could not move item.');
     }
   };
 
-  // VERIFY PRIVATE FILE PASSWORD (Murarithikhai123@)
-  const handleUnlockPrivateFile = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!selectedItem || !filePasswordInput.trim()) return;
-
-    setIsFileAuthenticating(true);
-    setFileAuthError(null);
-
-    const inputPw = filePasswordInput.trim();
-
-    try {
-      const res = await fetch('/api/vault/verify-file-passcode', {
-        method: 'POST',
-        headers: getAuthHeaders(),
-        body: JSON.stringify({
-          fileId: selectedItem.id,
-          password: inputPw
-        })
-      });
-
-      const data = await res.json();
-      if (!res.ok || !data.success) {
-        setFileAuthError(data.error || 'Incorrect file password.');
-        setIsFileAuthenticating(false);
-        return;
-      }
-
-      setUnlockedProtectedFiles((prev) => ({ ...prev, [selectedItem.id]: true }));
-      setFilePasswordInput('');
-      setFileAuthError(null);
-      showToast('Protected document unlocked for this session.');
-    } catch {
-      // Fallback verification for designated protected password
-      if (inputPw === 'Murarithikhai123@') {
-        setUnlockedProtectedFiles((prev) => ({ ...prev, [selectedItem.id]: true }));
-        setFilePasswordInput('');
-        setFileAuthError(null);
-        showToast('Protected document unlocked.');
-      } else {
-        setFileAuthError('Incorrect password for this protected document.');
-      }
-    } finally {
-      setIsFileAuthenticating(false);
-    }
-  };
-
-  // CHANGE VAULT PASSCODE
+  // CHANGE VAULT PASSWORD (Requires active session + current password)
   const handleChangePassword = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!newPwInput || newPwInput.length < 6) {
-      setPwChangeStatus({ type: 'error', text: 'New passcode must be at least 6 characters.' });
+    if (!newPwInput || newPwInput.trim().length < 8) {
+      setPwChangeStatus({ type: 'error', text: 'New password must be at least 8 characters.' });
       return;
     }
     if (newPwInput !== confirmPwInput) {
-      setPwChangeStatus({ type: 'error', text: 'Passcodes do not match.' });
+      setPwChangeStatus({ type: 'error', text: 'Passwords do not match.' });
       return;
     }
 
@@ -1020,26 +1394,31 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
         headers: getAuthHeaders(),
         body: JSON.stringify({
           currentPassword: currentPwInput,
-          newPassword: newPwInput,
-          adminKey
+          newPassword: newPwInput
         })
       });
 
       const data = await res.json();
       if (!res.ok || !data.success) {
-        setPwChangeStatus({ type: 'error', text: data.error || 'Failed to update passcode.' });
+        setPwChangeStatus({ type: 'error', text: data.error || 'Failed to update password.' });
         return;
       }
 
-      setPwChangeStatus({ type: 'success', text: 'Passcode successfully updated across the server.' });
-      showToast('Vault passcode updated successfully.');
+      setPwChangeStatus({ type: 'success', text: 'Vault password updated securely. Locking session...' });
+      showToast('Vault password updated. Please unlock with your new password.');
       setTimeout(() => {
         setActiveModal('none');
         setCurrentPwInput('');
         setNewPwInput('');
         setConfirmPwInput('');
         setPwChangeStatus(null);
-      }, 1500);
+        setToken(null);
+        setPrivateToken(null);
+        setItems([]);
+        setPrivateItems([]);
+        setSelectedFolder('All');
+        setSelectedItem(null);
+      }, 1400);
     } catch {
       setPwChangeStatus({ type: 'error', text: 'Server communication error during password update.' });
     } finally {
@@ -1047,11 +1426,16 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
     }
   };
 
-  // DOWNLOAD ITEM
-  const handleDownload = (item: VaultItem) => {
-    // If protected and not unlocked, deny
-    if (item.isProtected && !unlockedProtectedFiles[item.id] && !isAuthorizedAdmin) {
-      showToast('Access denied: File is password protected.');
+  // DOWNLOAD ITEM (Bearer-authenticated fetch + Blob download so tokens never appear in URLs)
+  const handleDownload = async (item: VaultItem) => {
+    if (!token) {
+      showToast('Please unlock the Vault first.');
+      return;
+    }
+
+    const isPrivateItem = isPrivateFolderSelected || item.id.startsWith('private_');
+    if (isPrivateItem && !privateToken) {
+      showToast('Please unlock the Private Folder first.');
       return;
     }
 
@@ -1066,22 +1450,57 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
       return;
     }
 
-    if (item.content) {
-      const blob = new Blob([item.content], { type: 'text/markdown;charset=utf-8' });
+    if (item.content !== undefined && item.fileType === 'text') {
+      const blob = new Blob([item.content], { type: 'text/plain;charset=utf-8' });
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
-      a.download = `${item.name.replace(/\s+/g, '_')}.md`;
+      a.download = item.name.endsWith('.txt') ? item.name : `${item.name.replace(/\s+/g, '_')}.txt`;
       document.body.appendChild(a);
       a.click();
       document.body.removeChild(a);
       URL.revokeObjectURL(url);
-      showToast(`Downloaded text document.`);
+      showToast('Downloaded text document.');
       return;
     }
 
-    const downloadUrl = `/api/vault/download/${item.id}?token=${encodeURIComponent(token || '')}`;
-    window.open(downloadUrl, '_blank');
+    try {
+      const endpoint = isPrivateItem
+        ? `/api/vault/private-folder/download/${encodeURIComponent(item.id)}`
+        : `/api/vault/download/${encodeURIComponent(item.id)}`;
+      const headers: Record<string, string> = { Authorization: `Bearer ${token}` };
+      if (isPrivateItem && privateToken) {
+        headers['x-private-folder-token'] = privateToken;
+      }
+
+      const res = await fetch(endpoint, { headers });
+      if (res.status === 401) {
+        if (isPrivateItem) {
+          lockPrivateFolder(true);
+          showToast('Private Folder session expired. Please unlock again.');
+        } else {
+          setToken(null);
+          setItems([]);
+          showToast('Session expired. Please unlock the Vault again.');
+        }
+        return;
+      }
+      if (!res.ok) {
+        throw new Error('Download failed.');
+      }
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = item.originalFileName || item.name;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+      showToast(`Downloading "${item.name}"...`);
+    } catch {
+      showToast('Failed to download file.');
+    }
   };
 
   // Format bytes helper
@@ -1190,8 +1609,9 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
     return elements;
   };
 
-  // Filtered Items with exact Folder Count calculation and global search across all fields
+  // Filtered Regular Vault Items (Strictly excludes Private Folder items)
   const filteredItems = useMemo(() => {
+    if (isPrivateFolderSelected) return [];
     return items.filter((item) => {
       if (selectedFolder !== 'All') {
         const itemFolder = item.folder || '01 – Windows';
@@ -1208,9 +1628,25 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
         (item.category && item.category.toLowerCase().includes(q))
       );
     });
-  }, [items, selectedFolder, searchQuery]);
+  }, [items, selectedFolder, searchQuery, isPrivateFolderSelected]);
 
-  // Exact Folder Count Map
+  // Filtered Private Folder Items (Strictly populated only while Private Folder is unlocked)
+  const filteredPrivateItems = useMemo(() => {
+    if (!isPrivateFolderUnlocked) return [];
+    const q = privateSearchQuery.toLowerCase().trim();
+    if (!q) return privateItems;
+    return privateItems.filter(
+      (item) =>
+        item.name.toLowerCase().includes(q) ||
+        (item.description && item.description.toLowerCase().includes(q)) ||
+        (item.content && item.content.toLowerCase().includes(q)) ||
+        (item.fileType && item.fileType.toLowerCase().includes(q))
+    );
+  }, [privateItems, privateSearchQuery, isPrivateFolderUnlocked]);
+
+  const activeDisplayedItems = isPrivateFolderSelected ? filteredPrivateItems : filteredItems;
+
+  // Exact Folder Count Map (Regular Vault items only)
   const folderCounts = useMemo(() => {
     const counts: Record<string, number> = {};
     items.forEach((it) => {
@@ -1220,7 +1656,7 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
     return counts;
   }, [items]);
 
-  // Total Storage Size
+  // Total Storage Size (Regular Vault items only — never leaks Private Folder size while locked)
   const totalStorageBytes = useMemo(() => {
     return items.reduce((acc, it) => acc + (it.sizeBytes || 0), 0);
   }, [items]);
@@ -1231,7 +1667,7 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
     <div
       className={
         isEmbeddedTab
-          ? 'w-full bg-[#0a0b12] text-white flex flex-col font-sans rounded-2xl md:rounded-3xl border border-white/10 shadow-2xl overflow-hidden min-h-[780px] text-left relative'
+          ? 'w-full bg-[#0a0b12] text-white flex flex-col font-sans rounded-2xl md:rounded-3xl border border-white/10 shadow-2xl overflow-hidden min-h-[540px] sm:min-h-[680px] text-left relative'
           : isFullScreenPage
             ? 'min-h-screen w-full bg-[#0a0b12] text-white flex flex-col font-sans select-none'
             : 'fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-4 md:p-6 bg-black/85 backdrop-blur-xl'
@@ -1323,41 +1759,25 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
               )}
             </div>
 
-            {!token && !isAuthorizedAdmin ? (
-              <div className="flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-amber-500/10 border border-amber-500/20 text-[10px] font-mono text-amber-400 font-bold">
-                <Lock size={12} className="text-amber-400" />
-                <span>RESTRICTED ACCESS</span>
+            {!isUnlocked ? (
+              <div className="flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-xl bg-amber-500/10 border border-amber-500/25 text-[10px] font-mono text-amber-400 font-bold whitespace-nowrap">
+                <Lock size={12} className="text-amber-400 shrink-0" />
+                <span>LOCKED</span>
               </div>
             ) : (
               <div className="flex items-center gap-2">
-                {isAuthorizedAdmin && (
-                  <span className="hidden md:inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 text-[10px] font-mono font-bold uppercase">
-                    <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
-                    Admin Mode
-                  </span>
-                )}
-                {!isAuthorizedAdmin && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setAuthError(null);
-                      setActiveModal('auth_vault');
-                    }}
-                    title="Unlock Admin & Edit Privileges"
-                    className="px-3 py-1.5 rounded-xl bg-[#FF5500]/15 hover:bg-[#FF5500]/25 text-[#FF5500] hover:text-white border border-[#FF5500]/30 text-xs font-mono flex items-center gap-1.5 cursor-pointer transition-colors shadow-xs"
-                  >
-                    <KeyRound size={13} className="text-[#FF5500]" />
-                    <span className="font-bold">Unlock Admin Mode</span>
-                  </button>
-                )}
+                <span className="hidden md:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 text-[10px] font-mono font-bold uppercase whitespace-nowrap">
+                  <ShieldCheck size={12} className="text-emerald-400 shrink-0" />
+                  Unlocked
+                </span>
                 <button
                   type="button"
-                  onClick={handleLockVault}
-                  title="Lock Vault & Terminate Session"
-                  className="px-3 py-1.5 rounded-xl bg-rose-500/10 hover:bg-rose-500/20 text-rose-300 hover:text-white border border-rose-500/20 text-xs font-mono flex items-center gap-1.5 cursor-pointer transition-colors shadow-xs"
+                  onClick={() => handleLockVault(false)}
+                  title="Lock Vault & End Session"
+                  className="px-2.5 sm:px-3 py-1.5 rounded-xl bg-rose-500/10 hover:bg-rose-500/20 text-rose-300 hover:text-white border border-rose-500/20 text-[11px] sm:text-xs font-mono flex items-center gap-1.5 cursor-pointer transition-colors shadow-xs whitespace-nowrap"
                 >
-                  <Lock size={13} className="text-rose-400" />
-                  <span>Lock Vault</span>
+                  <Lock size={13} className="text-rose-400 shrink-0" />
+                  <span className="hidden sm:inline">Lock Vault</span>
                 </button>
               </div>
             )}
@@ -1365,7 +1785,12 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
             {!isFullScreenPage && (
               <button
                 type="button"
-                onClick={onClose}
+                onClick={() => {
+                  if (token) {
+                    void handleLockVault(false);
+                  }
+                  onClose();
+                }}
                 title="Close"
                 className="p-1.5 rounded-lg bg-white/5 hover:bg-white/10 text-slate-400 hover:text-white cursor-pointer"
               >
@@ -1375,214 +1800,99 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
           </div>
         </header>
 
-        {/* WORKSPACE BODY OR LOCKED ACCESS STATE */}
-        {vaultAccessStatus !== 'approved' && !isAuthorizedAdmin && !token ? (
+        {/* WORKSPACE BODY OR PASSWORD-PROTECTED LOCK SCREEN */}
+        {!isUnlocked ? (
           <div className="flex-1 flex items-center justify-center p-4 sm:p-6 md:p-10 bg-[#090a12]/95 overflow-y-auto min-h-[500px]">
-            {vaultAccessStatus === 'pending_approval' ? (
-              /* STATE 1: WAITING FOR ADMIN APPROVAL (STRICT MINIMAL CARD) */
-              <div className="w-full max-w-md bg-[#11121d] border border-amber-500/30 rounded-2xl p-6 sm:p-8 space-y-5 text-center shadow-2xl">
-                <div className="w-12 h-12 rounded-xl bg-amber-500/10 border border-amber-500/30 flex items-center justify-center text-amber-400 mx-auto">
-                  <Clock size={24} className="animate-pulse" />
+            <div className="w-full max-w-md bg-[#11121d] border border-white/15 rounded-2xl sm:rounded-3xl p-6 sm:p-8 space-y-6 shadow-2xl relative text-left">
+              <div className="text-center space-y-3">
+                <div className="relative w-16 h-16 mx-auto flex items-center justify-center">
+                  <div className="absolute inset-0 rounded-2xl bg-[#FF5500]/20 blur-md" />
+                  <div className="relative w-16 h-16 rounded-2xl bg-gradient-to-tr from-[#FF5500]/25 to-orange-500/10 border border-[#FF5500]/40 flex items-center justify-center text-[#FF5500] shadow-lg shadow-[#FF5500]/20">
+                    <Lock size={30} />
+                  </div>
                 </div>
 
-                <div className="space-y-2">
-                  <h2 className="text-xl font-bold tracking-tight text-white font-mono">
-                    Waiting for Admin Approval
+                <div className="space-y-1.5">
+                  <h2 className="text-lg sm:text-xl font-black uppercase tracking-tight text-white font-mono">
+                    Private Vault Locked
                   </h2>
-                  <p className="text-xs text-slate-300 font-mono leading-relaxed">
-                    Your payment has been received and your order is waiting for admin approval. Protected files and download links remain strictly locked until explicit administrator verification.
+                  <p className="text-xs text-slate-400 font-mono leading-relaxed max-w-sm mx-auto">
+                    Enter your Vault password to unlock private text files, technical documentation, and stored resources.
                   </p>
                 </div>
-
-                {/* Minimal Order Reference */}
-                {activeOrderId && (
-                  <div className="p-3.5 rounded-xl bg-black/60 border border-white/10 text-xs font-mono flex items-center justify-between">
-                    <span className="text-slate-400">Order ID:</span>
-                    <span className="font-bold text-amber-300 select-all">{activeOrderId}</span>
-                  </div>
-                )}
-
-                <div className="flex flex-col sm:flex-row items-center gap-3">
-                  <button
-                    type="button"
-                    disabled={isCheckingStatus}
-                    onClick={() => checkAccessStatus()}
-                    className="flex-1 w-full py-3 px-4 rounded-xl font-mono font-bold text-xs uppercase bg-amber-500 hover:bg-amber-400 text-black flex items-center justify-center gap-2 cursor-pointer transition-all disabled:opacity-50"
-                  >
-                    <RefreshCw size={14} className={isCheckingStatus ? 'animate-spin' : ''} />
-                    <span>{isCheckingStatus ? 'Checking Status...' : 'Check Status Now'}</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={onBackToWebsite || onClose}
-                    className="w-full sm:w-auto py-3 px-5 rounded-xl font-mono text-xs font-bold border border-white/10 hover:bg-white/5 text-slate-300 transition-colors cursor-pointer"
-                  >
-                    Back to Home
-                  </button>
-                </div>
               </div>
-            ) : vaultAccessStatus === 'rejected' ? (
-              /* STATE 2: REJECTED OR REVOKED */
-              <div className="w-full max-w-lg bg-[#11121d] border border-rose-500/40 rounded-2xl sm:rounded-3xl p-6 sm:p-8 space-y-6 shadow-2xl relative text-left">
-                <div className="text-center space-y-3">
-                  <div className="w-16 h-16 rounded-2xl bg-rose-500/20 border border-rose-500/40 text-rose-400 flex items-center justify-center mx-auto shadow-lg shadow-rose-500/20">
-                    <AlertCircle size={32} />
-                  </div>
 
-                  <div className="space-y-1.5">
-                    <span className="inline-block px-3 py-1 rounded-full text-[10px] font-mono font-black uppercase bg-rose-500/20 text-rose-400 border border-rose-500/30">
-                      Payment Verification Unsuccessful
-                    </span>
-                    <h2 className="text-lg sm:text-xl font-black uppercase tracking-tight text-white font-mono">
-                      Access Denied or Revoked
-                    </h2>
-                    <p className="text-xs text-slate-400 font-mono leading-relaxed max-w-md mx-auto">
-                      {statusDetailMessage || 'Your payment reference could not be reconciled in merchant statement records, or access was revoked.'}
-                    </p>
-                  </div>
+              {authError && (
+                <div className="p-3 rounded-xl bg-rose-500/10 border border-rose-500/30 text-rose-400 text-xs flex items-start gap-2 font-mono">
+                  <AlertCircle size={15} className="shrink-0 mt-0.5" />
+                  <span>{authError}</span>
                 </div>
+              )}
 
-                <div className="flex flex-col sm:flex-row items-center gap-3">
-                  {onOpenPujaOffer && (
-                    <button
-                      type="button"
-                      onClick={onOpenPujaOffer}
-                      className="flex-1 w-full py-3 px-4 rounded-xl font-mono font-black text-xs uppercase bg-gradient-to-r from-amber-400 via-orange-400 to-amber-500 hover:from-amber-300 hover:to-orange-400 text-slate-950 border border-amber-300/50 flex items-center justify-center gap-2 cursor-pointer shadow-lg shadow-orange-500/20"
-                    >
-                      <Sparkles size={14} />
-                      <span>Unlock Puja Offer (₹199)</span>
-                    </button>
-                  )}
-
-                  <button
-                    type="button"
-                    onClick={onBackToWebsite || onClose}
-                    className="w-full sm:w-auto py-3 px-5 rounded-xl font-mono text-xs font-bold border border-white/10 hover:bg-white/5 text-slate-300 transition-colors cursor-pointer"
-                  >
-                    Back to Home
-                  </button>
-                </div>
-              </div>
-            ) : (
-              /* STATE 3: PAYMENT REQUIRED (Default locked state) */
-              <div className="w-full max-w-lg bg-[#11121d] border border-white/15 rounded-2xl sm:rounded-3xl p-6 sm:p-8 space-y-6 shadow-2xl relative text-left">
-                <div className="text-center space-y-3">
-                  <div className="relative w-16 h-16 mx-auto flex items-center justify-center">
-                    <div className="absolute inset-0 rounded-2xl bg-[#FF5500]/20 blur-md animate-pulse" />
-                    <div className="relative w-16 h-16 rounded-2xl bg-gradient-to-tr from-[#FF5500]/25 to-orange-500/10 border border-[#FF5500]/40 flex items-center justify-center text-[#FF5500] shadow-lg shadow-[#FF5500]/25">
-                      <Lock size={30} />
-                    </div>
-                  </div>
-
-                  <div className="space-y-1.5">
-                    <span className="inline-block px-3 py-1 rounded-full text-[10px] font-mono font-black uppercase bg-[#FF5500]/10 text-[#FF5500] border border-[#FF5500]/30">
-                      🔒 Protected Download Vault
-                    </span>
-                    <h2 className="text-lg sm:text-xl font-black uppercase tracking-tight text-white font-mono">
-                      Verified Payment &amp; Approval Required
-                    </h2>
-                    <p className="text-xs text-slate-400 font-mono leading-relaxed max-w-md mx-auto">
-                      The Download Vault contains protected operating system guides, technical tools, drivers, and Google Drive resources. Access is granted to verified purchasers after administrator approval.
-                    </p>
-                  </div>
-                </div>
-
-                {/* Primary Action: Unlock Pack */}
-                {onOpenPujaOffer && (
-                  <button
-                    type="button"
-                    onClick={onOpenPujaOffer}
-                    className="w-full py-3.5 px-4 rounded-xl font-mono font-black text-xs uppercase bg-gradient-to-r from-amber-400 via-orange-400 to-amber-500 hover:from-amber-300 hover:to-orange-400 text-slate-950 border border-amber-300/50 shadow-lg shadow-orange-500/25 flex items-center justify-center gap-2 cursor-pointer transition-all"
-                  >
-                    <Sparkles size={15} />
-                    <span>Unlock Puja Special Offer (₹199)</span>
-                    <ArrowRight size={15} className="stroke-[3]" />
-                  </button>
-                )}
-
-                {/* Order lookup form */}
-                <div className="p-4 rounded-2xl bg-black/60 border border-white/10 space-y-3 font-mono text-xs">
-                  <span className="text-[11px] font-bold text-slate-300 block">Already paid? Check verification status:</span>
-                  <div className="flex gap-2">
-                    <input
-                      type="text"
-                      value={lookupInput}
-                      onChange={e => setLookupInput(e.target.value)}
-                      placeholder="Enter Order ID (RP-...) or 10-digit mobile"
-                      className="flex-1 px-3.5 py-2.5 rounded-xl bg-black border border-white/15 text-white placeholder-slate-500 text-xs focus:border-[#FF5500] outline-none"
+              <form onSubmit={(e) => handleAuthenticate(e)} className="space-y-4">
+                <div className="space-y-1.5">
+                  <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-300 font-mono">
+                    Vault Password
+                  </label>
+                  <div className="relative">
+                    <LagFreeInput
+                      type={showPassword ? 'text' : 'password'}
+                      value={passwordInput}
+                      onChange={(e) => {
+                        setPasswordInput(e.target.value);
+                        setAuthError(null);
+                      }}
+                      placeholder="Enter Vault password..."
+                      autoFocus
+                      autoComplete="current-password"
+                      disabled={isAuthenticating}
+                      className="w-full bg-[#08090f] border border-white/15 focus:border-[#FF5500] rounded-xl pl-4 pr-10 py-3 text-xs text-white placeholder-slate-500 outline-none transition-all font-mono"
                     />
                     <button
                       type="button"
-                      disabled={isCheckingStatus || !lookupInput.trim()}
-                      onClick={() => checkAccessStatus(lookupInput)}
-                      className="px-4 py-2.5 rounded-xl bg-white/10 hover:bg-white/20 text-white font-bold text-xs uppercase border border-white/10 transition-colors cursor-pointer disabled:opacity-40"
+                      onClick={() => setShowPassword(!showPassword)}
+                      className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-white p-1 cursor-pointer"
+                      title={showPassword ? 'Hide password' : 'Show password'}
+                      aria-label={showPassword ? 'Hide password' : 'Show password'}
                     >
-                      {isCheckingStatus ? '...' : 'Check'}
+                      {showPassword ? <EyeOff size={16} /> : <Eye size={16} />}
                     </button>
                   </div>
                 </div>
 
-                {/* Admin Passcode Accordion Trigger */}
-                <div className="pt-2 border-t border-white/10 text-center">
-                  {!showAdminPasscodeInput ? (
-                    <button
-                      type="button"
-                      onClick={() => setShowAdminPasscodeInput(true)}
-                      className="text-[10.5px] font-mono text-slate-500 hover:text-slate-300 transition-colors cursor-pointer"
-                    >
-                      Administrator Passcode Login →
-                    </button>
+                <button
+                  type="submit"
+                  disabled={isAuthenticating || !passwordInput.trim()}
+                  className="w-full py-3 rounded-xl bg-[#FF5500] hover:bg-[#FF4400] text-white text-xs font-mono font-bold uppercase tracking-wider flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50 min-h-[44px] shadow-[0_4px_20px_rgba(255,85,0,0.3)] transition-all"
+                >
+                  {isAuthenticating ? (
+                    <>
+                      <RefreshCw size={14} className="animate-spin" />
+                      <span>Verifying...</span>
+                    </>
                   ) : (
-                    <form onSubmit={(e) => handleAuthenticate(e)} className="space-y-3 text-left">
-                      <div className="space-y-1">
-                        <label className="text-[10px] font-mono uppercase text-slate-400">Admin Passcode:</label>
-                        <LagFreeInput
-                          type={showPassword ? 'text' : 'password'}
-                          value={passwordInput}
-                          onChange={(e) => {
-                            setPasswordInput(e.target.value);
-                            setAuthError(null);
-                          }}
-                          placeholder="Enter admin master passcode..."
-                          disabled={isAuthenticating}
-                          className="w-full bg-[#08090f] border border-white/15 focus:border-[#FF5500] rounded-xl px-3.5 py-2 text-xs text-white placeholder-slate-600 outline-none font-mono"
-                        />
-                      </div>
-                      {authError && (
-                        <p className="text-[11px] text-rose-400 font-mono">{authError}</p>
-                      )}
-                      <div className="flex gap-2">
-                        <button
-                          type="submit"
-                          disabled={isAuthenticating}
-                          className="flex-1 py-2 rounded-xl bg-[#FF5500] hover:bg-[#FF4400] text-white font-mono text-xs font-bold uppercase cursor-pointer"
-                        >
-                          {isAuthenticating ? 'Verifying...' : 'Login as Admin'}
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setShowAdminPasscodeInput(false)}
-                          className="px-3 py-2 rounded-xl bg-white/5 hover:bg-white/10 text-slate-400 font-mono text-xs cursor-pointer"
-                        >
-                          Cancel
-                        </button>
-                      </div>
-                    </form>
+                    <>
+                      <Unlock size={14} />
+                      <span>Unlock Vault</span>
+                    </>
                   )}
-                </div>
+                </button>
+              </form>
 
-                <div className="text-center pt-1">
-                  <button
-                    type="button"
-                    onClick={onBackToWebsite || onClose}
-                    className="text-xs font-mono text-slate-400 hover:text-white underline cursor-pointer"
-                  >
-                    ← Return to Website
-                  </button>
-                </div>
+              <div className="pt-3 border-t border-white/10 flex items-center justify-between text-[11px] font-mono text-slate-500">
+                <span className="flex items-center gap-1.5">
+                  <ShieldCheck size={13} className="text-emerald-400" />
+                  <span>Protected Session</span>
+                </span>
+                <button
+                  type="button"
+                  onClick={onBackToWebsite || onClose}
+                  className="text-slate-400 hover:text-white transition-colors cursor-pointer"
+                >
+                  ← Return to Website
+                </button>
               </div>
-            )}
+            </div>
           </div>
         ) : (
           <div className="flex-1 flex flex-col md:flex-row overflow-hidden">
@@ -1602,7 +1912,15 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
                 </button>
                 <button
                   type="button"
-                  onClick={() => setActiveTab('links')}
+                  onClick={() => {
+                    if (privateTokenRef.current) {
+                      lockPrivateFolder(true);
+                    }
+                    setActiveTab('links');
+                    if (isPrivateFolderSelected) {
+                      setSelectedFolder('All');
+                    }
+                  }}
                   className={`flex-1 py-1.5 px-2 rounded-lg text-xs font-mono font-bold flex items-center justify-center gap-1.5 transition-colors cursor-pointer ${
                     activeTab === 'links' ? 'bg-[#FF5500] text-white' : 'text-slate-400 hover:text-white hover:bg-white/5'
                   }`}
@@ -1633,23 +1951,23 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
                 )}
               </div>
 
-              {/* Folders List with EXACT Item Count */}
-              <div className="flex-1 overflow-y-auto px-2 pb-3 space-y-1">
+              {/* Folders List with EXACT Item Count (Horizontal scroll on mobile, vertical sidebar on md+) */}
+              <div className="flex md:flex-col overflow-x-auto md:overflow-y-auto md:flex-1 px-2 pb-2.5 md:pb-3 gap-1.5 md:gap-1 scrollbar-none">
                 {/* All Items Option */}
                 <button
                   type="button"
-                  onClick={() => setSelectedFolder('All')}
-                  className={`w-full px-3 py-2 rounded-xl text-xs font-mono flex items-center justify-between transition-colors cursor-pointer ${
-                    selectedFolder === 'All'
+                  onClick={() => handleSelectRegularFolder('All')}
+                  className={`shrink-0 md:w-full px-3 py-2 rounded-xl text-xs font-mono flex items-center justify-between gap-2 transition-colors cursor-pointer whitespace-nowrap ${
+                    selectedFolder === 'All' && activeTab === 'files'
                       ? 'bg-white/10 text-white font-bold border border-white/15'
                       : 'text-slate-400 hover:text-white hover:bg-white/5'
                   }`}
                 >
                   <div className="flex items-center gap-2 truncate">
-                    <FolderOpen size={14} className="text-[#FF5500]" />
+                    <FolderOpen size={14} className="text-[#FF5500] shrink-0" />
                     <span className="truncate">All Documents</span>
                   </div>
-                  <span className="text-[10px] px-2 py-0.5 rounded-full bg-white/5 text-slate-400 font-bold shrink-0">
+                  <span className="text-[10px] px-2 py-0.5 rounded-full bg-white/5 text-slate-400 font-bold shrink-0 tabular-nums">
                     {items.length}
                   </span>
                 </button>
@@ -1657,24 +1975,24 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
                 {/* Specific Knowledge Folders */}
                 {folders.map((folder) => {
                   const exactCount = folderCounts[folder.name] || 0;
-                  const isSelected = selectedFolder === folder.name;
+                  const isSelected = selectedFolder === folder.name && activeTab === 'files';
                   return (
                     <div
                       key={folder.id}
-                      className={`group flex items-center justify-between px-3 py-2 rounded-xl text-xs font-mono transition-colors cursor-pointer ${
+                      className={`group shrink-0 md:w-full flex items-center justify-between gap-2 px-3 py-2 rounded-xl text-xs font-mono transition-colors cursor-pointer whitespace-nowrap ${
                         isSelected
                           ? 'bg-white/10 text-white font-bold border border-white/15'
                           : 'text-slate-400 hover:text-white hover:bg-white/5'
                       }`}
-                      onClick={() => setSelectedFolder(folder.name)}
+                      onClick={() => handleSelectRegularFolder(folder.name)}
                     >
                       <div className="flex items-center gap-2 truncate min-w-0">
                         <Folder size={14} style={{ color: folder.color || '#FF5500' }} className="shrink-0" />
                         <span className="truncate">{folder.name}</span>
                       </div>
                       <div className="flex items-center gap-1.5 shrink-0">
-                        <span className="text-[10px] px-2 py-0.5 rounded-full bg-white/5 text-slate-400 font-bold">
-                          {exactCount} {exactCount === 1 ? 'file' : 'files'}
+                        <span className="text-[10px] px-2 py-0.5 rounded-full bg-white/5 text-slate-400 font-bold tabular-nums">
+                          {exactCount}
                         </span>
                         {canEditAndUpload && folder.name !== '01 – Windows' && folder.name !== '00 – Private & Confidential' && (
                           <button
@@ -1693,158 +2011,255 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
                     </div>
                   );
                 })}
+
+                {/* Dedicated Protected Private Folder (Strictly separated from regular Vault folders) */}
+                <div className="hidden md:block my-2 border-t border-white/10 pt-2">
+                  <div className="px-2 pb-1.5 text-[10px] font-mono font-bold uppercase tracking-wider text-rose-400/90 flex items-center gap-1.5">
+                    <ShieldCheck size={11} />
+                    <span>Protected Space</span>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setActiveTab('files');
+                    setSelectedFolder(PRIVATE_FOLDER_KEY);
+                    if (!isPrivateFolderUnlocked) {
+                      setPrivatePasswordInput('');
+                      setPrivateAuthError(null);
+                    }
+                  }}
+                  className={`shrink-0 md:w-full px-3 py-2 rounded-xl text-xs font-mono flex items-center justify-between gap-2 transition-all cursor-pointer whitespace-nowrap border ${
+                    isPrivateFolderSelected && activeTab === 'files'
+                      ? isPrivateFolderUnlocked
+                        ? 'bg-emerald-500/15 text-emerald-300 font-bold border-emerald-500/40 shadow-[0_0_14px_rgba(16,185,129,0.15)]'
+                        : 'bg-rose-500/15 text-rose-300 font-bold border-rose-500/40 shadow-[0_0_14px_rgba(244,63,94,0.15)]'
+                      : 'bg-rose-500/5 text-rose-300/90 hover:text-white hover:bg-rose-500/15 border-rose-500/20'
+                  }`}
+                >
+                  <div className="flex items-center gap-2 truncate">
+                    {isPrivateFolderUnlocked ? (
+                      <Unlock size={14} className="text-emerald-400 shrink-0" />
+                    ) : (
+                      <Lock size={14} className="text-rose-400 shrink-0" />
+                    )}
+                    <span className="truncate">{PRIVATE_FOLDER_LABEL}</span>
+                  </div>
+                  {isPrivateFolderUnlocked ? (
+                    <span className="text-[10px] px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 font-bold shrink-0 tabular-nums">
+                      {privateItems.length}
+                    </span>
+                  ) : (
+                    <span className="text-[9px] px-1.5 py-0.5 rounded-full bg-rose-500/20 text-rose-300 font-bold shrink-0 uppercase">
+                      Locked
+                    </span>
+                  )}
+                </button>
               </div>
 
               {/* Sidebar Footer Stats */}
-              <div className="p-3 border-t border-white/10 bg-[#090a10] text-[11px] font-mono text-slate-500 space-y-1">
+              <div className="hidden md:block p-3 border-t border-white/10 bg-[#090a10] text-[11px] font-mono text-slate-500 space-y-1">
                 <div className="flex items-center justify-between">
                   <span>Storage Used:</span>
-                  <span className="text-slate-300 font-bold">{formatBytes(totalStorageBytes)}</span>
+                  <span className="text-slate-300 font-bold tabular-nums">{formatBytes(totalStorageBytes)}</span>
                 </div>
                 <div className="flex items-center justify-between">
                   <span>Cloud Documents:</span>
-                  <span className="text-slate-300 font-bold">{items.length} files</span>
+                  <span className="text-slate-300 font-bold tabular-nums">{items.length} files</span>
                 </div>
               </div>
             </aside>
 
             {/* MAIN CONTENT AREA */}
             <main className="flex-1 flex flex-col overflow-hidden bg-[#0a0b12]">
-              {/* Verified & Approved Banner - Shows after admin approval only */}
-              {vaultAccessStatus === 'approved' && !isAuthorizedAdmin && (
-                <div className="bg-gradient-to-r from-emerald-950/80 via-emerald-900/50 to-emerald-950/80 border-b border-emerald-500/40 px-4 py-3 sm:px-6 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-emerald-300 shadow-md shrink-0">
-                  <div className="flex items-center gap-3">
-                    <div className="w-9 h-9 rounded-xl bg-emerald-500/20 text-emerald-400 border border-emerald-500/30 flex items-center justify-center shrink-0 shadow-sm">
-                      <CheckCircle2 size={20} className="text-emerald-400" />
-                    </div>
-                    <div>
-                      <h4 className="text-xs sm:text-sm font-bold text-white font-mono flex items-center gap-2">
-                        <span>Your Payment Has Been Verified and Approved!</span>
-                        <span className="text-[10px] px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-400 border border-emerald-500/30 uppercase font-mono font-bold">
-                          Access Unlocked
-                        </span>
-                      </h4>
-                      <p className="text-xs text-emerald-300/80 font-mono">
-                        Administrator Murari Panjiyar has confirmed your payment receipt. All downloadable files and technical documents are now accessible.
-                      </p>
+              {/* ACTION TOOLBAR & SEARCH (Hidden while Private Folder is locked so zero private actions or Change Password appear) */}
+              {!(activeTab === 'files' && isPrivateFolderSelected && !isPrivateFolderUnlocked) && (
+                <div className="p-3 sm:p-4 border-b border-white/10 bg-[#0f101b]/80 backdrop-blur-md flex flex-col md:flex-row items-stretch md:items-center justify-between gap-3 shrink-0">
+                  {/* Search Bar */}
+                  <div className="relative flex-1 max-w-lg">
+                    <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" size={14} />
+                    <LagFreeInput
+                      type="text"
+                      value={isPrivateFolderSelected ? privateSearchQuery : searchQuery}
+                      onChange={(e) =>
+                        isPrivateFolderSelected
+                          ? setPrivateSearchQuery(e.target.value)
+                          : setSearchQuery(e.target.value)
+                      }
+                      placeholder={
+                        isPrivateFolderSelected
+                          ? 'Search inside Private Folder...'
+                          : 'Search file names, folders, commands, technical procedures...'
+                      }
+                      className="w-full bg-[#161726] border border-white/10 focus:border-[#FF5500] rounded-xl pl-9 pr-8 py-2 text-xs text-white placeholder-slate-500 outline-none transition-all font-mono"
+                    />
+                    {(isPrivateFolderSelected ? privateSearchQuery : searchQuery) && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          isPrivateFolderSelected ? setPrivateSearchQuery('') : setSearchQuery('')
+                        }
+                        className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-white"
+                      >
+                        <X size={13} />
+                      </button>
+                    )}
+                  </div>
+
+                  {/* Primary Action Buttons */}
+                  <div className="flex items-center gap-2 flex-wrap">
+                    {canEditAndUpload && (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setDocName('');
+                            setDocDescription('');
+                            setDocCategory(isPrivateFolderSelected ? 'Private' : 'Operating Systems');
+                            setDocFolder(
+                              isPrivateFolderSelected
+                                ? PRIVATE_FOLDER_LABEL
+                                : selectedFolder !== 'All'
+                                  ? selectedFolder
+                                  : '01 – Windows'
+                            );
+                            setDocContent('');
+                            setDocIsProtected(isPrivateFolderSelected);
+                            setDocLinks([]);
+                            setActiveModal('create_text');
+                          }}
+                          className="px-3.5 py-2 rounded-xl bg-[#FF5500] hover:bg-[#FF4400] text-white text-xs font-mono font-bold uppercase tracking-wider flex items-center gap-1.5 shadow-[0_2px_12px_rgba(255,85,0,0.3)] cursor-pointer transition-all active:scale-95"
+                        >
+                          <Plus size={14} />
+                          <span>{isPrivateFolderSelected ? 'New Private Note' : 'New Text File'}</span>
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setUploadFile(null);
+                            setUploadName('');
+                            setUploadDescription('');
+                            setUploadStage('select');
+                            setLastUploadedItem(null);
+                            setUploadFolder(
+                              isPrivateFolderSelected
+                                ? PRIVATE_FOLDER_LABEL
+                                : selectedFolder !== 'All'
+                                  ? selectedFolder
+                                  : '03 – Drivers'
+                            );
+                            setActiveModal('upload_file');
+                          }}
+                          className="px-3.5 py-2 rounded-xl bg-white/5 hover:bg-white/10 text-slate-200 hover:text-white border border-white/10 text-xs font-mono font-bold uppercase tracking-wider flex items-center gap-1.5 cursor-pointer transition-all active:scale-95"
+                        >
+                          <Upload size={14} className="text-[#FF5500]" />
+                          <span>{isPrivateFolderSelected ? 'Upload Private File' : 'Upload File'}</span>
+                        </button>
+                      </>
+                    )}
+
+                    {/* Private Folder Controls: Change Password & Lock Private Folder (Strictly ONLY inside authenticated Private Folder) */}
+                    {isPrivateFolderSelected && isPrivateFolderUnlocked ? (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setCurrentPrivatePwInput('');
+                            setNewPrivatePwInput('');
+                            setConfirmPrivatePwInput('');
+                            setPrivatePwChangeStatus(null);
+                            setActiveModal('change_private_password');
+                          }}
+                          title="Change Private Folder Password"
+                          className="px-3 py-2 rounded-xl bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-300 hover:text-white border border-emerald-500/30 text-xs font-mono font-bold flex items-center gap-1.5 cursor-pointer transition-colors"
+                        >
+                          <KeyRound size={14} />
+                          <span>Change Password</span>
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => lockPrivateFolder(false)}
+                          title="Lock Private Folder"
+                          className="px-3 py-2 rounded-xl bg-rose-500/10 hover:bg-rose-500/20 text-rose-300 hover:text-white border border-rose-500/25 text-xs font-mono font-bold flex items-center gap-1.5 cursor-pointer transition-colors"
+                        >
+                          <Lock size={13} />
+                          <span className="hidden sm:inline">Lock Folder</span>
+                        </button>
+                      </>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setCurrentPwInput('');
+                          setNewPwInput('');
+                          setConfirmPwInput('');
+                          setPwChangeStatus(null);
+                          setActiveModal('change_password');
+                        }}
+                        title="Change Master Vault Passcode"
+                        className="p-2 rounded-xl bg-white/5 hover:bg-white/10 text-slate-300 hover:text-white border border-white/10 cursor-pointer"
+                      >
+                        <KeyRound size={15} />
+                      </button>
+                    )}
+
+                    <div className="hidden sm:flex items-center gap-1 bg-white/5 p-0.5 rounded-lg border border-white/10">
+                      <button
+                        type="button"
+                        onClick={() => setViewMode('grid')}
+                        className={`p-1.5 rounded-md ${viewMode === 'grid' ? 'bg-[#FF5500] text-white' : 'text-slate-400'}`}
+                      >
+                        <Grid size={13} />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setViewMode('list')}
+                        className={`p-1.5 rounded-md ${viewMode === 'list' ? 'bg-[#FF5500] text-white' : 'text-slate-400'}`}
+                      >
+                        <List size={13} />
+                      </button>
                     </div>
                   </div>
-                  {activeOrderId && (
-                    <div className="flex items-center gap-2 font-mono text-[11px] bg-black/50 px-3 py-1.5 rounded-xl border border-emerald-500/30 shrink-0 self-start sm:self-auto">
-                      <span className="text-slate-400">Order Ref:</span>
-                      <span className="font-bold text-emerald-300 select-all">{activeOrderId}</span>
-                    </div>
-                  )}
                 </div>
               )}
-
-              {/* ACTION TOOLBAR & SEARCH */}
-              <div className="p-3 sm:p-4 border-b border-white/10 bg-[#0f101b]/80 backdrop-blur-md flex flex-col md:flex-row items-stretch md:items-center justify-between gap-3 shrink-0">
-                {/* Search Bar */}
-                <div className="relative flex-1 max-w-lg">
-                  <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" size={14} />
-                  <LagFreeInput
-                    type="text"
-                    value={searchQuery}
-                    onChange={(e) => setSearchQuery(e.target.value)}
-                    placeholder="Search file names, folders, commands, technical procedures..."
-                    className="w-full bg-[#161726] border border-white/10 focus:border-[#FF5500] rounded-xl pl-9 pr-8 py-2 text-xs text-white placeholder-slate-500 outline-none transition-all font-mono"
-                  />
-                  {searchQuery && (
-                    <button
-                      type="button"
-                      onClick={() => setSearchQuery('')}
-                      className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-white"
-                    >
-                      <X size={13} />
-                    </button>
-                  )}
-                </div>
-
-                {/* Primary Action Buttons */}
-                <div className="flex items-center gap-2 flex-wrap">
-                  {canEditAndUpload && (
-                    <>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setDocName('');
-                          setDocDescription('');
-                          setDocCategory('Operating Systems');
-                          setDocFolder(selectedFolder !== 'All' ? selectedFolder : '01 – Windows');
-                          setDocContent('');
-                          setDocIsProtected(false);
-                          setDocLinks([]);
-                          setActiveModal('create_text');
-                        }}
-                        className="px-3.5 py-2 rounded-xl bg-[#FF5500] hover:bg-[#FF4400] text-white text-xs font-mono font-bold uppercase tracking-wider flex items-center gap-1.5 shadow-[0_2px_12px_rgba(255,85,0,0.3)] cursor-pointer transition-all active:scale-95"
-                      >
-                        <Plus size={14} />
-                        <span>New Text File</span>
-                      </button>
-
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setUploadFile(null);
-                          setUploadName('');
-                          setUploadDescription('');
-                          setUploadFolder(selectedFolder !== 'All' ? selectedFolder : '03 – Drivers');
-                          setActiveModal('upload_file');
-                        }}
-                        className="px-3.5 py-2 rounded-xl bg-white/5 hover:bg-white/10 text-slate-200 hover:text-white border border-white/10 text-xs font-mono font-bold uppercase tracking-wider flex items-center gap-1.5 cursor-pointer transition-all active:scale-95"
-                      >
-                        <Upload size={14} className="text-[#FF5500]" />
-                        <span>Upload File</span>
-                      </button>
-                    </>
-                  )}
-
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setCurrentPwInput('');
-                      setNewPwInput('');
-                      setConfirmPwInput('');
-                      setPwChangeStatus(null);
-                      setActiveModal('change_password');
-                    }}
-                    title="Change Master Vault Passcode"
-                    className="p-2 rounded-xl bg-white/5 hover:bg-white/10 text-slate-300 hover:text-white border border-white/10 cursor-pointer"
-                  >
-                    <KeyRound size={15} />
-                  </button>
-
-                  <div className="hidden sm:flex items-center gap-1 bg-white/5 p-0.5 rounded-lg border border-white/10">
-                    <button
-                      type="button"
-                      onClick={() => setViewMode('grid')}
-                      className={`p-1.5 rounded-md ${viewMode === 'grid' ? 'bg-[#FF5500] text-white' : 'text-slate-400'}`}
-                    >
-                      <Grid size={13} />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setViewMode('list')}
-                      className={`p-1.5 rounded-md ${viewMode === 'list' ? 'bg-[#FF5500] text-white' : 'text-slate-400'}`}
-                    >
-                      <List size={13} />
-                    </button>
-                  </div>
-                </div>
-              </div>
 
               {/* BREADCRUMB & ACTIVE VIEW HEADER */}
               <div className="px-4 py-2 border-b border-white/5 bg-[#090a10] flex items-center justify-between text-xs font-mono text-slate-400">
                 <div className="flex items-center gap-2 truncate">
                   <span className="text-slate-500">Workspace</span>
                   <ChevronRight size={12} className="text-slate-600" />
-                  <span className="text-white font-bold">{activeTab === 'links' ? 'Technical Links Depot' : selectedFolder}</span>
-                  {selectedFolder !== 'All' && (
-                    <span className="text-slate-500 text-[11px]">({folderCounts[selectedFolder] || 0} items)</span>
+                  <span className="text-white font-bold flex items-center gap-1.5">
+                    {activeTab === 'links' ? (
+                      'Technical Links Depot'
+                    ) : isPrivateFolderSelected ? (
+                      <>
+                        {isPrivateFolderUnlocked ? (
+                          <Unlock size={12} className="text-emerald-400" />
+                        ) : (
+                          <Lock size={12} className="text-rose-400" />
+                        )}
+                        <span>{PRIVATE_FOLDER_LABEL}</span>
+                      </>
+                    ) : (
+                      selectedFolder
+                    )}
+                  </span>
+                  {activeTab === 'files' && isPrivateFolderSelected ? (
+                    isPrivateFolderUnlocked ? (
+                      <span className="text-emerald-400/90 text-[11px]">({privateItems.length} private items)</span>
+                    ) : (
+                      <span className="text-rose-400/90 text-[11px]">(Password Required)</span>
+                    )
+                  ) : (
+                    selectedFolder !== 'All' &&
+                    activeTab === 'files' && (
+                      <span className="text-slate-500 text-[11px]">({folderCounts[selectedFolder] || 0} items)</span>
+                    )
                   )}
                 </div>
-                <div className="text-[11px] text-slate-500">
+                <div className="text-[11px] text-slate-500 hidden sm:block">
                   Real-Time Cloud Sync: <span className="text-emerald-400 font-bold">{lastSyncTime}</span>
                 </div>
               </div>
@@ -1905,25 +2320,131 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
                       ))}
                     </div>
                   </div>
-                ) : filteredItems.length === 0 ? (
+                ) : isPrivateFolderSelected && !isPrivateFolderUnlocked ? (
+                  /* PRIVATE FOLDER INDEPENDENT PASSWORD LOCK SCREEN */
+                  <div className="h-full min-h-[380px] flex items-center justify-center p-2 sm:p-6">
+                    <div className="w-full max-w-md bg-[#11121d] border border-rose-500/25 rounded-2xl sm:rounded-3xl p-6 sm:p-8 space-y-6 shadow-2xl text-left">
+                      <div className="text-center space-y-3">
+                        <div className="relative w-16 h-16 mx-auto flex items-center justify-center">
+                          <div className="absolute inset-0 rounded-2xl bg-rose-500/20 blur-md" />
+                          <div className="relative w-16 h-16 rounded-2xl bg-gradient-to-tr from-rose-500/25 to-[#FF5500]/10 border border-rose-500/40 flex items-center justify-center text-rose-400 shadow-lg shadow-rose-500/20">
+                            <Lock size={28} />
+                          </div>
+                        </div>
+
+                        <div className="space-y-1.5">
+                          <h2 className="text-lg sm:text-xl font-black uppercase tracking-tight text-white font-mono">
+                            {PRIVATE_FOLDER_LABEL}
+                          </h2>
+                          <p className="text-xs text-slate-400 font-mono leading-relaxed max-w-sm mx-auto">
+                            This folder is protected by an independent password. Enter your Private Folder password to access its files.
+                          </p>
+                        </div>
+                      </div>
+
+                      {privateAuthError && (
+                        <div className="p-3 rounded-xl bg-rose-500/10 border border-rose-500/30 text-rose-400 text-xs flex items-start gap-2 font-mono">
+                          <AlertCircle size={15} className="shrink-0 mt-0.5" />
+                          <span>{privateAuthError}</span>
+                        </div>
+                      )}
+
+                      <form onSubmit={handleUnlockPrivateFolder} className="space-y-4">
+                        <div className="space-y-1.5">
+                          <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-300 font-mono">
+                            Private Folder Password
+                          </label>
+                          <div className="relative">
+                            <LagFreeInput
+                              type={showPrivatePassword ? 'text' : 'password'}
+                              value={privatePasswordInput}
+                              onChange={(e) => {
+                                setPrivatePasswordInput(e.target.value);
+                                setPrivateAuthError(null);
+                              }}
+                              placeholder="Enter Private Folder password..."
+                              autoFocus
+                              autoComplete="off"
+                              disabled={isPrivateAuthenticating}
+                              className="w-full bg-[#08090f] border border-white/15 focus:border-rose-500 rounded-xl pl-4 pr-10 py-3 text-xs text-white placeholder-slate-500 outline-none transition-all font-mono"
+                            />
+                            <button
+                              type="button"
+                              onClick={() => setShowPrivatePassword(!showPrivatePassword)}
+                              className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-white p-1 cursor-pointer"
+                              title={showPrivatePassword ? 'Hide password' : 'Show password'}
+                              aria-label={showPrivatePassword ? 'Hide password' : 'Show password'}
+                            >
+                              {showPrivatePassword ? <EyeOff size={16} /> : <Eye size={16} />}
+                            </button>
+                          </div>
+                        </div>
+
+                        <button
+                          type="submit"
+                          disabled={isPrivateAuthenticating || !privatePasswordInput.trim()}
+                          className="w-full py-3 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-xs font-mono font-bold uppercase tracking-wider flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50 min-h-[44px] shadow-[0_4px_20px_rgba(244,63,94,0.3)] transition-all"
+                        >
+                          {isPrivateAuthenticating ? (
+                            <>
+                              <RefreshCw size={14} className="animate-spin" />
+                              <span>Verifying...</span>
+                            </>
+                          ) : (
+                            <>
+                              <Unlock size={14} />
+                              <span>Unlock Private Folder</span>
+                            </>
+                          )}
+                        </button>
+                      </form>
+
+                      <div className="pt-3 border-t border-white/10 flex items-center justify-between text-[11px] font-mono text-slate-500">
+                        <span className="flex items-center gap-1.5">
+                          <ShieldCheck size={13} className="text-rose-400" />
+                          <span>Isolated Private Access</span>
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => handleSelectRegularFolder('All')}
+                          className="text-slate-400 hover:text-white transition-colors cursor-pointer"
+                        >
+                          ← Back to Vault
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                ) : (isPrivateFolderSelected ? isLoadingPrivateItems : isLoadingItems) ? (
+                  /* LOADING STATE */
+                  <div className="h-full min-h-[320px] flex flex-col items-center justify-center text-center p-8 space-y-3">
+                    <RefreshCw size={24} className="text-[#FF5500] animate-spin" />
+                    <p className="text-xs font-mono text-slate-400">
+                      {isPrivateFolderSelected ? 'Loading Private Folder documents...' : 'Loading Vault documents...'}
+                    </p>
+                  </div>
+                ) : activeDisplayedItems.length === 0 ? (
                   /* EMPTY FOLDER STATE */
                   <div className="h-full min-h-[350px] flex flex-col items-center justify-center text-center p-8 space-y-3">
                     <div className="w-14 h-14 rounded-2xl bg-white/5 border border-white/10 flex items-center justify-center text-slate-500">
-                      <FolderOpen size={28} />
+                      {isPrivateFolderSelected ? <Lock size={26} className="text-emerald-400" /> : <FolderOpen size={28} />}
                     </div>
                     <div>
-                      <h4 className="text-sm font-bold text-white font-mono uppercase">Folder is Empty</h4>
+                      <h4 className="text-sm font-bold text-white font-mono uppercase">
+                        {isPrivateFolderSelected ? 'Private Folder is Empty' : 'Folder is Empty'}
+                      </h4>
                       <p className="text-xs text-slate-500 mt-1 max-w-sm">
-                        {searchQuery
+                        {(isPrivateFolderSelected ? privateSearchQuery : searchQuery)
                           ? 'No documents match your query. Try clearing the search bar.'
-                          : 'No documents inside this knowledge folder yet. Click "New Text File" or "Upload File" above.'}
+                          : isPrivateFolderSelected
+                            ? 'No private files stored yet. Click "New Private Note" or "Upload Private File" above to add protected files.'
+                            : 'No documents inside this knowledge folder yet. Click "New Text File" or "Upload File" above.'}
                       </p>
                     </div>
                   </div>
                 ) : viewMode === 'grid' ? (
                   /* GRID VIEW */
                   <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5 sm:gap-4">
-                    {filteredItems.map((item) => (
+                    {activeDisplayedItems.map((item) => (
                       <motion.div
                         key={item.id}
                         initial={{ opacity: 0, y: 6 }}
@@ -1936,14 +2457,14 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
                               {getFileIcon(item.fileType)}
                             </div>
                             <div className="flex items-center gap-1.5">
-                              {item.isProtected && (
+                              {(item.isProtected || isPrivateFolderSelected) && (
                                 <span className="text-[9px] font-mono px-2 py-0.5 rounded-full bg-rose-500/10 text-rose-400 border border-rose-500/20 font-bold flex items-center gap-1">
                                   <Lock size={10} />
                                   Private
                                 </span>
                               )}
                               <span className="text-[10px] font-mono px-2 py-0.5 rounded-full bg-white/5 text-slate-400 border border-white/5 truncate max-w-[130px]">
-                                {item.folder || '01 – Windows'}
+                                {isPrivateFolderSelected ? PRIVATE_FOLDER_LABEL : item.folder || '01 – Windows'}
                               </span>
                             </div>
                           </div>
@@ -1959,7 +2480,7 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
                               {item.name}
                             </h3>
                             <p className="text-xs text-slate-400 mt-1 line-clamp-2 leading-relaxed">
-                              {item.description || 'Technical procedure document.'}
+                              {item.description || (isPrivateFolderSelected ? 'Protected private document.' : 'Technical procedure document.')}
                             </p>
                           </div>
                         </div>
@@ -2031,7 +2552,7 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
                       <div className="col-span-2 text-right">Action</div>
                     </div>
 
-                    {filteredItems.map((item) => (
+                    {activeDisplayedItems.map((item) => (
                       <div
                         key={item.id}
                         className="group bg-[#131422]/90 hover:bg-[#18192a] border border-white/10 hover:border-[#FF5500]/40 rounded-xl p-3 grid grid-cols-1 md:grid-cols-12 items-center gap-3 transition-colors text-left"
@@ -2052,7 +2573,7 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
                               <h4 className="text-xs sm:text-sm font-bold text-white group-hover:text-[#FF5500] truncate font-mono">
                                 {item.name}
                               </h4>
-                              {item.isProtected && (
+                              {(item.isProtected || isPrivateFolderSelected) && (
                                 <span className="text-[9px] font-mono px-1.5 py-0.5 rounded bg-rose-500/10 text-rose-400 font-bold">
                                   Private
                                 </span>
@@ -2067,7 +2588,7 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
                         {/* Folder (col-span-2) */}
                         <div className="col-span-1 md:col-span-2 flex items-center">
                           <span className="text-[11px] font-mono px-2 py-0.5 rounded-full bg-white/5 text-slate-300 border border-white/5 truncate max-w-full">
-                            {item.folder || '01 – Windows'}
+                            {isPrivateFolderSelected ? PRIVATE_FOLDER_LABEL : item.folder || '01 – Windows'}
                           </span>
                         </div>
 
@@ -2170,87 +2691,61 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
                 </button>
               </div>
 
-              {/* Private Protected File Gate */}
-              {selectedItem.isProtected && !unlockedProtectedFiles[selectedItem.id] && !isAuthorizedAdmin ? (
-                <div className="py-8 flex flex-col items-center justify-center text-center space-y-4 max-w-sm mx-auto">
-                  <div className="w-14 h-14 rounded-2xl bg-rose-500/10 border border-rose-500/20 flex items-center justify-center text-rose-400">
-                    <Lock size={26} />
-                  </div>
-                  <div>
-                    <h4 className="text-base font-bold text-white font-mono uppercase">Private Protected Document</h4>
-                    <p className="text-xs text-slate-400 mt-1 leading-relaxed">
-                      This sensitive document requires a separate designated password for authorization.
-                    </p>
-                  </div>
+              {/* Unlocked Document View */}
+              <div className="flex-1 overflow-y-auto py-4 space-y-4">
+                {selectedItem.description && (
+                  <p className="text-xs text-slate-300 leading-relaxed bg-white/5 p-3 rounded-xl border border-white/5">
+                    {selectedItem.description}
+                  </p>
+                )}
 
-                  {fileAuthError && (
-                    <div className="p-2.5 rounded-xl bg-rose-500/10 border border-rose-500/30 text-rose-400 text-xs font-mono">
-                      {fileAuthError}
+                {selectedItem.content ? (
+                  <div className="space-y-1.5">
+                    <div className="flex items-center justify-between text-[11px] font-mono text-slate-400">
+                      <span>Technical Documentation & Commands</span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          navigator.clipboard.writeText(selectedItem.content || '');
+                          showToast('Content copied to clipboard.');
+                        }}
+                        className="flex items-center gap-1 hover:text-white cursor-pointer"
+                      >
+                        <Copy size={11} />
+                        <span>Copy Content</span>
+                      </button>
                     </div>
-                  )}
-
-                  <form onSubmit={handleUnlockPrivateFile} className="w-full space-y-3">
-                    <LagFreeInput
-                      type="password"
-                      value={filePasswordInput}
-                      onChange={(e) => setFilePasswordInput(e.target.value)}
-                      placeholder="Enter document password..."
-                      autoFocus
-                      required
-                      className="w-full bg-[#090a12] border border-white/10 focus:border-[#FF5500] rounded-xl px-3.5 py-2.5 text-xs text-white outline-none font-mono text-center"
+                    <div className="p-4 rounded-xl bg-[#090a10] border border-white/10 text-xs text-slate-200 font-mono whitespace-pre-wrap overflow-x-auto max-h-96 leading-relaxed select-text">
+                      {renderDocumentContentWithLinks(selectedItem.content || '')}
+                    </div>
+                  </div>
+                ) : (selectedItem.fileDataUrl || previewBlobUrl) && selectedItem.fileType.match(/jpg|jpeg|png|webp|gif|svg/i) ? (
+                  <div className="flex justify-center p-2 rounded-xl bg-[#090a10] border border-white/10">
+                    <img
+                      src={selectedItem.fileDataUrl || previewBlobUrl || ''}
+                      alt={selectedItem.name}
+                      className="max-h-72 object-contain rounded-lg"
                     />
-                    <button
-                      type="submit"
-                      disabled={isFileAuthenticating}
-                      className="w-full py-2.5 rounded-xl bg-[#FF5500] hover:bg-[#FF4400] text-white text-xs font-mono font-bold uppercase transition-all disabled:opacity-50 min-h-[44px] cursor-pointer"
-                    >
-                      {isFileAuthenticating ? 'Verifying...' : 'Unlock Document'}
-                    </button>
-                  </form>
-                </div>
-              ) : (
-                /* Unlocked Document View */
-                <div className="flex-1 overflow-y-auto py-4 space-y-4">
-                  {selectedItem.description && (
-                    <p className="text-xs text-slate-300 leading-relaxed bg-white/5 p-3 rounded-xl border border-white/5">
-                      {selectedItem.description}
-                    </p>
-                  )}
+                  </div>
+                ) : (
+                  <div className="p-6 rounded-xl bg-white/5 border border-white/10 text-center space-y-2">
+                    <File size={32} className="mx-auto text-slate-400" />
+                    <p className="text-xs text-slate-300 font-mono">{selectedItem.originalFileName || selectedItem.name}</p>
+                    <p className="text-[11px] text-slate-500">Download to view and run this file.</p>
+                  </div>
+                )}
 
-                  {selectedItem.content ? (
-                    <div className="space-y-1.5">
-                      <div className="flex items-center justify-between text-[11px] font-mono text-slate-400">
-                        <span>Technical Documentation & Commands</span>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            navigator.clipboard.writeText(selectedItem.content || '');
-                            showToast('Content copied to clipboard.');
-                          }}
-                          className="flex items-center gap-1 hover:text-white cursor-pointer"
-                        >
-                          <Copy size={11} />
-                          <span>Copy Content</span>
-                        </button>
-                      </div>
-                      <div className="p-4 rounded-xl bg-[#090a10] border border-white/10 text-xs text-slate-200 font-mono whitespace-pre-wrap overflow-x-auto max-h-96 leading-relaxed select-text">
-                        {renderDocumentContentWithLinks(selectedItem.content || '')}
-                      </div>
-                    </div>
-                  ) : selectedItem.fileDataUrl && selectedItem.fileType.match(/jpg|jpeg|png|webp|gif|svg/) ? (
-                    <div className="flex justify-center p-2 rounded-xl bg-[#090a10] border border-white/10">
-                      <img src={selectedItem.fileDataUrl} alt={selectedItem.name} className="max-h-72 object-contain rounded-lg" />
+                {/* Quick Move to Folder (Disabled for Private Folder items to preserve strict isolation) */}
+                {canEditAndUpload &&
+                  (isPrivateFolderSelected || selectedItem.id.startsWith('private_') ? (
+                    <div className="flex items-center justify-between gap-3 text-xs font-mono bg-rose-500/10 p-3 rounded-xl border border-rose-500/20">
+                      <span className="text-slate-300">Location:</span>
+                      <span className="inline-flex items-center gap-1.5 text-rose-300 font-bold">
+                        <Lock size={12} />
+                        {PRIVATE_FOLDER_LABEL} (Isolated)
+                      </span>
                     </div>
                   ) : (
-                    <div className="p-6 rounded-xl bg-white/5 border border-white/10 text-center space-y-2">
-                      <File size={32} className="mx-auto text-slate-400" />
-                      <p className="text-xs text-slate-300 font-mono">{selectedItem.originalFileName || selectedItem.name}</p>
-                      <p className="text-[11px] text-slate-500">Download to view and run this file.</p>
-                    </div>
-                  )}
-
-                  {/* Quick Move to Folder */}
-                  {canEditAndUpload && (
                     <div className="flex items-center justify-between gap-3 text-xs font-mono bg-white/5 p-3 rounded-xl border border-white/5">
                       <span className="text-slate-400">Knowledge Folder:</span>
                       <select
@@ -2269,16 +2764,18 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
                         ))}
                       </select>
                     </div>
-                  )}
+                  ))}
 
-                  {/* Clickable HTTPS Links */}
-                  {selectedItem.links && selectedItem.links.length > 0 && (
-                    <div className="space-y-2 pt-2">
-                      <span className="text-[11px] font-bold uppercase tracking-wider text-slate-400 font-mono">
-                        Referenced Resources & Downloads
-                      </span>
-                      <div className="space-y-1.5">
-                        {selectedItem.links.map((link, idx) => (
+                {/* Clickable Safe HTTPS Links */}
+                {selectedItem.links && selectedItem.links.filter((l) => isSafeExternalUrl(l.url)).length > 0 && (
+                  <div className="space-y-2 pt-2">
+                    <span className="text-[11px] font-bold uppercase tracking-wider text-slate-400 font-mono">
+                      Referenced Resources & Downloads
+                    </span>
+                    <div className="space-y-1.5">
+                      {selectedItem.links
+                        .filter((link) => isSafeExternalUrl(link.url))
+                        .map((link, idx) => (
                           <a
                             key={idx}
                             href={link.url}
@@ -2290,11 +2787,10 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
                             <ExternalLink size={13} className="shrink-0" />
                           </a>
                         ))}
-                      </div>
                     </div>
-                  )}
-                </div>
-              )}
+                  </div>
+                )}
+              </div>
 
               {/* View Actions Footer */}
               <div className="pt-3 border-t border-white/10 flex items-center justify-between shrink-0">
@@ -2344,91 +2840,7 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
           </div>
         )}
 
-        {/* MODAL: UNLOCK VAULT ADMIN ACCESS */}
-        {activeModal === 'auth_vault' && (
-          <div className="fixed inset-0 z-50 flex items-center justify-center p-4 sm:p-6 bg-black/85 backdrop-blur-md overflow-y-auto">
-            <div className="w-full max-w-md bg-[#131422] border border-white/10 rounded-3xl p-6 sm:p-8 space-y-5 shadow-2xl relative text-left">
-              <div className="flex items-center justify-between">
-                <div className="flex items-center gap-3">
-                  <div className="w-10 h-10 rounded-2xl bg-gradient-to-tr from-[#161726] to-[#25273c] border border-white/10 flex items-center justify-center text-[#FF5500]">
-                    <ShieldCheck size={22} />
-                  </div>
-                  <div>
-                    <h3 className="text-base font-bold uppercase text-white font-mono">Unlock Admin Mode</h3>
-                    <p className="text-[11px] text-slate-400 font-mono">Full document editing & management clearance</p>
-                  </div>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setActiveModal('none');
-                    setAuthError(null);
-                  }}
-                  className="p-1.5 rounded-lg hover:bg-white/10 text-slate-400 hover:text-white"
-                >
-                  <X size={16} />
-                </button>
-              </div>
 
-              {authError && (
-                <div className="p-3 rounded-xl bg-rose-500/10 border border-rose-500/30 text-rose-400 text-xs flex items-start gap-2 font-mono">
-                  <AlertCircle size={15} className="shrink-0 mt-0.5" />
-                  <span>{authError}</span>
-                </div>
-              )}
-
-              <form onSubmit={(e) => handleAuthenticate(e)} className="space-y-4">
-                <div className="space-y-1.5">
-                  <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-300 font-mono">
-                    Security Passcode
-                  </label>
-                  <div className="relative">
-                    <LagFreeInput
-                      type={showPassword ? 'text' : 'password'}
-                      value={passwordInput}
-                      onChange={(e) => {
-                        setPasswordInput(e.target.value);
-                        setAuthError(null);
-                      }}
-                      placeholder="Enter administrator passcode..."
-                      autoFocus
-                      disabled={isAuthenticating}
-                      className="w-full bg-[#090a12] border border-white/10 focus:border-[#FF5500] rounded-xl px-4 py-2.5 text-xs text-white placeholder-slate-500 outline-none transition-all font-mono"
-                    />
-                    <button
-                      type="button"
-                      onClick={() => setShowPassword(!showPassword)}
-                      className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-white p-1 cursor-pointer"
-                      title="Toggle password visibility"
-                    >
-                      {showPassword ? <EyeOff size={15} /> : <Eye size={15} />}
-                    </button>
-                  </div>
-                </div>
-
-                <div className="pt-1">
-                  <button
-                    type="submit"
-                    disabled={isAuthenticating}
-                    className="w-full py-2.5 rounded-xl bg-[#FF5500] hover:bg-[#FF4400] text-white text-xs font-mono font-bold uppercase tracking-wider flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50 min-h-[44px] transition-all"
-                  >
-                    {isAuthenticating ? (
-                      <>
-                        <RefreshCw size={14} className="animate-spin" />
-                        <span>Verifying...</span>
-                      </>
-                    ) : (
-                      <>
-                        <Unlock size={14} />
-                        <span>Unlock Admin Privileges</span>
-                      </>
-                    )}
-                  </button>
-                </div>
-              </form>
-            </div>
-          </div>
-        )}
 
         {/* MODAL: FULL TEXT / DOCUMENT EDITOR WITH AUTO-SAVE */}
         {(activeModal === 'create_text' || activeModal === 'edit_text') && (
@@ -2438,11 +2850,19 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
               <div className="flex items-center justify-between border-b border-white/10 pb-3 shrink-0">
                 <div className="flex items-center gap-2">
                   <h3 className="text-sm sm:text-base font-bold text-white font-mono uppercase">
-                    {activeModal === 'edit_text' ? 'Edit Knowledge Document' : 'New Text Document'}
+                    {isPrivateFolderSelected
+                      ? activeModal === 'edit_text'
+                        ? 'Edit Private Note'
+                        : 'New Private Note'
+                      : activeModal === 'edit_text'
+                        ? 'Edit Knowledge Document'
+                        : 'New Text Document'}
                   </h3>
-                  {/* Auto-save status */}
+                  {/* Auto-save status (disabled for Private Folder for zero local cache leakage) */}
                   <div className="px-2 py-0.5 rounded-full bg-white/5 border border-white/10 text-[10px] font-mono text-slate-400">
-                    {draftStatus === 'saving' ? (
+                    {isPrivateFolderSelected ? (
+                      <span className="text-rose-300 font-bold">Private • No Local Cache</span>
+                    ) : draftStatus === 'saving' ? (
                       <span className="text-amber-400 font-bold">Saving draft…</span>
                     ) : (
                       <span className="text-emerald-400 font-bold">✓ Draft saved {draftTime && `(${draftTime})`}</span>
@@ -2486,9 +2906,11 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
                       </button>
                       <button
                         type="button"
-                        onClick={async () => {
+                        onClick={() => {
                           try {
-                            await deleteDoc(doc(db, 'vault_drafts', recoverableDraft.id));
+                            if (recoverableDraft?.id) {
+                              localStorage.removeItem(recoverableDraft.id);
+                            }
                           } catch {}
                           setRecoverableDraft(null);
                           showToast('Draft discarded.');
@@ -2514,18 +2936,27 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
                     />
                   </div>
                   <div className="space-y-1">
-                    <label className="text-[11px] font-bold uppercase text-slate-300 font-mono">Knowledge Folder</label>
-                    <select
-                      value={docFolder}
-                      onChange={(e) => setDocFolder(e.target.value)}
-                      className="w-full bg-[#0a0b12] border border-white/10 focus:border-[#FF5500] rounded-xl px-3 py-2 text-xs text-white outline-none font-mono"
-                    >
-                      {folders.map((f) => (
-                        <option key={f.id} value={f.name}>
-                          {f.name}
-                        </option>
-                      ))}
-                    </select>
+                    <label className="text-[11px] font-bold uppercase text-slate-300 font-mono">
+                      {isPrivateFolderSelected ? 'Protected Folder' : 'Knowledge Folder'}
+                    </label>
+                    {isPrivateFolderSelected ? (
+                      <div className="w-full bg-rose-500/10 border border-rose-500/30 rounded-xl px-3 py-2 text-xs text-rose-300 font-mono font-bold flex items-center gap-1.5">
+                        <Lock size={12} />
+                        <span>{PRIVATE_FOLDER_LABEL}</span>
+                      </div>
+                    ) : (
+                      <select
+                        value={docFolder}
+                        onChange={(e) => setDocFolder(e.target.value)}
+                        className="w-full bg-[#0a0b12] border border-white/10 focus:border-[#FF5500] rounded-xl px-3 py-2 text-xs text-white outline-none font-mono"
+                      >
+                        {folders.map((f) => (
+                          <option key={f.id} value={f.name}>
+                            {f.name}
+                          </option>
+                        ))}
+                      </select>
+                    )}
                   </div>
                 </div>
 
@@ -2757,7 +3188,9 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
           <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-6 bg-black/85 backdrop-blur-md overflow-y-auto">
             <div className="w-full max-w-lg bg-[#141524] border border-white/10 rounded-2xl md:rounded-3xl p-5 sm:p-7 flex flex-col shadow-2xl relative text-left">
               <div className="flex items-center justify-between border-b border-white/10 pb-3 shrink-0">
-                <h3 className="text-sm sm:text-base font-bold text-white font-mono uppercase">Upload File to Vault</h3>
+                <h3 className="text-sm sm:text-base font-bold text-white font-mono uppercase">
+                  {isPrivateFolderSelected ? 'Upload File to Private Folder' : 'Upload File to Vault'}
+                </h3>
                 <button
                   type="button"
                   onClick={() => {
@@ -2928,17 +3361,24 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
                     </div>
                     <div className="space-y-1">
                       <label className="text-[11px] font-bold uppercase text-slate-300 font-mono">Target Folder</label>
-                      <select
-                        value={uploadFolder}
-                        onChange={(e) => setUploadFolder(e.target.value)}
-                        className="w-full bg-[#0a0b12] border border-white/10 focus:border-[#FF5500] rounded-xl px-3 py-2 text-xs text-white outline-none font-mono"
-                      >
-                        {folders.map((f) => (
-                          <option key={f.id} value={f.name}>
-                            {f.name}
-                          </option>
-                        ))}
-                      </select>
+                      {isPrivateFolderSelected ? (
+                        <div className="w-full bg-rose-500/10 border border-rose-500/30 rounded-xl px-3 py-2 text-xs text-rose-300 font-mono font-bold flex items-center gap-1.5">
+                          <Lock size={12} />
+                          <span>{PRIVATE_FOLDER_LABEL}</span>
+                        </div>
+                      ) : (
+                        <select
+                          value={uploadFolder}
+                          onChange={(e) => setUploadFolder(e.target.value)}
+                          className="w-full bg-[#0a0b12] border border-white/10 focus:border-[#FF5500] rounded-xl px-3 py-2 text-xs text-white outline-none font-mono"
+                        >
+                          {folders.map((f) => (
+                            <option key={f.id} value={f.name}>
+                              {f.name}
+                            </option>
+                          ))}
+                        </select>
+                      )}
                     </div>
                   </div>
 
@@ -3159,24 +3599,24 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
                   />
                 </div>
                 <div className="space-y-1">
-                  <label className="text-[11px] font-bold uppercase text-slate-300 font-mono">New Passcode</label>
+                  <label className="text-[11px] font-bold uppercase text-slate-300 font-mono">New Password (min 8 chars)</label>
                   <LagFreeInput
                     type="password"
                     value={newPwInput}
                     onChange={(e) => setNewPwInput(e.target.value)}
                     required
-                    minLength={6}
+                    minLength={8}
                     className="w-full bg-[#0a0b12] border border-white/10 focus:border-[#FF5500] rounded-xl px-3 py-2 text-xs text-white outline-none font-mono"
                   />
                 </div>
                 <div className="space-y-1">
-                  <label className="text-[11px] font-bold uppercase text-slate-300 font-mono">Confirm New Passcode</label>
+                  <label className="text-[11px] font-bold uppercase text-slate-300 font-mono">Confirm New Password</label>
                   <LagFreeInput
                     type="password"
                     value={confirmPwInput}
                     onChange={(e) => setConfirmPwInput(e.target.value)}
                     required
-                    minLength={6}
+                    minLength={8}
                     className="w-full bg-[#0a0b12] border border-white/10 focus:border-[#FF5500] rounded-xl px-3 py-2 text-xs text-white outline-none font-mono"
                   />
                 </div>
@@ -3194,7 +3634,105 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
                     disabled={isChangingPw}
                     className="px-5 py-2 rounded-xl bg-[#FF5500] text-white text-xs font-bold uppercase font-mono disabled:opacity-50"
                   >
-                    {isChangingPw ? 'Updating...' : 'Update Passcode'}
+                    {isChangingPw ? 'Updating...' : 'Update Password'}
+                  </button>
+                </div>
+              </form>
+            </div>
+          </div>
+        )}
+
+        {/* MODAL: CHANGE PRIVATE FOLDER PASSWORD (Strictly accessible ONLY inside authenticated Private Folder) */}
+        {activeModal === 'change_private_password' && isPrivateFolderSelected && isPrivateFolderUnlocked && (
+          <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-6 bg-black/85 backdrop-blur-md overflow-y-auto">
+            <div className="w-full max-w-md bg-[#141524] border border-rose-500/25 rounded-2xl md:rounded-3xl p-5 sm:p-7 space-y-4 shadow-2xl relative text-left">
+              <div className="flex items-center justify-between border-b border-white/10 pb-3">
+                <div className="flex items-center gap-2">
+                  <KeyRound size={16} className="text-emerald-400" />
+                  <h3 className="text-sm font-bold text-white font-mono uppercase">Change Private Folder Password</h3>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setActiveModal('none')}
+                  className="p-1 rounded-lg hover:bg-white/10 text-slate-400 hover:text-white"
+                >
+                  <X size={16} />
+                </button>
+              </div>
+
+              <p className="text-[11px] text-slate-400 font-mono leading-relaxed">
+                Enter your current Private Folder password to set a new independent password. Your main Vault password will remain unchanged.
+              </p>
+
+              {privatePwChangeStatus && (
+                <div
+                  className={`p-3 rounded-xl text-xs font-mono ${
+                    privatePwChangeStatus.type === 'success'
+                      ? 'bg-emerald-500/10 border border-emerald-500/30 text-emerald-400'
+                      : 'bg-rose-500/10 border border-rose-500/30 text-rose-400'
+                  }`}
+                >
+                  {privatePwChangeStatus.text}
+                </div>
+              )}
+
+              <form onSubmit={handleChangePrivatePassword} className="space-y-3">
+                <div className="space-y-1">
+                  <label className="text-[11px] font-bold uppercase text-slate-300 font-mono">
+                    Current Private Folder Password
+                  </label>
+                  <LagFreeInput
+                    type="password"
+                    value={currentPrivatePwInput}
+                    onChange={(e) => setCurrentPrivatePwInput(e.target.value)}
+                    required
+                    autoComplete="off"
+                    className="w-full bg-[#0a0b12] border border-white/10 focus:border-emerald-500 rounded-xl px-3 py-2 text-xs text-white outline-none font-mono"
+                  />
+                </div>
+                <div className="space-y-1">
+                  <label className="text-[11px] font-bold uppercase text-slate-300 font-mono">
+                    New Password (min 8 chars)
+                  </label>
+                  <LagFreeInput
+                    type="password"
+                    value={newPrivatePwInput}
+                    onChange={(e) => setNewPrivatePwInput(e.target.value)}
+                    required
+                    minLength={8}
+                    autoComplete="new-password"
+                    className="w-full bg-[#0a0b12] border border-white/10 focus:border-emerald-500 rounded-xl px-3 py-2 text-xs text-white outline-none font-mono"
+                  />
+                </div>
+                <div className="space-y-1">
+                  <label className="text-[11px] font-bold uppercase text-slate-300 font-mono">
+                    Confirm New Password
+                  </label>
+                  <LagFreeInput
+                    type="password"
+                    value={confirmPrivatePwInput}
+                    onChange={(e) => setConfirmPrivatePwInput(e.target.value)}
+                    required
+                    minLength={8}
+                    autoComplete="new-password"
+                    className="w-full bg-[#0a0b12] border border-white/10 focus:border-emerald-500 rounded-xl px-3 py-2 text-xs text-white outline-none font-mono"
+                  />
+                </div>
+
+                <div className="flex items-center justify-end gap-2 pt-2 border-t border-white/10">
+                  <button
+                    type="button"
+                    onClick={() => setActiveModal('none')}
+                    className="px-4 py-2 rounded-xl bg-white/5 hover:bg-white/10 text-slate-300 text-xs font-mono"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={isChangingPrivatePw}
+                    className="px-5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold uppercase font-mono disabled:opacity-50"
+                  >
+                    {isChangingPrivatePw ? 'Updating...' : 'Save New Password'}
                   </button>
                 </div>
               </form>

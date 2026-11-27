@@ -199,6 +199,10 @@ export interface ReelPurchaseOrder {
     masterGoogleDrive?: string;
     directTokenDownload?: string;
   } | null;
+  emailNotificationStatus?: 'sent' | 'failed' | 'not_configured' | 'pending' | string;
+  emailSentAt?: string;
+  emailSendCount?: number;
+  emailNotificationError?: string;
   createdAt: string;
   updatedAt: string;
   auditLogs: {
@@ -332,7 +336,7 @@ export const DEFAULT_OFFER_POPUP_CONFIG: OfferPopupConfig = {
   masterVaultLink: 'https://drive.google.com/drive/folders/1jkXdin8dyQ99mYKxC2JOczG8e7EHlF3C?usp=sharing',
   supportLink: 'https://wa.me/919864361940?text=Hi%20Murari,%20I%20have%20a%20question%20about%20the%20150K%2B%20Reels%20Puja%20Pack',
   floatingBadgeLink: '',
-  badgeText: '🎉 PUJA SPECIAL OFFER',
+  badgeText: 'PUJA OFFER',
   discountBadge: '90% OFF LIMITED TIME',
   headline: '150K+ MEGA PACK — REELS & SHORTS',
   subheadline: 'Take your content creation to the next level with a massive collection of high-retention vertical videos. Ready for Instagram Reels, YouTube Shorts, and TikTok.',
@@ -346,7 +350,7 @@ export const DEFAULT_OFFER_POPUP_CONFIG: OfferPopupConfig = {
   primaryButtonLink: '',
   secondaryButtonText: 'Explore Categories',
   secondaryButtonLink: '',
-  floatingBadgeTitle: '🎉 PUJA OFFER',
+  floatingBadgeTitle: 'PUJA OFFER',
   floatingBadgeSubtext: '150K+ Reels Pack · ₹199',
   trustBadges: [
     '100% Watermark Free',
@@ -366,5 +370,29 @@ export const DEFAULT_OFFER_POPUP_CONFIG: OfferPopupConfig = {
   ]
 };
 
+export function normalizePujaOfferText(text?: string | null, fallback = 'Puja Offer'): string {
+  if (!text || typeof text !== 'string') return fallback;
+  const cleaned = text
+    .replace(/🎉\s*/g, '')
+    .replace(/durga\s+puja\s+special\s+offer/gi, 'Puja Offer')
+    .replace(/durga\s+puja\s+offer/gi, 'Puja Offer')
+    .replace(/durga\s+puja/gi, 'Puja Offer')
+    .replace(/puja\s+special\s+offer/gi, 'Puja Offer')
+    .replace(/puja\s+special/gi, 'Puja Offer')
+    .replace(/\s{2,}/g, ' ')
+    .trim();
+  return cleaned || fallback;
+}
 
-
+export function normalizeOfferPopupConfig(cfg?: Partial<OfferPopupConfig> | null): OfferPopupConfig {
+  const merged: OfferPopupConfig = {
+    ...DEFAULT_OFFER_POPUP_CONFIG,
+    ...(cfg || {}),
+  };
+  return {
+    ...merged,
+    badgeText: normalizePujaOfferText(merged.badgeText, 'PUJA OFFER').toUpperCase(),
+    floatingBadgeTitle: normalizePujaOfferText(merged.floatingBadgeTitle, 'PUJA OFFER').toUpperCase(),
+    primaryButtonText: normalizePujaOfferText(merged.primaryButtonText, DEFAULT_OFFER_POPUP_CONFIG.primaryButtonText),
+  };
+}

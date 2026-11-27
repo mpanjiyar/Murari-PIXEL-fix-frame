@@ -114,6 +114,7 @@ import { GalleryItemCard } from './components/GalleryItemCard';
 import {
   LOCAL_GALLERY_ASSETS,
   normalizeGalleryItems,
+  normalizeInstagramPosts,
   resolveGalleryImageUrl,
   getImageFallbackChain,
 } from './utils/galleryImageResolver';
@@ -563,105 +564,30 @@ export default function App() {
   const [hoveredTab, setHoveredTab] = useState<string | null>(null);
   const [isDiagDropdownOpen, setIsDiagDropdownOpen] = useState(false);
   const [currentTheme, setCurrentTheme] = useState<'normal' | 'mono' | 'light'>(() => {
-    const saved = localStorage.getItem('mp_portfolio_theme_v2');
-    if (!saved) {
-      return 'light'; // Standard default is light mode
+    try {
+      const saved = localStorage.getItem('mp_portfolio_theme_v2');
+      if (!saved) {
+        return 'light'; // Standard default is light mode
+      }
+      return (saved as any) || 'light';
+    } catch {
+      return 'light';
     }
-    return (saved as any) || 'light';
   });
+
+  // Keep Tailwind v4 `.dark` root variant & browser color-scheme perfectly in sync with selected theme
+  useEffect(() => {
+    const isDark = currentTheme !== 'light';
+    document.documentElement.classList.toggle('dark', isDark);
+    document.documentElement.style.colorScheme = isDark ? 'dark' : 'light';
+  }, [currentTheme]);
+
+  // Progressive rendering limit so galleries with 50-500+ photos stay instantaneous
+  const [galleryVisibleCount, setGalleryVisibleCount] = useState<number>(24);
 
   const [isVaultOpen, setIsVaultOpen] = useState(false);
   const [isReelsModalOpen, setIsReelsModalOpen] = useState(false);
   const [reelsModalInitialTab, setReelsModalInitialTab] = useState<'checkout' | 'categories' | 'included' | 'faq'>('checkout');
-
-  // Vault Security & Access Control State: 'LOCKED' | 'PENDING_APPROVAL' | 'APPROVED' | 'REJECTED'
-  const [customerOrderId, setCustomerOrderId] = useState<string>(() => {
-    return localStorage.getItem('pixelfix_reels_order_id') || '';
-  });
-  const [customerPhone, setCustomerPhone] = useState<string>(() => {
-    return localStorage.getItem('pixelfix_reels_phone') || '';
-  });
-  const [vaultAccessState, setVaultAccessState] = useState<'LOCKED' | 'PENDING_APPROVAL' | 'APPROVED' | 'REJECTED'>('LOCKED');
-
-  // Verify Customer Access Status on Mount & Interval
-  useEffect(() => {
-    let isMounted = true;
-
-    const checkAccess = async () => {
-      // Admin bypasses lock with master credentials
-      const adminAuth = localStorage.getItem('mp_admin_authorized') === 'true';
-      if (adminAuth) {
-        if (isMounted) setVaultAccessState('APPROVED');
-        return;
-      }
-
-      const activeOrderId = localStorage.getItem('pixelfix_reels_order_id') || customerOrderId;
-      const activePhone = localStorage.getItem('pixelfix_reels_phone') || customerPhone;
-
-      if (!activeOrderId) {
-        if (isMounted) setVaultAccessState('LOCKED');
-        return;
-      }
-
-      try {
-        const res = await fetch(`/api/vault/access-status?orderId=${encodeURIComponent(activeOrderId)}&phone=${encodeURIComponent(activePhone || '')}`);
-        const data = await res.json();
-        if (!isMounted) return;
-
-        const statusUpper = String(data.status || '').toUpperCase();
-        if (data.isApproved || statusUpper === 'APPROVED') {
-          setVaultAccessState('APPROVED');
-        } else if (statusUpper === 'PENDING_APPROVAL') {
-          setVaultAccessState('PENDING_APPROVAL');
-        } else if (statusUpper === 'REJECTED' || statusUpper === 'REFUNDED') {
-          setVaultAccessState('REJECTED');
-        } else {
-          setVaultAccessState('LOCKED');
-        }
-      } catch (err) {
-        // Keep current state on transient network error
-      }
-    };
-
-    checkAccess();
-    const interval = setInterval(checkAccess, 12000);
-
-    // Also listen to storage events across tabs
-    const handleStorageChange = () => {
-      const newOrderId = localStorage.getItem('pixelfix_reels_order_id') || '';
-      const newPhone = localStorage.getItem('pixelfix_reels_phone') || '';
-      setCustomerOrderId(newOrderId);
-      setCustomerPhone(newPhone);
-      checkAccess();
-    };
-    window.addEventListener('storage', handleStorageChange);
-
-    // Real-time SSE listener for immediate approval/revocation
-    let sse: EventSource | null = null;
-    const activeOrderId = localStorage.getItem('pixelfix_reels_order_id') || customerOrderId;
-    if (activeOrderId) {
-      try {
-        sse = new EventSource(`/api/reels/events?orderId=${encodeURIComponent(activeOrderId)}`);
-        sse.onmessage = (event) => {
-          try {
-            const payload = JSON.parse(event.data);
-            if (payload.eventType === 'ORDER_APPROVED') {
-              if (isMounted) setVaultAccessState('APPROVED');
-            } else if (payload.eventType === 'ORDER_REJECTED' || payload.eventType === 'ACCESS_REVOKED') {
-              if (isMounted) setVaultAccessState('REJECTED');
-            }
-          } catch (_) {}
-        };
-      } catch (_) {}
-    }
-
-    return () => {
-      isMounted = false;
-      clearInterval(interval);
-      window.removeEventListener('storage', handleStorageChange);
-      if (sse) sse.close();
-    };
-  }, [customerOrderId, customerPhone]);
 
   // Full-Screen Vault Route Navigators
   const openVaultPage = useCallback(() => {
@@ -801,13 +727,21 @@ export default function App() {
   });
 
   const [contactMessages, setContactMessages] = useState<ContactMessage[]>(() => {
-    const saved = localStorage.getItem('mp_contact_messages');
-    return saved ? JSON.parse(saved) : [];
+    try {
+      const saved = localStorage.getItem('mp_contact_messages');
+      return saved ? JSON.parse(saved) : [];
+    } catch {
+      return [];
+    }
   });
 
   const [notificationLogs, setNotificationLogs] = useState<NotificationLog[]>(() => {
-    const saved = localStorage.getItem('mp_notification_logs');
-    return saved ? JSON.parse(saved) : [];
+    try {
+      const saved = localStorage.getItem('mp_notification_logs');
+      return saved ? JSON.parse(saved) : [];
+    } catch {
+      return [];
+    }
   });
 
   // Interactive dynamic quote generator state variables
@@ -844,16 +778,13 @@ export default function App() {
       try {
         const parsed = JSON.parse(saved);
         if (Array.isArray(parsed) && parsed.length > 0) {
-          return parsed.map((p: any) => ({
-            ...p,
-            permalink: p.permalink || 'https://www.instagram.com/mpanjiyar1'
-          }));
+          return normalizeInstagramPosts(parsed);
         }
       } catch (e) {
         // Fall through
       }
     }
-    return INSTAGRAM_POSTS.map(p => ({ ...p, permalink: 'https://www.instagram.com/mpanjiyar1' }));
+    return normalizeInstagramPosts(INSTAGRAM_POSTS);
   });
 
   const [instagramAccessToken, setInstagramAccessToken] = useState<string>(() => {
@@ -1583,7 +1514,7 @@ export default function App() {
           try {
             if (data.galleryItems && Array.isArray(data.galleryItems)) {
               await setDoc(doc(db, 'site_config', 'gallery_items'), { id: 'gallery_items', galleryItems: data.galleryItems });
-              setGalleryItems(data.galleryItems);
+              setGalleryItems(normalizeGalleryItems(data.galleryItems));
             }
             if (data.testimonials && Array.isArray(data.testimonials)) {
               await setDoc(doc(db, 'site_config', 'testimonials'), { id: 'testimonials', testimonials: data.testimonials });
@@ -1595,7 +1526,7 @@ export default function App() {
             }
             if (data.instagramPosts && Array.isArray(data.instagramPosts)) {
               await setDoc(doc(db, 'site_config', 'instagram_posts'), { id: 'instagram_posts', instagramPosts: data.instagramPosts });
-              setInstagramPosts(data.instagramPosts);
+              setInstagramPosts(normalizeInstagramPosts(data.instagramPosts));
             }
 
             // Shrink/clean the homepage document by removing the bloated lists
@@ -1613,7 +1544,7 @@ export default function App() {
         } else {
           // Fallback if split documents don't exist yet but no migration is needed (empty states)
           if (data.galleryItems && Array.isArray(data.galleryItems)) {
-            setGalleryItems(prev => prev.length === 0 ? data.galleryItems : prev);
+            setGalleryItems(prev => prev.length === 0 ? normalizeGalleryItems(data.galleryItems) : prev);
           }
           if (data.testimonials && Array.isArray(data.testimonials)) {
             setTestimonials(prev => prev.length === 0 ? data.testimonials : prev);
@@ -1622,7 +1553,7 @@ export default function App() {
             setPixelFixReviews(prev => prev.length === 0 ? data.pixelFixReviews : prev);
           }
           if (data.instagramPosts && Array.isArray(data.instagramPosts)) {
-            setInstagramPosts(prev => prev.length === 0 ? data.instagramPosts : prev);
+            setInstagramPosts(prev => prev.length === 0 ? normalizeInstagramPosts(data.instagramPosts) : prev);
           }
         }
       } else if (isInitialSite) {
@@ -1726,7 +1657,7 @@ export default function App() {
       if (docSnap.exists()) {
         const data = docSnap.data();
         if (data.instagramPosts && Array.isArray(data.instagramPosts)) {
-          setInstagramPosts(data.instagramPosts);
+          setInstagramPosts(normalizeInstagramPosts(data.instagramPosts));
         }
       }
     }, (err) => {
@@ -3170,31 +3101,77 @@ export default function App() {
   }, [activeTab]);
 
   useEffect(() => {
-    localStorage.setItem('mp_gallery_items', JSON.stringify(galleryItems));
+    try {
+      // Avoid blocking main thread or overflowing localStorage quota with huge base64 data URIs
+      const cacheSafeItems = galleryItems.filter(
+        (item) => !(item.imageUrl && item.imageUrl.startsWith('data:') && item.imageUrl.length > 120000)
+      );
+      if (cacheSafeItems.length === galleryItems.length) {
+        localStorage.setItem('mp_gallery_items', JSON.stringify(galleryItems));
+      } else {
+        // Store lightweight cache without oversized inline blobs (Firestore hydrates full items cleanly)
+        const lightweight = galleryItems.map((item) => {
+          if (item.imageUrl && item.imageUrl.startsWith('data:') && item.imageUrl.length > 120000) {
+            const fallbackUrl =
+              INITIAL_GALLERY_ITEMS.find((init) => init.id === item.id)?.imageUrl ||
+              LOCAL_GALLERY_ASSETS.sacredWeddingRituals;
+            return { ...item, imageUrl: fallbackUrl };
+          }
+          return item;
+        });
+        localStorage.setItem('mp_gallery_items', JSON.stringify(lightweight));
+      }
+    } catch {
+      // Ignore QuotaExceededError / private browsing storage restrictions gracefully
+    }
   }, [galleryItems]);
 
   useEffect(() => {
-    localStorage.setItem('mp_contact_messages', JSON.stringify(contactMessages));
+    try {
+      localStorage.setItem('mp_contact_messages', JSON.stringify(contactMessages));
+    } catch {
+      // Ignore storage quota errors
+    }
   }, [contactMessages]);
 
   useEffect(() => {
-    localStorage.setItem('mp_notification_logs', JSON.stringify(notificationLogs));
+    try {
+      localStorage.setItem('mp_notification_logs', JSON.stringify(notificationLogs));
+    } catch {
+      // Ignore storage quota errors
+    }
   }, [notificationLogs]);
 
   useEffect(() => {
-    localStorage.setItem('mp_it_services_custom', JSON.stringify(itServices));
+    try {
+      localStorage.setItem('mp_it_services_custom', JSON.stringify(itServices));
+    } catch {
+      // Ignore storage quota errors
+    }
   }, [itServices]);
 
   useEffect(() => {
-    localStorage.setItem('mp_photo_services_custom', JSON.stringify(photoServices));
+    try {
+      localStorage.setItem('mp_photo_services_custom', JSON.stringify(photoServices));
+    } catch {
+      // Ignore storage quota errors
+    }
   }, [photoServices]);
 
   useEffect(() => {
-    localStorage.setItem('mp_instagram_posts', JSON.stringify(instagramPosts));
+    try {
+      localStorage.setItem('mp_instagram_posts', JSON.stringify(instagramPosts));
+    } catch {
+      // Ignore storage quota errors
+    }
   }, [instagramPosts]);
 
   useEffect(() => {
-    localStorage.setItem('mp_instagram_access_token', instagramAccessToken);
+    try {
+      localStorage.setItem('mp_instagram_access_token', instagramAccessToken);
+    } catch {
+      // Ignore storage quota errors
+    }
   }, [instagramAccessToken]);
 
   // Lock scroll when mobile side menu is open
@@ -4232,6 +4209,16 @@ export default function App() {
     return items;
   }, [galleryItems, galleryTagsMap, activeGalleryFilter, activeGalleryTagFilter, gallerySearchQuery]);
 
+  // Reset progressive batch window whenever gallery filter/search changes
+  useEffect(() => {
+    setGalleryVisibleCount(24);
+  }, [activeGalleryFilter, activeGalleryTagFilter, gallerySearchQuery]);
+
+  const visibleGalleryItems = useMemo(
+    () => filteredItems.slice(0, galleryVisibleCount),
+    [filteredItems, galleryVisibleCount]
+  );
+
   // Stable memoized callbacks for GalleryItemCard so React.memo prevents wasted re-renders
   const handlePreviewGalleryItem = useCallback((previewTarget: GalleryItem) => {
     setPreviewImage(previewTarget);
@@ -4869,7 +4856,7 @@ export default function App() {
               </div>
             </div>
 
-            {/* Durga Puja Special Offer Button */}
+            {/* Puja Offer Button */}
             <motion.button
               whileHover={{ scale: 1.04 }}
               whileTap={{ scale: 0.96 }}
@@ -4880,7 +4867,7 @@ export default function App() {
               className="hidden lg:inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-[10px] font-mono font-black uppercase tracking-wider bg-gradient-to-r from-amber-400 via-orange-400 to-amber-500 text-slate-950 shadow-md hover:shadow-amber-500/30 border border-amber-300/40 transition-all cursor-pointer"
             >
               <Sparkles size={11} className="stroke-[2.5]" />
-              <span>🎉 150K REELS · ₹199</span>
+              <span>PUJA OFFER · ₹199</span>
             </motion.button>
           </div>
 
@@ -5056,7 +5043,7 @@ export default function App() {
                 })}
               </motion.div>
 
-              {/* Drawer Durga Puja Special Offer Banner */}
+              {/* Drawer Puja Offer Banner */}
               <div className="pt-4">
                 <button
                   type="button"
@@ -5069,7 +5056,7 @@ export default function App() {
                 >
                   <span className="flex items-center gap-1.5">
                     <Sparkles size={13} className="stroke-[2.5]" />
-                    <span>🎉 PUJA SPECIAL OFFER</span>
+                    <span>PUJA OFFER</span>
                   </span>
                   <span className="bg-slate-950 text-amber-300 px-2.5 py-0.5 rounded-full text-[10px] font-bold border border-amber-400/40">
                     ₹199 ONLY
@@ -5180,8 +5167,7 @@ export default function App() {
                 {[
                   { id: 'bios', label: 'BIOS Keys Finder', icon: KeyRound, desc: 'Motherboard startup key mappings' },
                   { id: 'beep', label: 'Beep Diagnostician', icon: Volume2, desc: 'Motherboard acoustic POST translator' },
-                  { id: 'smps', label: 'PSU Wattage Calculator', icon: Zap, desc: 'Precision Power Supply load calculator' },
-                  ...(vaultAccessState === 'APPROVED' ? [{ id: 'vault', label: 'Download Vault', icon: Lock, desc: 'Verified technical docs & downloads' }] : [])
+                  { id: 'smps', label: 'PSU Wattage Calculator', icon: Zap, desc: 'Precision Power Supply load calculator' }
                 ].map(tool => {
                   const Icon = tool.icon;
                   const active = activeTab === tool.id;
@@ -5190,12 +5176,8 @@ export default function App() {
                       id={`quick-tool-btn-${tool.id}`}
                       key={tool.id}
                       onClick={() => {
-                        if (tool.id === 'vault') {
-                          openVaultPage();
-                        } else {
-                          setActiveTab(tool.id as any);
-                          window.scrollTo({ top: 0, behavior: 'smooth' });
-                        }
+                        setActiveTab(tool.id as any);
+                        window.scrollTo({ top: 0, behavior: 'smooth' });
                       }}
                       className={`group flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-[11px] font-black uppercase tracking-wider transition-all duration-250 border cursor-pointer ${
                         active 
@@ -5212,18 +5194,13 @@ export default function App() {
                   );
                 })}
 
-                {/* Clear Pending Approval Status Chip if Payment is awaiting Murari's verification */}
-                {vaultAccessState === 'PENDING_APPROVAL' && (
-                  <button
-                    type="button"
-                    onClick={openVaultPage}
-                    className="group flex items-center gap-1.5 px-3 py-2 rounded-xl text-[10.5px] font-black uppercase tracking-wider bg-amber-500/10 border border-amber-500/30 text-amber-500 hover:bg-amber-500/20 transition-all cursor-pointer animate-pulse shrink-0"
-                    title="Payment Received — Murari Panjiyar is verifying your transaction"
-                  >
-                    <Clock size={12} className="shrink-0 text-amber-500" />
-                    <span>Payment Pending Approval</span>
-                  </button>
-                )}
+                {/* Icon-Only Secure Vault Trigger in its original Diagnostics Bar slot */}
+                <VaultTriggerButton
+                  onClick={openVaultPage}
+                  currentTheme={currentTheme}
+                  size="sm"
+                  isActive={activeTab === 'vault'}
+                />
               </div>
 
               {/* Minimalist iFixit PC & Laptop repair resource link containing only a very small laptop icon */}
@@ -5553,25 +5530,11 @@ export default function App() {
                 </ScrollReveal>
 
                 <div className="flex items-center gap-2.5 shrink-0 pt-0.5 sm:pt-1">
-                  {vaultAccessState === 'APPROVED' && (
-                    <VaultTriggerButton
-                      onClick={openVaultPage}
-                      currentTheme={currentTheme}
-                      tooltipText="Download Vault"
-                      tooltipPosition="bottom"
-                    />
-                  )}
-                  {vaultAccessState === 'PENDING_APPROVAL' && (
-                    <button
-                      type="button"
-                      onClick={openVaultPage}
-                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-[10px] font-bold uppercase tracking-wider bg-amber-500/10 border border-amber-500/30 text-amber-500 hover:bg-amber-500/20 transition-all cursor-pointer animate-pulse"
-                      title="Payment Under Review by Murari Panjiyar"
-                    >
-                      <Clock size={11} className="shrink-0" />
-                      <span>Pending Approval</span>
-                    </button>
-                  )}
+                  <VaultTriggerButton
+                    onClick={openVaultPage}
+                    currentTheme={currentTheme}
+                    size="md"
+                  />
                   {isAuthorized && (
                     <button
                       type="button"
@@ -6684,33 +6647,18 @@ export default function App() {
             {/* Ambient Background with subtle IT hardware/networking animations */}
             <PixelFixBackground currentTheme={currentTheme} />
 
-            {/* Top-Right Corner Premium Vault Trigger Icon */}
-            {(vaultAccessState === 'APPROVED' || vaultAccessState === 'PENDING_APPROVAL') && (
-              <div className="absolute top-3.5 right-3.5 sm:top-5 sm:right-6 md:top-6 md:right-8 z-20">
-                {vaultAccessState === 'APPROVED' ? (
-                  <VaultTriggerButton
-                    onClick={openVaultPage}
-                    currentTheme={currentTheme}
-                    tooltipText="Download Vault"
-                    tooltipPosition="bottom"
-                  />
-                ) : (
-                  <button
-                    type="button"
-                    onClick={openVaultPage}
-                    className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-[10px] font-bold uppercase tracking-wider bg-amber-500/10 border border-amber-500/30 text-amber-500 hover:bg-amber-500/20 transition-all cursor-pointer animate-pulse"
-                    title="Payment Pending Approval"
-                  >
-                    <Clock size={11} className="shrink-0" />
-                    <span className="hidden sm:inline">Pending Approval</span>
-                  </button>
-                )}
-              </div>
-            )}
+            {/* Top-Right Corner Modern Icon-Only Vault Trigger */}
+            <div className="absolute top-3.5 right-3.5 sm:top-5 sm:right-6 md:top-6 md:right-8 z-20">
+              <VaultTriggerButton
+                onClick={openVaultPage}
+                currentTheme={currentTheme}
+                size="md"
+              />
+            </div>
 
             <div className="relative z-10 space-y-12">
             {/* Header branding taglines */}
-            <div className="text-center space-y-4 max-w-3xl mx-auto">
+            <div className="text-center space-y-4 max-w-3xl mx-auto pt-10 sm:pt-0">
               <span className="inline-block bg-[#FF5500]/10 text-[#FF5500] text-xs font-bold uppercase tracking-widest px-4 py-1 rounded-full border border-[#FF5500]/20 font-mono">
                 TECHVANTA — AT-DOORSTEP IT Support
               </span>
@@ -7593,49 +7541,67 @@ export default function App() {
                 </div>
               </div>
             ) : (
-              <div className="grid grid-cols-1 xs:grid-cols-2 md:grid-cols-3 xl:grid-cols-4 gap-4 sm:gap-5 lg:gap-6">
-                {filteredItems.map((item, idx) => (
-                  <GalleryItemCard
-                    key={item.id}
-                    item={item}
-                    tags={galleryTagsMap.get(item.id) || []}
-                    categoryLabel={getCategoryLabel(item.category)}
-                    cardStyle={s.card}
-                    currentTheme={currentTheme}
-                    isAuthorized={isAuthorized}
-                    priority={idx < 6}
-                    onPreview={handlePreviewGalleryItem}
-                    onEdit={handleEditGalleryItem}
-                    onDelete={handleDeleteGalleryCardItem}
-                  />
-                ))}
+              <div className="space-y-6">
+                <div className="grid grid-cols-1 xs:grid-cols-2 md:grid-cols-3 xl:grid-cols-4 gap-4 sm:gap-5 lg:gap-6">
+                  {visibleGalleryItems.map((item, idx) => (
+                    <GalleryItemCard
+                      key={item.id}
+                      item={item}
+                      tags={galleryTagsMap.get(item.id) || []}
+                      categoryLabel={getCategoryLabel(item.category)}
+                      cardStyle={s.card}
+                      currentTheme={currentTheme}
+                      isAuthorized={isAuthorized}
+                      priority={idx < 8}
+                      onPreview={handlePreviewGalleryItem}
+                      onEdit={handleEditGalleryItem}
+                      onDelete={handleDeleteGalleryCardItem}
+                    />
+                  ))}
 
-                {isAuthorized && (
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setEditingItem({
-                        type: 'gallery_item',
-                        data: {
-                          id: 'g_' + Date.now(),
-                          title: 'New Showcase Portfolio by Murari Panjiyar',
-                          category: activeGalleryFilter === 'all' ? 'wedding' : activeGalleryFilter,
-                          imageUrl: LOCAL_GALLERY_ASSETS.bridalChadarEntry,
-                          altText: 'Stunning Indian portfolio shoot by Murari Panjiyar',
-                          date: new Date().toISOString().split('T')[0],
-                          cameraInfo: 'Nikon Z8 • NIKKOR Z 85mm f/1.2 S',
-                        },
-                      })
-                    }
-                    className={`group rounded-2xl overflow-hidden min-h-[240px] border-2 border-dashed flex flex-col items-center justify-center gap-2 p-6 cursor-pointer transition-colors ${
-                      currentTheme === 'light'
-                        ? 'border-slate-300 hover:border-[#FF5500] hover:bg-slate-50 text-slate-600'
-                        : 'border-white/15 hover:border-[#FF5500] hover:bg-white/5 text-slate-300'
-                    }`}
-                  >
-                    <Plus size={26} className="text-[#FF5500]" />
-                    <span className="text-xs font-bold text-center">Add New Showcase</span>
-                  </button>
+                  {isAuthorized && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setEditingItem({
+                          type: 'gallery_item',
+                          data: {
+                            id: 'g_' + Date.now(),
+                            title: 'New Showcase Portfolio by Murari Panjiyar',
+                            category: activeGalleryFilter === 'all' ? 'wedding' : activeGalleryFilter,
+                            imageUrl: LOCAL_GALLERY_ASSETS.bridalChadarEntry,
+                            altText: 'Stunning Indian portfolio shoot by Murari Panjiyar',
+                            date: new Date().toISOString().split('T')[0],
+                            cameraInfo: 'Nikon Z8 • NIKKOR Z 85mm f/1.2 S',
+                          },
+                        })
+                      }
+                      className={`group rounded-2xl overflow-hidden min-h-[240px] border-2 border-dashed flex flex-col items-center justify-center gap-2 p-6 cursor-pointer transition-colors ${
+                        currentTheme === 'light'
+                          ? 'border-slate-300 hover:border-[#FF5500] hover:bg-slate-50 text-slate-600'
+                          : 'border-white/15 hover:border-[#FF5500] hover:bg-white/5 text-slate-300'
+                      }`}
+                    >
+                      <Plus size={26} className="text-[#FF5500]" />
+                      <span className="text-xs font-bold text-center">Add New Showcase</span>
+                    </button>
+                  )}
+                </div>
+
+                {filteredItems.length > galleryVisibleCount && (
+                  <div className="flex justify-center pt-2">
+                    <button
+                      type="button"
+                      onClick={() => setGalleryVisibleCount((c) => c + 24)}
+                      className={`min-h-[44px] px-6 py-2.5 rounded-xl text-xs sm:text-sm font-semibold border transition-colors cursor-pointer ${
+                        currentTheme === 'light'
+                          ? 'bg-white border-slate-200 text-slate-800 hover:border-[#FF5500] hover:text-[#FF5500]'
+                          : 'bg-zinc-900 border-white/10 text-white hover:border-[#FF5500] hover:text-[#FF5500]'
+                      }`}
+                    >
+                      Load More Photos ({filteredItems.length - galleryVisibleCount} remaining)
+                    </button>
+                  </div>
                 )}
               </div>
             )}
@@ -7994,7 +7960,7 @@ export default function App() {
                                 <div className="w-full h-full relative">
                                   <video
                                     src={post.videoUrl}
-                                    poster={post.imageUrl}
+                                    poster={getImageFallbackChain(post.imageUrl || '', 640)[0] || resolveGalleryImageUrl(post.imageUrl || '')}
                                     preload="none"
                                     loop
                                     muted
@@ -13254,14 +13220,16 @@ export default function App() {
                   setActiveTab('home');
                   window.scrollTo({ top: 0, behavior: 'smooth' });
                 }}
-                currentTheme={currentTheme}
-                adminKey={isAuthorized ? (adminKeyInput || 'Dispur123@') : undefined}
-                orderId={customerOrderId || localStorage.getItem('pixelfix_reels_order_id') || undefined}
-                customerPhone={customerPhone || localStorage.getItem('pixelfix_reels_phone') || undefined}
-                onOpenPujaOffer={() => {
-                  setReelsModalInitialTab('checkout');
-                  setIsReelsModalOpen(true);
+                onSessionTimeout={() => {
+                  setIsVaultOpen(false);
+                  setActiveTab('home');
+                  if (window.location.pathname === '/vault' || window.location.hash === '#vault') {
+                    window.history.pushState(null, '', '/');
+                  }
+                  window.scrollTo({ top: 0, behavior: 'smooth' });
+                  triggerToast('Vault locked after 5 minutes of inactivity.');
                 }}
+                currentTheme={currentTheme}
                 isFullScreenPage={false}
                 isEmbeddedTab={true}
               />
@@ -13905,25 +13873,13 @@ export default function App() {
               <ShieldCheck size={12} className={activeTab === 'privacy' ? 'text-[#FF5500]' : 'text-emerald-500'} />
               <span>Privacy Policy</span>
             </button>
-            {(vaultAccessState === 'APPROVED' || vaultAccessState === 'PENDING_APPROVAL') && (
-              <>
-                <span className="opacity-30">•</span>
-                <button
-                  type="button"
-                  onClick={openVaultPage}
-                  className={`hover:text-[#FF5500] transition-colors cursor-pointer flex items-center gap-1.5 ${
-                    activeTab === 'vault'
-                      ? 'text-[#FF5500] font-bold underline underline-offset-4'
-                      : currentTheme === 'light' ? 'text-slate-600' : 'text-slate-400'
-                  }`}
-                >
-                  <Lock size={12} className={vaultAccessState === 'APPROVED' ? 'text-emerald-500' : 'text-amber-500'} />
-                  <span>
-                    {vaultAccessState === 'APPROVED' ? 'TechVanta Download Vault' : 'Payment Pending Approval'}
-                  </span>
-                </button>
-              </>
-            )}
+            <span className="opacity-30">•</span>
+            <VaultTriggerButton
+              onClick={openVaultPage}
+              currentTheme={currentTheme}
+              size="sm"
+              isActive={activeTab === 'vault'}
+            />
             <span className="opacity-30">•</span>
             <a href="https://instagram.com/mpanjiyar1" target="_blank" rel="noreferrer" className={`hover:text-[#FF5500] transition-colors ${
               currentTheme === 'light' ? 'text-slate-600' : 'text-slate-400'
@@ -15876,14 +15832,16 @@ export default function App() {
                 onBackToWebsite={() => {
                   setIsVaultOpen(false);
                 }}
-                currentTheme={currentTheme}
-                adminKey={isAuthorized ? (adminKeyInput || 'Dispur123@') : undefined}
-                orderId={customerOrderId || localStorage.getItem('pixelfix_reels_order_id') || undefined}
-                customerPhone={customerPhone || localStorage.getItem('pixelfix_reels_phone') || undefined}
-                onOpenPujaOffer={() => {
-                  setReelsModalInitialTab('checkout');
-                  setIsReelsModalOpen(true);
+                onSessionTimeout={() => {
+                  setIsVaultOpen(false);
+                  setActiveTab('home');
+                  if (window.location.pathname === '/vault' || window.location.hash === '#vault') {
+                    window.history.pushState(null, '', '/');
+                  }
+                  window.scrollTo({ top: 0, behavior: 'smooth' });
+                  triggerToast('Vault locked after 5 minutes of inactivity.');
                 }}
+                currentTheme={currentTheme}
                 isFullScreenPage={true}
                 isEmbeddedTab={false}
               />

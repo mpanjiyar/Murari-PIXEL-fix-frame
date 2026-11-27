@@ -1,4 +1,5 @@
 @import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
 
 @theme {
   --breakpoint-xs: 480px;
@@ -11,9 +12,8 @@
  */
 
 @layer utilities {
-  /* GPU acceleration helper classes for mobile hardware rendering */
+  /* GPU acceleration helper classes for hardware-composited transitions */
   .gpu-accel {
-    will-change: transform, opacity;
     transform: translateZ(0);
     backface-visibility: hidden;
   }
@@ -27,10 +27,9 @@
     display: none;
   }
 
-  /* Browser-native offscreen rendering optimization for smooth gallery scrolling */
+  /* Safe containment for gallery cards without breaking IntersectionObserver or image decoding */
   .gallery-card-opt {
-    content-visibility: auto;
-    contain-intrinsic-size: 280px 300px;
+    contain: layout style;
   }
 }
 
@@ -55,7 +54,7 @@
   background: linear-gradient(
     90deg,
     transparent 0%,
-    rgba(255, 255, 255, 0.14) 50%,
+    rgba(255, 255, 255, 0.16) 50%,
     transparent 100%
   );
   transform: translateX(-100%);
@@ -63,10 +62,125 @@
   pointer-events: none;
 }
 
+/* Shared lightweight compositor-only background animations (hoisted out of component <style> tags) */
+@keyframes flow-pulse {
+  0%, 100% {
+    stroke-dashoffset: 40;
+    opacity: 0.2;
+  }
+  50% {
+    stroke-dashoffset: 0;
+    opacity: 0.7;
+  }
+}
+
+@keyframes float-tech-1 {
+  0%, 100% {
+    transform: translate3d(0, 0, 0) rotate(0deg);
+  }
+  50% {
+    transform: translate3d(0, -18px, 0) rotate(4deg);
+  }
+}
+
+@keyframes float-tech-2 {
+  0%, 100% {
+    transform: translate3d(0, 0, 0) rotate(0deg);
+  }
+  50% {
+    transform: translate3d(0, 20px, 0) rotate(-5deg);
+  }
+}
+
+@keyframes text-ticker {
+  0% {
+    transform: translate3d(0, 0, 0);
+  }
+  100% {
+    transform: translate3d(0, -50%, 0);
+  }
+}
+
+@keyframes float-gentle {
+  0%, 100% {
+    transform: translate3d(0, 0, 0) rotate(0deg);
+  }
+  50% {
+    transform: translate3d(0, -22px, 0) rotate(5deg);
+  }
+}
+
+@keyframes float-opposing {
+  0%, 100% {
+    transform: translate3d(0, 0, 0) rotate(0deg);
+  }
+  50% {
+    transform: translate3d(0, 24px, 0) rotate(-6deg);
+  }
+}
+
+@keyframes rotate-aperture {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes float-drifter {
+  0%, 100% {
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  50% {
+    transform: translate3d(24px, -16px, 0) scale(1.06);
+  }
+}
+
+@keyframes subtle-shimmer {
+  0%, 100% {
+    opacity: 0.15;
+  }
+  50% {
+    opacity: 0.4;
+  }
+}
+
+.animate-flow-dash {
+  stroke-dasharray: 8 12;
+  animation: flow-pulse 6s linear infinite;
+}
+.animate-float-tech-1 {
+  animation: float-tech-1 14s ease-in-out infinite;
+}
+.animate-float-tech-2 {
+  animation: float-tech-2 16s ease-in-out infinite 1.5s;
+}
+.animate-ticker {
+  animation: text-ticker 22s linear infinite;
+}
+.animate-float-1 {
+  animation: float-gentle 12s ease-in-out infinite;
+}
+.animate-float-2 {
+  animation: float-opposing 15s ease-in-out infinite;
+}
+.animate-float-3 {
+  animation: float-gentle 18s ease-in-out infinite 2s;
+}
+.animate-float-4 {
+  animation: float-drifter 22s ease-in-out infinite;
+}
+.animate-rotate-slow {
+  animation: rotate-aperture 35s linear infinite;
+}
+.animate-shimmer-slow {
+  animation: subtle-shimmer 8s ease-in-out infinite;
+}
+
 @media (max-width: 639px) {
   html {
-    /* Slightly reduce root font-size by ~12.5% (from 16px to 14px) to automatically scale all rem-based sizes,
-       including paddings, margins, grid column gap widths, and fonts */
+    /* Slightly reduce root font-size by ~12.5% (from 16px to 14px) to automatically scale all rem-based sizes */
     font-size: 14px !important;
   }
 
@@ -87,10 +201,10 @@
     gap: 0.875rem !important;
   }
   .gap-6, .gap-y-6, .gap-x-6 {
-    gap: 0.625rem !important;
+    gap: 0.75rem !important;
   }
   .gap-4, .gap-y-4, .gap-x-4 {
-    gap: 0.5rem !important;
+    gap: 0.625rem !important;
   }
 
   /* Reduce space-y margin offsets for vertical elements flow on mobile screens */
@@ -113,7 +227,7 @@
     margin-top: 0.875rem !important;
   }
   .space-y-6 > :not([hidden]) ~ :not([hidden]) {
-    margin-top: 0.625rem !important;
+    margin-top: 0.75rem !important;
   }
 
   /* Fine-tune padding of main layouts & screens to maximize readable area */
@@ -139,7 +253,7 @@
   .p-4 {
     padding: 0.75rem !important;
   }
-  
+
   /* Compact custom py and px paddings on mobile */
   .py-12 {
     padding-top: 2rem !important;
@@ -157,7 +271,7 @@
     padding-top: 3.5rem !important;
     padding-bottom: 3.5rem !important;
   }
-  
+
   .px-6 {
     padding-left: 1rem !important;
     padding-right: 1rem !important;
@@ -169,21 +283,7 @@
 
   /* Sizing down the header container h-16 / md:h-20 on mobile */
   header div.h-16 {
-    height: 3.25rem !important; /* Slightly more compact header height on mobile */
-  }
-
-  /* Compact button scales for sleek and fast micro-interactions on touch screens */
-  button, 
-  a.button,
-  .btn-scale-mobile {
-    letter-spacing: 0.05em !important;
-  }
-
-  /* Gently scale down Lucide icons inside buttons/badges on mobile to prevent layout overcrowding */
-  svg.lucide {
-    width: 0.9em !important;
-    height: 0.9em !important;
-    stroke-width: 2.25 !important; /* Slightly thicker strokes for legibility at smaller scales */
+    height: 3.5rem !important;
   }
 
   /* Adjust border-radius properties to match scaled-down component proportions */
@@ -200,7 +300,6 @@
   /* Boost scrolling performance on touch targets */
   .overflow-y-auto, .overflow-x-auto {
     -webkit-overflow-scrolling: touch;
-    scroll-behavior: smooth;
   }
 }
 
@@ -209,7 +308,8 @@
   -webkit-tap-highlight-color: transparent;
 }
 
-html {
+html, body {
+  overflow-x: clip;
   scroll-behavior: smooth;
   text-rendering: optimizeLegibility;
 }
@@ -293,5 +393,3 @@ html {
 .leaflet-touch-scroll-safe {
   touch-action: pan-y !important;
 }
-
-

@@ -13,7 +13,9 @@ import {
   MegaPackResource,
   ResourceAvailabilityStatus,
   OfferPopupConfig,
-  DEFAULT_OFFER_POPUP_CONFIG
+  DEFAULT_OFFER_POPUP_CONFIG,
+  normalizeOfferPopupConfig,
+  normalizePujaOfferText
 } from '../types';
 import { INITIAL_MEGAPACK_RESOURCES } from '../data/initialMegaPackResources';
 
@@ -57,7 +59,7 @@ const DEFAULT_CONFIG: StoreConfig = {
   productName: '150K+ MEGA PACK — REELS & SHORTS',
   headline: '150K+ MEGA PACK OF REELS & SHORTS',
   subtitle: 'Take your content creation to the next level with a massive collection of short-form videos for your creative projects.',
-  badgeText: 'PUJA SPECIAL OFFER',
+  badgeText: 'PUJA OFFER',
   masterDriveLink: 'https://drive.google.com/drive/folders/1jkXdin8dyQ99mYKxC2JOczG8e7EHlF3C?usp=sharing',
   customQrUrl: '',
   supportEmail: 'Mpanjiyar100@gmail.com',
@@ -112,7 +114,13 @@ if (resourcesCache.size === 0) {
 try {
   if (fs.existsSync(CONFIG_FILE)) {
     const raw = fs.readFileSync(CONFIG_FILE, 'utf-8');
-    storeConfig = { ...DEFAULT_CONFIG, ...JSON.parse(raw) };
+    const parsed = JSON.parse(raw);
+    storeConfig = {
+      ...DEFAULT_CONFIG,
+      ...parsed,
+      campaignName: normalizePujaOfferText(parsed.campaignName, 'Puja Offer'),
+      badgeText: normalizePujaOfferText(parsed.badgeText, 'PUJA OFFER').toUpperCase(),
+    };
   } else {
     fs.writeFileSync(CONFIG_FILE, JSON.stringify(DEFAULT_CONFIG, null, 2));
   }
@@ -124,9 +132,10 @@ try {
 try {
   if (fs.existsSync(POPUP_CONFIG_FILE)) {
     const raw = fs.readFileSync(POPUP_CONFIG_FILE, 'utf-8');
-    popupConfig = { ...DEFAULT_OFFER_POPUP_CONFIG, ...JSON.parse(raw) };
+    popupConfig = normalizeOfferPopupConfig(JSON.parse(raw));
   } else {
-    fs.writeFileSync(POPUP_CONFIG_FILE, JSON.stringify(DEFAULT_OFFER_POPUP_CONFIG, null, 2));
+    popupConfig = normalizeOfferPopupConfig(DEFAULT_OFFER_POPUP_CONFIG);
+    fs.writeFileSync(POPUP_CONFIG_FILE, JSON.stringify(popupConfig, null, 2));
   }
 } catch (e) {
   console.warn('[Reels Store] Error loading popup config, using defaults:', e);
@@ -223,7 +232,7 @@ if (ordersCache.size === 0) {
     id: 'RP-2026-A1098',
     productId: '150k-mega-reels-pack',
     productName: '150K+ MEGA PACK — REELS & SHORTS',
-    campaign: 'Puja Special Offer',
+    campaign: 'Puja Offer',
     amount: 199.0,
     currency: 'INR',
     customerName: 'Aarav Sharma',
@@ -249,7 +258,7 @@ if (ordersCache.size === 0) {
         action: 'ORDER_CREATED',
         timestamp: new Date(Date.now() - 3600000 * 4).toISOString(),
         actor: 'CUSTOMER',
-        details: 'Order initiated for ₹199 Puja Special Offer',
+        details: 'Order initiated for ₹199 Puja Offer',
       },
       {
         action: 'PAYMENT_REFERENCE_SUBMITTED',
@@ -270,7 +279,7 @@ if (ordersCache.size === 0) {
     id: 'RP-2026-B4412',
     productId: '150k-mega-reels-pack',
     productName: '150K+ MEGA PACK — REELS & SHORTS',
-    campaign: 'Puja Special Offer',
+    campaign: 'Puja Offer',
     amount: 199.0,
     currency: 'INR',
     customerName: 'Priyanka Das',
@@ -589,7 +598,7 @@ export async function syncOrderToFirestore(order: ReelPurchaseOrder | any): Prom
       id: String(order.id),
       productId: order.productId || '150k-mega-reels-pack',
       productName: order.productName || '150K+ MEGA PACK — REELS & SHORTS',
-      campaign: order.campaign || 'Puja Special Offer',
+      campaign: normalizePujaOfferText(order.campaign, 'Puja Offer'),
       amount: typeof order.amount === 'number' ? order.amount : 199.0,
       currency: order.currency || 'INR',
       customerName: order.customerName || 'Customer',
@@ -834,8 +843,12 @@ reelsRouter.get('/events', async (req: Request, res: Response) => {
     eventType: 'INITIAL_STATE',
     clientId,
     isAuthorized,
-    config: sanitizedConfig,
-    popupConfig,
+    config: {
+      ...sanitizedConfig,
+      campaignName: normalizePujaOfferText(sanitizedConfig.campaignName, 'Puja Offer'),
+      badgeText: normalizePujaOfferText(sanitizedConfig.badgeText, 'PUJA OFFER').toUpperCase(),
+    },
+    popupConfig: normalizeOfferPopupConfig(popupConfig),
     masterDriveLink: isAuthorized ? storeConfig.masterDriveLink : '',
     resources: activeResources,
     timestamp: new Date().toISOString()
@@ -875,11 +888,11 @@ reelsRouter.get('/config', (req: Request, res: Response) => {
       receiverName: storeConfig.receiverName,
       productPrice: storeConfig.productPrice,
       currency: storeConfig.currency,
-      campaignName: storeConfig.campaignName,
+      campaignName: normalizePujaOfferText(storeConfig.campaignName, 'Puja Offer'),
       productName: storeConfig.productName,
       headline: storeConfig.headline,
       subtitle: storeConfig.subtitle,
-      badgeText: storeConfig.badgeText,
+      badgeText: normalizePujaOfferText(storeConfig.badgeText, 'PUJA OFFER').toUpperCase(),
       // Strictly gate Master Drive Link: only revealed to admin here. Public buyers get it via verified /order-status
       masterDriveLink: isAdmin ? storeConfig.masterDriveLink : '',
       customQrUrl: storeConfig.customQrUrl || '',
@@ -896,13 +909,14 @@ reelsRouter.get('/config', (req: Request, res: Response) => {
 // ==========================================
 reelsRouter.get('/popup-config', (req: Request, res: Response) => {
   const isAdmin = req.headers['x-admin-key'] === 'mpanjiyar-admin-secret-2026' || req.query.isAdmin === 'true';
+  const normalizedPopup = normalizeOfferPopupConfig(popupConfig);
 
   const safeConfig = {
-    ...popupConfig,
+    ...normalizedPopup,
     // Do not leak raw Google Drive folder link in public popup payload
-    masterVaultLink: isAdmin ? popupConfig.masterVaultLink : '',
-    deliveryNote: popupConfig.deliveryNote || 'Google Drive Master Vault (Locked - Requires Mobile Verification)',
-    categories: (popupConfig.categories || []).map(c => ({
+    masterVaultLink: isAdmin ? normalizedPopup.masterVaultLink : '',
+    deliveryNote: normalizedPopup.deliveryNote || 'Google Drive Master Vault (Locked - Requires Mobile Verification)',
+    categories: (normalizedPopup.categories || []).map(c => ({
       ...c,
       link: isAdmin ? c.link : '',
     })),
@@ -955,7 +969,7 @@ reelsRouter.post('/create-order', async (req: Request, res: Response) => {
       id: orderId,
       productId: '150k-mega-reels-pack',
       productName: storeConfig.productName || '150K+ MEGA PACK — REELS & SHORTS',
-      campaign: storeConfig.campaignName || 'Puja Special Offer',
+      campaign: normalizePujaOfferText(storeConfig.campaignName, 'Puja Offer'),
       amount: amount,
       currency: currency,
       customerName: customerName.trim(),
@@ -1512,7 +1526,7 @@ reelsRouter.post('/submit-payment-reference', async (req: Request, res: Response
         id: generatedId,
         productId: '150k-mega-reels-pack',
         productName: storeConfig.productName || '150K+ MEGA PACK — REELS & SHORTS',
-        campaign: storeConfig.campaignName || 'Puja Special Offer',
+        campaign: normalizePujaOfferText(storeConfig.campaignName, 'Puja Offer'),
         amount: storeConfig.productPrice || 199.0,
         currency: storeConfig.currency || 'INR',
         customerName: (customerName || 'Valued Creator').trim(),
@@ -2950,16 +2964,16 @@ reelsRouter.post('/admin/config', (req: Request, res: Response) => {
       storeConfig.productName = productName.trim();
     }
     if (typeof campaignName === 'string' && campaignName.trim()) {
-      storeConfig.campaignName = campaignName.trim();
+      storeConfig.campaignName = normalizePujaOfferText(campaignName.trim(), 'Puja Offer');
     }
     if (typeof headline === 'string' && headline.trim()) {
-      storeConfig.headline = headline.trim();
+      storeConfig.headline = normalizePujaOfferText(headline.trim(), storeConfig.headline);
     }
     if (typeof subtitle === 'string' && subtitle.trim()) {
-      storeConfig.subtitle = subtitle.trim();
+      storeConfig.subtitle = normalizePujaOfferText(subtitle.trim(), storeConfig.subtitle);
     }
     if (typeof badgeText === 'string' && badgeText.trim()) {
-      storeConfig.badgeText = badgeText.trim();
+      storeConfig.badgeText = normalizePujaOfferText(badgeText.trim(), 'PUJA OFFER').toUpperCase();
     }
     if (typeof masterDriveLink === 'string' && masterDriveLink.trim()) {
       storeConfig.masterDriveLink = masterDriveLink.trim();
@@ -3091,6 +3105,7 @@ reelsRouter.post('/admin/popup-config', (req: Request, res: Response) => {
       popupConfig.trustBadges = incoming.trustBadges;
     }
 
+    popupConfig = normalizeOfferPopupConfig(popupConfig);
     persistPopupConfig();
 
     broadcastSSE({

@@ -1,5 +1,5 @@
-import React from 'react';
-import { motion, useScroll, useTransform } from 'motion/react';
+import React, { useMemo } from 'react';
+import { motion, useReducedMotion, useScroll, useTransform } from 'motion/react';
 
 interface ScrollRevealProps {
   children: React.ReactNode;
@@ -17,12 +17,20 @@ export const ScrollReveal: React.FC<ScrollRevealProps> = ({
   className = '',
   variant = 'fade-up',
   delay = 0,
-  duration = 0.5,
+  duration = 0.45,
   once = true,
-  threshold = 0.1,
   onClick,
 }) => {
-  const getVariants = () => {
+  const prefersReducedMotion = useReducedMotion();
+
+  const variants = useMemo(() => {
+    if (prefersReducedMotion) {
+      return {
+        hidden: { opacity: 1 },
+        visible: { opacity: 1 },
+      };
+    }
+
     switch (variant) {
       case 'fade-in':
         return {
@@ -34,95 +42,77 @@ export const ScrollReveal: React.FC<ScrollRevealProps> = ({
         };
       case 'scale-up':
         return {
-          hidden: { opacity: 0, scale: 0.95 },
+          hidden: { opacity: 0, scale: 0.96 },
           visible: {
             opacity: 1,
             scale: 1,
-            transition: {
-              type: 'spring' as const,
-              stiffness: 100,
-              damping: 15,
-              delay,
-            },
+            transition: { duration, ease: [0.22, 1, 0.36, 1] as const, delay },
           },
         };
       case 'slide-left':
         return {
-          hidden: { opacity: 0, x: 40 },
+          hidden: { opacity: 0, x: 28 },
           visible: {
             opacity: 1,
             x: 0,
-            transition: {
-              type: 'spring' as const,
-              stiffness: 100,
-              damping: 15,
-              delay,
-            },
+            transition: { duration, ease: [0.22, 1, 0.36, 1] as const, delay },
           },
         };
       case 'slide-right':
         return {
-          hidden: { opacity: 0, x: -40 },
+          hidden: { opacity: 0, x: -28 },
           visible: {
             opacity: 1,
             x: 0,
-            transition: {
-              type: 'spring' as const,
-              stiffness: 100,
-              damping: 15,
-              delay,
-            },
+            transition: { duration, ease: [0.22, 1, 0.36, 1] as const, delay },
           },
         };
       case 'reveal-under':
         return {
-          hidden: { clipPath: 'inset(100% 0% 0% 0%)', opacity: 0.5 },
+          hidden: { opacity: 0, y: 16 },
           visible: {
-            clipPath: 'inset(0% 0% 0% 0%)',
             opacity: 1,
-            transition: { duration: duration * 1.5, ease: [0.16, 1, 0.3, 1] as const, delay },
+            y: 0,
+            transition: { duration, ease: [0.16, 1, 0.3, 1] as const, delay },
           },
         };
       case 'slide-in-up':
         return {
-          hidden: { opacity: 0, y: 15 },
+          hidden: { opacity: 0, y: 14 },
           visible: {
             opacity: 1,
             y: 0,
-            transition: {
-              type: 'spring' as const,
-              stiffness: 80,
-              damping: 20,
-              delay,
-            },
+            transition: { duration, ease: [0.22, 1, 0.36, 1] as const, delay },
           },
         };
       case 'fade-up':
       default:
         return {
-          hidden: { opacity: 0, y: 30 },
+          hidden: { opacity: 0, y: 20 },
           visible: {
             opacity: 1,
             y: 0,
-            transition: {
-              type: 'spring' as const,
-              stiffness: 100,
-              damping: 16,
-              delay,
-            },
+            transition: { duration, ease: [0.22, 1, 0.36, 1] as const, delay },
           },
         };
     }
-  };
+  }, [prefersReducedMotion, variant, duration, delay]);
+
+  if (prefersReducedMotion) {
+    return (
+      <div className={className} onClick={onClick}>
+        {children}
+      </div>
+    );
+  }
 
   return (
     <motion.div
       initial="hidden"
       whileInView="visible"
-      viewport={{ once, margin: `-${threshold * 100}%` }}
-      variants={getVariants()}
+      viewport={{ once, amount: 'some' }}
+      variants={variants}
       className={className}
-      style={{ willChange: 'transform, opacity' }}
       onClick={onClick}
     >
       {children}
@@ -145,55 +135,23 @@ export const ScrollRevealText: React.FC<ScrollRevealTextProps> = ({
   once = true,
   tag = 'p',
 }) => {
-  const words = text.split(' ');
-
-  const containerVariants = {
-    hidden: {},
-    visible: {
-      transition: {
-        staggerChildren: 0.04,
-        delayChildren: delay,
-      },
-    },
-  };
-
-  const wordVariants = {
-    hidden: {
-      opacity: 0,
-      y: 8,
-    },
-    visible: {
-      opacity: 1,
-      y: 0,
-      transition: {
-        duration: 0.5,
-        ease: [0.25, 0.1, 0.25, 1] as const,
-      },
-    },
-  };
-
+  const prefersReducedMotion = useReducedMotion();
   const Tag = tag;
 
+  if (prefersReducedMotion) {
+    return <Tag className={className}>{text}</Tag>;
+  }
+
   return (
-    <Tag className={`${className} perspective-1000`}>
+    <Tag className={className}>
       <motion.span
-        className="inline-flex flex-wrap gap-x-[0.25em]"
-        variants={containerVariants}
-        initial="hidden"
-        whileInView="visible"
-        viewport={{ once, margin: "-10%" }}
+        className="inline-block"
+        initial={{ opacity: 0, y: 10 }}
+        whileInView={{ opacity: 1, y: 0 }}
+        viewport={{ once, amount: 'some' }}
+        transition={{ duration: 0.45, ease: [0.22, 1, 0.36, 1], delay }}
       >
-        {words.map((word, index) => (
-          <span key={index} className="inline-block overflow-hidden py-1">
-            <motion.span 
-              className="inline-block origin-bottom filter blur-none" 
-              variants={wordVariants}
-              style={{ willChange: 'transform, opacity' }}
-            >
-              {word === '' ? '\u00A0' : word}
-            </motion.span>
-          </span>
-        ))}
+        {text}
       </motion.span>
     </Tag>
   );
@@ -204,9 +162,14 @@ interface FadeOverlayProps {
 }
 
 export const SmoothScrollParallax: React.FC<FadeOverlayProps> = ({ children }) => {
+  const prefersReducedMotion = useReducedMotion();
   const { scrollY } = useScroll();
-  const y = useTransform(scrollY, [0, 500], [0, -50]);
-  const opacity = useTransform(scrollY, [0, 350], [1, 0.4]);
+  const y = useTransform(scrollY, [0, 500], [0, -40]);
+  const opacity = useTransform(scrollY, [0, 350], [1, 0.45]);
+
+  if (prefersReducedMotion) {
+    return <div className="w-full">{children}</div>;
+  }
 
   return (
     <motion.div style={{ y, opacity }} className="w-full">

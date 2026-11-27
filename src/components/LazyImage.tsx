@@ -25,6 +25,9 @@ interface LazyImageProps {
 // Track successfully decoded URLs across renders so revisiting or filtering has zero flash
 const globalLoadedImageCache = new Set<string>();
 
+// Max time to wait on a single URL before advancing to the next fallback candidate
+const ATTEMPT_STALL_TIMEOUT_MS = 6500;
+
 export const LazyImage: React.FC<LazyImageProps> = React.memo(
   ({
     src,
@@ -41,7 +44,7 @@ export const LazyImage: React.FC<LazyImageProps> = React.memo(
     targetWidth,
     sizes,
   }) => {
-    const resolvedWidth = targetWidth ?? (isThumbnail ? 640 : 1400);
+    const resolvedWidth = targetWidth ?? (isThumbnail ? 720 : 1400);
 
     const fallbackChain = useMemo(
       () => getImageFallbackChain(src, resolvedWidth),
@@ -56,25 +59,32 @@ export const LazyImage: React.FC<LazyImageProps> = React.memo(
 
     const isInitiallyCached = Boolean(
       primarySrc &&
-        (globalLoadedImageCache.has(src) || globalLoadedImageCache.has(primarySrc))
+        (globalLoadedImageCache.has(src) ||
+          globalLoadedImageCache.has(primarySrc) ||
+          primarySrc.startsWith('data:') ||
+          primarySrc.startsWith('blob:'))
     );
 
     const [attempt, setAttempt] = useState(0);
     const [isInView, setIsInView] = useState(priority || isInitiallyCached || !src);
     const [isLoaded, setIsLoaded] = useState(isInitiallyCached);
     const [hasError, setHasError] = useState(!primarySrc);
+    const [retryNonce, setRetryNonce] = useState(0);
 
     const containerRef = useRef<HTMLDivElement>(null);
-    const imgRef = useRef<HTMLImageElement>(null);
+    const imgRef = useRef<HTMLImageElement | null>(null);
 
     const currentSrc = fallbackChain[attempt] || primarySrc;
 
-    // Reset cleanly when src or width target changes
+    // Reset cleanly when src or target width changes
     useEffect(() => {
       const nextPrimary = fallbackChain[0] || src;
       const cached = Boolean(
         nextPrimary &&
-          (globalLoadedImageCache.has(src) || globalLoadedImageCache.has(nextPrimary))
+          (globalLoadedImageCache.has(src) ||
+            globalLoadedImageCache.has(nextPrimary) ||
+            nextPrimary.startsWith('data:') ||
+            nextPrimary.startsWith('blob:'))
       );
       setAttempt(0);
       setHasError(!nextPrimary);
@@ -84,7 +94,7 @@ export const LazyImage: React.FC<LazyImageProps> = React.memo(
       }
     }, [src, fallbackChain, priority]);
 
-    // Lightweight IntersectionObserver with generous 400px lookahead margin
+    // Generous IntersectionObserver (800px lookahead, threshold 0) so scrolling is always pre-warmed
     useEffect(() => {
       if (isInView) return;
 
@@ -95,6 +105,13 @@ export const LazyImage: React.FC<LazyImageProps> = React.memo(
 
       const el = containerRef.current;
       if (!el) return;
+
+      // Immediately reveal if already near viewport on mount
+      const rect = el.getBoundingClientRect();
+      if (rect.top < window.innerHeight + 800 && rect.bottom > -800) {
+        setIsInView(true);
+        return;
+      }
 
       const observer = new IntersectionObserver(
         (entries) => {
@@ -107,8 +124,8 @@ export const LazyImage: React.FC<LazyImageProps> = React.memo(
           }
         },
         {
-          rootMargin: '400px 0px',
-          threshold: 0.01,
+          rootMargin: '800px 0px',
+          threshold: 0,
         }
       );
 
@@ -116,37 +133,10 @@ export const LazyImage: React.FC<LazyImageProps> = React.memo(
       return () => observer.disconnect();
     }, [isInView, src]);
 
-    // Immediately reflect already-complete browser-cached images (prevents blank frames on fast mounts)
-    useEffect(() => {
-      if (!isInView || isLoaded || hasError) return;
-      const imgEl = imgRef.current;
-      if (imgEl && imgEl.complete && imgEl.naturalWidth > 0) {
+    const markLoaded = useCallback(
+      (img: HTMLImageElement) => {
         globalLoadedImageCache.add(src);
-        globalLoadedImageCache.add(currentSrc);
-        setIsLoaded(true);
-        onLoad?.({
-          naturalWidth: imgEl.naturalWidth,
-          naturalHeight: imgEl.naturalHeight,
-        });
-      }
-    }, [isInView, isLoaded, hasError, src, currentSrc, onLoad]);
-
-    const handleLoad = useCallback(
-      (e: React.SyntheticEvent<HTMLImageElement>) => {
-        const img = e.currentTarget;
-        if (img.naturalWidth === 0) {
-          // Guard against empty 0x0 responses masquerading as load
-          setAttempt((prev) => {
-            if (prev + 1 < fallbackChain.length) return prev + 1;
-            setHasError(true);
-            setIsLoaded(true);
-            onError?.();
-            return prev;
-          });
-          return;
-        }
-        globalLoadedImageCache.add(src);
-        globalLoadedImageCache.add(currentSrc);
+        if (currentSrc) globalLoadedImageCache.add(currentSrc);
         setIsLoaded(true);
         setHasError(false);
         onLoad?.({
@@ -154,10 +144,10 @@ export const LazyImage: React.FC<LazyImageProps> = React.memo(
           naturalHeight: img.naturalHeight,
         });
       },
-      [src, currentSrc, fallbackChain.length, onLoad, onError]
+      [src, currentSrc, onLoad]
     );
 
-    const handleImageError = useCallback(() => {
+    const advanceOrFail = useCallback(() => {
       setAttempt((prev) => {
         if (prev + 1 < fallbackChain.length) {
           return prev + 1;
@@ -169,32 +159,82 @@ export const LazyImage: React.FC<LazyImageProps> = React.memo(
       });
     }, [fallbackChain.length, onError]);
 
-    const handleManualRetry = useCallback(
-      (e: React.MouseEvent) => {
-        e.stopPropagation();
-        setHasError(false);
-        setIsLoaded(false);
-        setAttempt(0);
-        setIsInView(true);
+    // Callback ref catches already-complete cached images immediately on mount without waiting a frame
+    const handleImgRef = useCallback(
+      (node: HTMLImageElement | null) => {
+        imgRef.current = node;
+        if (node && node.complete && node.naturalWidth > 0) {
+          markLoaded(node);
+        }
       },
-      []
+      [markLoaded]
     );
 
-    // Only apply srcSet on primary attempt so fallbacks actually switch endpoints!
+    // Secondary sync check on attempt/src change in case browser finished decoding synchronously
+    useEffect(() => {
+      if (!isInView || isLoaded || hasError) return;
+      const imgEl = imgRef.current;
+      if (imgEl && imgEl.complete && imgEl.naturalWidth > 0) {
+        markLoaded(imgEl);
+      }
+    }, [isInView, isLoaded, hasError, currentSrc, attempt, markLoaded]);
+
+    // Stall watchdog: if an upstream host hangs silently, advance automatically to the next fallback
+    useEffect(() => {
+      if (!isInView || isLoaded || hasError || !currentSrc) return;
+      if (currentSrc.startsWith('data:') || currentSrc.startsWith('blob:')) return;
+
+      const timer = window.setTimeout(() => {
+        const imgEl = imgRef.current;
+        if (imgEl && imgEl.complete && imgEl.naturalWidth > 0) {
+          markLoaded(imgEl);
+        } else {
+          advanceOrFail();
+        }
+      }, ATTEMPT_STALL_TIMEOUT_MS);
+
+      return () => window.clearTimeout(timer);
+    }, [isInView, isLoaded, hasError, currentSrc, attempt, retryNonce, markLoaded, advanceOrFail]);
+
+    const handleLoad = useCallback(
+      (e: React.SyntheticEvent<HTMLImageElement>) => {
+        const img = e.currentTarget;
+        if (img.naturalWidth === 0) {
+          advanceOrFail();
+          return;
+        }
+        markLoaded(img);
+      },
+      [advanceOrFail, markLoaded]
+    );
+
+    const handleImageError = useCallback(() => {
+      advanceOrFail();
+    }, [advanceOrFail]);
+
+    const handleManualRetry = useCallback((e: React.MouseEvent) => {
+      e.stopPropagation();
+      setHasError(false);
+      setIsLoaded(false);
+      setAttempt(0);
+      setIsInView(true);
+      setRetryNonce((n) => n + 1);
+    }, []);
+
+    // Only apply srcSet on primary attempt so fallbacks switch endpoints cleanly
     const activeSrcSet = attempt === 0 ? srcSetString : undefined;
-    const resolvedSizes =
-      activeSrcSet
-        ? sizes ||
-          (isThumbnail
-            ? '(max-width: 480px) 100vw, (max-width: 768px) 50vw, (max-width: 1280px) 33vw, 25vw'
-            : '(max-width: 768px) 100vw, 1200px')
-        : undefined;
+    const resolvedSizes = activeSrcSet
+      ? sizes ||
+        (isThumbnail
+          ? '(max-width: 480px) 100vw, (max-width: 768px) 50vw, (max-width: 1280px) 33vw, 25vw'
+          : '(max-width: 768px) 100vw, 1200px')
+      : undefined;
 
     return (
       <div
         ref={containerRef}
         id={id}
-        className={`relative overflow-hidden w-full h-full bg-zinc-900/15 dark:bg-zinc-900 ${placeholderClassName}`}
+        className={`relative overflow-hidden w-full h-full bg-slate-200/50 dark:bg-zinc-900 ${placeholderClassName}`}
       >
         {/* Lightweight compositor-only shimmer placeholder while image decodes */}
         {!isLoaded && !hasError && (
@@ -225,14 +265,14 @@ export const LazyImage: React.FC<LazyImageProps> = React.memo(
           isInView &&
           currentSrc && (
             <img
-              ref={imgRef}
-              key={`${currentSrc}-${attempt}`}
+              ref={handleImgRef}
+              key={`${currentSrc}-${attempt}-${retryNonce}`}
               src={currentSrc}
               srcSet={activeSrcSet}
               sizes={resolvedSizes}
               alt={alt}
               decoding="async"
-              loading={priority ? 'eager' : 'lazy'}
+              loading="eager"
               fetchPriority={priority ? 'high' : 'auto'}
               referrerPolicy={referrerPolicy}
               onLoad={handleLoad}
@@ -240,7 +280,7 @@ export const LazyImage: React.FC<LazyImageProps> = React.memo(
               style={style}
               className={`absolute inset-0 w-full h-full ${
                 className.includes('object-') ? '' : 'object-cover'
-              } ${className} transition-opacity duration-300 ease-out ${
+              } ${className} transition-opacity duration-200 ease-out ${
                 isLoaded ? 'opacity-100' : 'opacity-0'
               }`}
             />

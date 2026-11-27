@@ -4,6 +4,9 @@ import { createServer as createViteServer } from "vite";
 import { GoogleGenAI, Type } from "@google/genai";
 import dotenv from "dotenv";
 import fs from "fs";
+import dns from "dns/promises";
+import net from "net";
+import crypto from "crypto";
 import { registerVaultRoutes } from "./src/serverVault";
 import { reelsRouter } from "./src/server/reelsRouter";
 import { bookingRouter } from "./src/server/bookingRouter";
@@ -974,7 +977,7 @@ const instagramCacheMap = new Map<string, { posts: any[]; timestamp: number }>()
 const DEFAULT_INSTAGRAM_POSTS = [
   {
     id: "insta_1",
-    imageUrl: "https://lh3.googleusercontent.com/d/10-HoXkMa_X3axop53ogpiPEyDv_w3Nbn",
+    imageUrl: "https://lh3.googleusercontent.com/d/1SDFtvLDtPOMwBV7zPtRJ_uIfVB9mcSXR",
     likes: 485,
     comments: 32,
     caption: "Capturing the pure elegance of traditional Assamese weddings in Guwahati. Every smile tells a story under the warm golden hours. ✨🌸 #AssamWeddings #GuwahatiPhotographer #CandidBridal",
@@ -992,7 +995,7 @@ const DEFAULT_INSTAGRAM_POSTS = [
   },
   {
     id: "insta_3",
-    imageUrl: "https://lh3.googleusercontent.com/d/1NDzHguseCZyHVR57bnsOwtdu8kuZTa9n",
+    imageUrl: "https://lh3.googleusercontent.com/d/1GxdfLNiDk_-pACb3JMSv08TzFGNL7woS",
     likes: 396,
     comments: 24,
     caption: "Timeless candid couple portraits amidst the lush green tea gardens of Dibrugarh, Assam. Celebrating true love in the lap of nature. 🌿🍵 #CoupleGoals #TeaGardensOfAssam #CandidSchedules",
@@ -1001,7 +1004,7 @@ const DEFAULT_INSTAGRAM_POSTS = [
   },
   {
     id: "insta_4",
-    imageUrl: "https://lh3.googleusercontent.com/d/1NZ5KZgS7OnNAlh-2LK73Z5vFxQEXqHBF",
+    imageUrl: "https://lh3.googleusercontent.com/d/19CKvI4tsQ7-OCNbjaMMTh4e7QVAxzuJu",
     videoUrl: "https://assets.mixkit.co/videos/preview/mixkit-videographer-with-a-camera-at-a-wedding-40118-large.mp4",
     likes: 685,
     comments: 41,
@@ -1983,6 +1986,265 @@ ${htmlContent ? `HTML Scraping Snippet:\n${htmlContent}` : `Note: Direct scrapin
     return res.status(400).json({ error: err?.message || "Failed to fetch or validate product details." });
   }
 }
+
+// ============================================================================
+// SECURE CACHING IMAGE PROXY (/api/image-proxy)
+// Eliminates browser Google Drive 429 rate-limits, hotlink/Referer blocks,
+// CORS issues, and slow repeated external image downloads in the Gallery.
+// ============================================================================
+interface CachedProxyImage {
+  buffer: Buffer;
+  contentType: string;
+  etag: string;
+  timestamp: number;
+}
+
+const IMAGE_PROXY_MAX_BYTES = 8 * 1024 * 1024; // 8 MB max per image
+const IMAGE_PROXY_CACHE_MAX_ENTRIES = 80;
+const IMAGE_PROXY_CACHE_MAX_TOTAL_BYTES = 28 * 1024 * 1024; // 28 MB LRU cap
+const IMAGE_PROXY_CACHE_TTL_MS = 30 * 60 * 1000; // 30 minutes
+const imageProxyCache = new Map<string, CachedProxyImage>();
+const inFlightImageProxy = new Map<string, Promise<CachedProxyImage | null>>();
+let imageProxyCacheBytes = 0;
+
+function isPrivateOrReservedIp(ip: string): boolean {
+  const clean = ip.replace(/^::ffff:/i, '');
+  if (net.isIPv4(clean)) {
+    const parts = clean.split('.').map(Number);
+    if (parts.length !== 4 || parts.some((n) => Number.isNaN(n))) return true;
+    const [a, b] = parts;
+    if (a === 0 || a === 10 || a === 127) return true;
+    if (a === 169 && b === 254) return true; // link-local / metadata
+    if (a === 172 && b >= 16 && b <= 31) return true;
+    if (a === 192 && b === 168) return true;
+    if (a === 100 && b >= 64 && b <= 127) return true; // CGNAT
+    if (a >= 224) return true; // multicast / reserved
+    return false;
+  }
+  if (net.isIPv6(clean)) {
+    const lower = clean.toLowerCase();
+    if (
+      lower === '::1' ||
+      lower === '::' ||
+      lower.startsWith('fc') ||
+      lower.startsWith('fd') ||
+      lower.startsWith('fe80') ||
+      lower.startsWith('ff')
+    ) {
+      return true;
+    }
+    return false;
+  }
+  return true;
+}
+
+async function assertSafePublicImageUrl(rawUrl: string): Promise<URL> {
+  let parsed: URL;
+  try {
+    parsed = new URL(rawUrl);
+  } catch {
+    throw new Error('INVALID_URL');
+  }
+  if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
+    throw new Error('UNSUPPORTED_PROTOCOL');
+  }
+  const hostname = parsed.hostname.toLowerCase();
+  if (
+    !hostname ||
+    hostname === 'localhost' ||
+    hostname.endsWith('.localhost') ||
+    hostname.endsWith('.local') ||
+    hostname.endsWith('.internal') ||
+    hostname === 'metadata.google.internal'
+  ) {
+    throw new Error('BLOCKED_HOST');
+  }
+  if (net.isIP(hostname)) {
+    if (isPrivateOrReservedIp(hostname)) {
+      throw new Error('BLOCKED_PRIVATE_IP');
+    }
+    return parsed;
+  }
+  const records = await dns.lookup(hostname, { all: true });
+  if (!records || records.length === 0) {
+    throw new Error('DNS_FAILED');
+  }
+  for (const rec of records) {
+    if (isPrivateOrReservedIp(rec.address)) {
+      throw new Error('BLOCKED_PRIVATE_IP');
+    }
+  }
+  return parsed;
+}
+
+async function fetchValidatedImageFromUrl(initialUrl: string): Promise<CachedProxyImage | null> {
+  let currentUrl = initialUrl;
+
+  for (let hop = 0; hop < 5; hop++) {
+    await assertSafePublicImageUrl(currentUrl);
+
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 8500);
+    let response: Response;
+    try {
+      response = await fetch(currentUrl, {
+        method: 'GET',
+        redirect: 'manual',
+        signal: controller.signal,
+        headers: {
+          'User-Agent':
+            'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36',
+          Accept: 'image/avif,image/webp,image/apng,image/*,*/*;q=0.8',
+        },
+      });
+    } finally {
+      clearTimeout(timer);
+    }
+
+    if (response.status >= 300 && response.status < 400) {
+      const loc = response.headers.get('location');
+      if (!loc) return null;
+      currentUrl = new URL(loc, currentUrl).toString();
+      continue;
+    }
+
+    if (!response.ok) {
+      return null;
+    }
+
+    const contentType = (response.headers.get('content-type') || '').split(';')[0].trim().toLowerCase();
+    if (!contentType.startsWith('image/')) {
+      return null;
+    }
+
+    const contentLengthHeader = response.headers.get('content-length');
+    if (contentLengthHeader && Number(contentLengthHeader) > IMAGE_PROXY_MAX_BYTES) {
+      return null;
+    }
+
+    const arrayBuf = await response.arrayBuffer();
+    if (arrayBuf.byteLength === 0 || arrayBuf.byteLength > IMAGE_PROXY_MAX_BYTES) {
+      return null;
+    }
+
+    const buffer = Buffer.from(arrayBuf);
+    const etag = `"${crypto.createHash('sha1').update(buffer).digest('hex')}"`;
+    return {
+      buffer,
+      contentType,
+      etag,
+      timestamp: Date.now(),
+    };
+  }
+
+  return null;
+}
+
+function putImageProxyCache(key: string, entry: CachedProxyImage) {
+  const existing = imageProxyCache.get(key);
+  if (existing) {
+    imageProxyCacheBytes -= existing.buffer.byteLength;
+    imageProxyCache.delete(key);
+  }
+  while (
+    imageProxyCache.size >= IMAGE_PROXY_CACHE_MAX_ENTRIES ||
+    (imageProxyCacheBytes + entry.buffer.byteLength > IMAGE_PROXY_CACHE_MAX_TOTAL_BYTES && imageProxyCache.size > 0)
+  ) {
+    const oldestKey = imageProxyCache.keys().next().value;
+    if (!oldestKey) break;
+    const oldest = imageProxyCache.get(oldestKey);
+    if (oldest) imageProxyCacheBytes -= oldest.buffer.byteLength;
+    imageProxyCache.delete(oldestKey);
+  }
+  imageProxyCache.set(key, entry);
+  imageProxyCacheBytes += entry.buffer.byteLength;
+}
+
+app.get('/api/image-proxy', async (req, res) => {
+  try {
+    const driveIdParam = typeof req.query.driveId === 'string' ? req.query.driveId.trim() : '';
+    const rawUrlParam = typeof req.query.url === 'string' ? req.query.url.trim() : '';
+    const requestedWidth = Math.min(Math.max(parseInt(String(req.query.w || '720'), 10) || 720, 200), 1800);
+
+    let candidateUrls: string[] = [];
+    let cacheKey = '';
+
+    if (driveIdParam) {
+      if (!/^[a-zA-Z0-9_-]{10,80}$/.test(driveIdParam)) {
+        return res.status(400).json({ error: 'Invalid driveId parameter' });
+      }
+      cacheKey = `drive:${driveIdParam}:w${requestedWidth}`;
+      candidateUrls = [
+        `https://lh3.googleusercontent.com/d/${driveIdParam}=w${requestedWidth}-rw`,
+        `https://drive.google.com/thumbnail?id=${driveIdParam}&sz=w${requestedWidth}`,
+        `https://lh3.googleusercontent.com/d/${driveIdParam}=w${requestedWidth}`,
+        `https://lh3.googleusercontent.com/d/${driveIdParam}`,
+      ];
+    } else if (rawUrlParam) {
+      try {
+        await assertSafePublicImageUrl(rawUrlParam);
+      } catch (secErr: any) {
+        return res.status(403).json({ error: secErr?.message || 'Blocked image URL' });
+      }
+      cacheKey = `url:${rawUrlParam}`;
+      candidateUrls = [rawUrlParam];
+    } else {
+      return res.status(400).json({ error: 'Missing driveId or url parameter' });
+    }
+
+    const cached = imageProxyCache.get(cacheKey);
+    if (cached && Date.now() - cached.timestamp < IMAGE_PROXY_CACHE_TTL_MS) {
+      // Refresh LRU position
+      imageProxyCache.delete(cacheKey);
+      imageProxyCache.set(cacheKey, cached);
+      res.setHeader('Content-Type', cached.contentType);
+      res.setHeader('Cache-Control', 'public, max-age=86400, stale-while-revalidate=604800');
+      res.setHeader('ETag', cached.etag);
+      res.setHeader('X-Image-Cache', 'HIT');
+      if (req.headers['if-none-match'] === cached.etag) {
+        return res.status(304).end();
+      }
+      return res.status(200).send(cached.buffer);
+    }
+
+    let fetchPromise = inFlightImageProxy.get(cacheKey);
+    if (!fetchPromise) {
+      fetchPromise = (async () => {
+        for (const candidate of candidateUrls) {
+          try {
+            const fetched = await fetchValidatedImageFromUrl(candidate);
+            if (fetched) return fetched;
+          } catch {
+            // Try next candidate in chain
+          }
+        }
+        return null;
+      })();
+      inFlightImageProxy.set(cacheKey, fetchPromise);
+    }
+
+    let result: CachedProxyImage | null = null;
+    try {
+      result = await fetchPromise;
+    } finally {
+      inFlightImageProxy.delete(cacheKey);
+    }
+
+    if (!result) {
+      return res.status(502).json({ error: 'Upstream image could not be loaded' });
+    }
+
+    putImageProxyCache(cacheKey, result);
+    res.setHeader('Content-Type', result.contentType);
+    res.setHeader('Cache-Control', 'public, max-age=86400, stale-while-revalidate=604800');
+    res.setHeader('ETag', result.etag);
+    res.setHeader('X-Image-Cache', 'MISS');
+    return res.status(200).send(result.buffer);
+  } catch (err: any) {
+    console.error('[ImageProxy] Unexpected error:', err?.message || err);
+    return res.status(500).json({ error: 'Image proxy error' });
+  }
+});
 
 // Explicit JSON 404 handler for unmatched /api/* endpoints
 // Prevents API calls from returning Vite SPA HTML, which breaks JSON parsing in client fetch calls

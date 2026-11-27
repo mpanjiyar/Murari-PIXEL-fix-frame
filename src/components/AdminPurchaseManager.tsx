@@ -34,7 +34,9 @@ import {
   CreditCard,
   CheckSquare,
   Layers,
-  ShieldAlert
+  ShieldAlert,
+  Mail,
+  Send
 } from 'lucide-react';
 import { db } from '../firebase';
 import { collection, doc, setDoc, onSnapshot, deleteDoc } from 'firebase/firestore';
@@ -98,6 +100,7 @@ export const AdminPurchaseManager: React.FC<AdminPurchaseManagerProps> = ({
   const [editFormData, setEditFormData] = useState<{
     customerName: string;
     customerPhone: string;
+    customerEmail: string;
     amount: number;
     utrReference: string;
     status: ReelOrderStatus;
@@ -106,6 +109,7 @@ export const AdminPurchaseManager: React.FC<AdminPurchaseManagerProps> = ({
   }>({
     customerName: '',
     customerPhone: '',
+    customerEmail: '',
     amount: 199,
     utrReference: '',
     status: 'PENDING_ADMIN_REVIEW',
@@ -115,6 +119,8 @@ export const AdminPurchaseManager: React.FC<AdminPurchaseManagerProps> = ({
   const [isSavingEdit, setIsSavingEdit] = useState(false);
   const [deletingOrder, setDeletingOrder] = useState<ReelPurchaseOrder | null>(null);
   const [isDeletingOrder, setIsDeletingOrder] = useState(false);
+  const [sendingEmailOrderId, setSendingEmailOrderId] = useState<string | null>(null);
+  const [emailServiceInfo, setEmailServiceInfo] = useState<{ configured: boolean; provider: string } | null>(null);
 
   // Bulk Selection and Action State
   const [selectedOrderIds, setSelectedOrderIds] = useState<Set<string>>(new Set());
@@ -183,6 +189,18 @@ export const AdminPurchaseManager: React.FC<AdminPurchaseManagerProps> = ({
   useEffect(() => {
     fetchOrders();
 
+    // Check automated email delivery configuration status (safe booleans only)
+    fetch('/api/reels/admin/email-status', {
+      headers: { 'x-admin-key': 'mpanjiyar-admin-secret-2026' },
+    })
+      .then(res => res.json())
+      .then(d => {
+        if (d && d.success) {
+          setEmailServiceInfo({ configured: Boolean(d.configured), provider: d.provider || 'none' });
+        }
+      })
+      .catch(() => {});
+
     // 1. Direct Multi-Device Real-Time Firestore Listener
     let unsubscribeFirestore: (() => void) | null = null;
     try {
@@ -229,6 +247,7 @@ export const AdminPurchaseManager: React.FC<AdminPurchaseManagerProps> = ({
             payload.eventType === 'ORDER_APPROVED' ||
             payload.eventType === 'ORDER_REJECTED' ||
             payload.eventType === 'ORDER_UPDATED' ||
+            payload.eventType === 'ORDER_EMAIL_STATUS_UPDATED' ||
             payload.eventType === 'ACCESS_REVOKED' ||
             payload.eventType === 'BULK_ORDERS_UPDATED'
           ) {
@@ -492,7 +511,7 @@ export const AdminPurchaseManager: React.FC<AdminPurchaseManagerProps> = ({
         if (triggerToast) {
           triggerToast(
             action === 'approve'
-              ? `Order ${orderToProcess.id} approved! Digital download unlocked.`
+              ? (data.message || `Order ${orderToProcess.id} approved! Digital download unlocked.`)
               : action === 'revoke'
               ? `Access revoked for Order ${orderToProcess.id}. Files locked.`
               : action === 'verify_payment'
@@ -678,12 +697,114 @@ export const AdminPurchaseManager: React.FC<AdminPurchaseManagerProps> = ({
     if (triggerToast) triggerToast('Downloading verified purchases CSV report...', 'info');
   };
 
+  // Manual Send / Resend Automated Approval Email with Google Drive Link
+  const handleSendApprovalEmail = async (order: ReelPurchaseOrder) => {
+    if (!order || order.status !== 'APPROVED') return;
+    if (!order.customerEmail) {
+      if (triggerToast) triggerToast('Add a customer email address via Edit Order before sending the Drive link email.', 'info');
+      handleStartEdit(order);
+      return;
+    }
+
+    setSendingEmailOrderId(order.id);
+    try {
+      const res = await fetch(`/api/reels/admin/orders/${encodeURIComponent(order.id)}/send-approval-email`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-admin-key': 'mpanjiyar-admin-secret-2026',
+        },
+        body: JSON.stringify({
+          customerEmail: order.customerEmail,
+          adminEmail: 'Mpanjiyar100@gmail.com',
+        }),
+      });
+      const data = await res.json();
+      if (data.order) {
+        setOrders(prev => prev.map(o => (o.id === order.id ? data.order : o)));
+        if (activeReviewOrder?.id === order.id) {
+          setActiveReviewOrder(data.order);
+        }
+      }
+      if (data.success) {
+        if (triggerToast) triggerToast(data.message || `Approval email sent to ${order.customerEmail}!`, 'success');
+      } else {
+        if (triggerToast) triggerToast(data.error || 'Email could not be delivered.', 'error');
+      }
+    } catch {
+      if (triggerToast) triggerToast('Network error sending approval email.', 'error');
+    } finally {
+      setSendingEmailOrderId(null);
+    }
+  };
+
+  const renderEmailStatusBadge = (order: ReelPurchaseOrder) => {
+    if (!order.customerEmail) {
+      return (
+        <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-mono font-bold ${
+          isLight ? 'bg-slate-100 text-slate-600 border border-slate-200' : 'bg-white/5 text-zinc-400 border border-white/10'
+        }`}>
+          <Mail size={10} />
+          <span>No Email</span>
+        </span>
+      );
+    }
+    if (order.emailNotificationStatus === 'sent') {
+      return (
+        <span
+          title={order.emailSentAt ? `Delivered ${new Date(order.emailSentAt).toLocaleString('en-IN')}` : 'Approval email sent'}
+          className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-mono font-bold ${
+            isLight ? 'bg-sky-100 text-sky-900 border border-sky-300' : 'bg-sky-500/20 text-sky-300 border border-sky-500/30'
+          }`}
+        >
+          <Mail size={10} />
+          <span>Email Sent{order.emailSendCount && order.emailSendCount > 1 ? ` (${order.emailSendCount})` : ''}</span>
+        </span>
+      );
+    }
+    if (order.emailNotificationStatus === 'not_configured') {
+      return (
+        <span
+          title={order.emailNotificationError || 'Configure RESEND_API_KEY or SMTP credentials in server secrets'}
+          className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-mono font-bold ${
+            isLight ? 'bg-amber-100 text-amber-900 border border-amber-300' : 'bg-amber-500/20 text-amber-300 border border-amber-500/30'
+          }`}
+        >
+          <Mail size={10} />
+          <span>Setup SMTP/Resend</span>
+        </span>
+      );
+    }
+    if (order.emailNotificationStatus === 'failed') {
+      return (
+        <span
+          title={order.emailNotificationError || 'Email delivery failed'}
+          className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-mono font-bold ${
+            isLight ? 'bg-rose-100 text-rose-900 border border-rose-300' : 'bg-rose-500/20 text-rose-300 border border-rose-500/30'
+          }`}
+        >
+          <Mail size={10} />
+          <span>Email Failed</span>
+        </span>
+      );
+    }
+    return (
+      <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-mono font-bold ${
+        isLight ? 'bg-slate-100 text-slate-700 border border-slate-300' : 'bg-white/5 text-zinc-300 border border-white/10'
+      }`}>
+        <Mail size={10} />
+        <span>Email Queued on Approval</span>
+      </span>
+    );
+  };
+
   // Start Editing Order
   const handleStartEdit = (order: ReelPurchaseOrder) => {
     setEditingOrder(order);
     setEditFormData({
       customerName: order.customerName || '',
       customerPhone: order.customerPhone || '',
+      customerEmail: order.customerEmail || '',
       amount: order.amount || 199,
       utrReference: order.utrReference || '',
       status: order.status || 'PENDING_ADMIN_REVIEW',
@@ -780,8 +901,9 @@ export const AdminPurchaseManager: React.FC<AdminPurchaseManagerProps> = ({
         const matchId = (o.id || '').toLowerCase().includes(q);
         const matchName = (o.customerName || '').toLowerCase().includes(q);
         const matchPhone = (o.customerPhone || '').includes(q);
+        const matchEmail = (o.customerEmail || '').toLowerCase().includes(q);
         const matchUtr = (o.utrReference || '').toLowerCase().includes(q);
-        return matchId || matchName || matchPhone || matchUtr;
+        return matchId || matchName || matchPhone || matchEmail || matchUtr;
       }
       return true;
     })
@@ -972,6 +1094,30 @@ export const AdminPurchaseManager: React.FC<AdminPurchaseManagerProps> = ({
             <Sliders size={14} className="text-amber-500" />
             <span>Offer Settings</span>
           </button>
+
+          {emailServiceInfo && (
+            <div
+              className={`px-3 py-2.5 rounded-xl text-xs font-mono font-bold border flex items-center gap-1.5 ${
+                emailServiceInfo.configured
+                  ? isLight
+                    ? 'bg-sky-50 border-sky-300 text-sky-900'
+                    : 'bg-sky-500/15 border-sky-500/30 text-sky-300'
+                  : isLight
+                  ? 'bg-amber-50 border-amber-300 text-amber-900'
+                  : 'bg-amber-500/10 border-amber-500/30 text-amber-300'
+              }`}
+              title={
+                emailServiceInfo.configured
+                  ? `Automated approval emails active via ${emailServiceInfo.provider}`
+                  : 'Add RESEND_API_KEY or SMTP credentials in Secrets to activate automatic approval emails'
+              }
+            >
+              <Mail size={14} />
+              <span>
+                {emailServiceInfo.configured ? `Auto-Email: Active` : 'Auto-Email: Needs Secrets'}
+              </span>
+            </div>
+          )}
 
           <button
             type="button"
@@ -1517,6 +1663,24 @@ export const AdminPurchaseManager: React.FC<AdminPurchaseManagerProps> = ({
                   </div>
                 </div>
 
+                {/* 3B. Customer Email & Automated Delivery Status */}
+                <div className="flex items-start justify-between gap-2">
+                  <span className={`text-xs font-bold flex items-center gap-1.5 shrink-0 ${isLight ? 'text-slate-600' : 'text-zinc-400'}`}>
+                    <Mail size={13} className="text-sky-500" />
+                    <span>Delivery Email:</span>
+                  </span>
+                  <div className="text-right space-y-1 min-w-0">
+                    {order.customerEmail ? (
+                      <div className={`font-mono font-bold text-xs break-all select-all ${isLight ? 'text-sky-900' : 'text-sky-400'}`}>
+                        {order.customerEmail}
+                      </div>
+                    ) : (
+                      <div className="text-[11px] text-zinc-500">Not provided</div>
+                    )}
+                    <div>{renderEmailStatusBadge(order)}</div>
+                  </div>
+                </div>
+
                 {/* 4. Payment Status & UTR */}
                 <div className="flex items-start justify-between gap-2">
                   <span className={`text-xs font-bold flex items-center gap-1.5 shrink-0 ${isLight ? 'text-slate-600' : 'text-zinc-400'}`}>
@@ -1585,14 +1749,25 @@ export const AdminPurchaseManager: React.FC<AdminPurchaseManagerProps> = ({
                       <span>Approve</span>
                     </button>
                   ) : (
-                    <button
-                      type="button"
-                      onClick={() => handleDecideOrder('revoke', order)}
-                      className="flex-1 py-2.5 px-3 rounded-xl bg-rose-600 hover:bg-rose-500 text-white font-mono font-black text-xs uppercase flex items-center justify-center gap-1.5 shadow-sm transition-all cursor-pointer"
-                    >
-                      <Lock size={13} />
-                      <span>Revoke Access</span>
-                    </button>
+                    <>
+                      <button
+                        type="button"
+                        disabled={sendingEmailOrderId === order.id}
+                        onClick={() => handleSendApprovalEmail(order)}
+                        className="flex-1 py-2.5 px-3 rounded-xl bg-sky-600 hover:bg-sky-500 text-white font-mono font-black text-xs uppercase flex items-center justify-center gap-1.5 shadow-sm transition-all cursor-pointer disabled:opacity-50"
+                      >
+                        {sendingEmailOrderId === order.id ? <RefreshCw size={13} className="animate-spin" /> : <Send size={13} />}
+                        <span>{order.emailNotificationStatus === 'sent' ? 'Resend Email' : 'Send Email'}</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleDecideOrder('revoke', order)}
+                        className="py-2.5 px-3 rounded-xl bg-rose-600 hover:bg-rose-500 text-white font-mono font-black text-xs uppercase flex items-center justify-center gap-1.5 shadow-sm transition-all cursor-pointer"
+                      >
+                        <Lock size={13} />
+                        <span>Revoke</span>
+                      </button>
+                    </>
                   )}
 
                   {isPendingReview && (
@@ -1778,30 +1953,37 @@ export const AdminPurchaseManager: React.FC<AdminPurchaseManagerProps> = ({
 
                       {/* Column 3: Registered Mobile Number — Full Label & Full Visibility */}
                       <td className="py-3.5 px-4">
-                        <div className="flex items-center gap-1.5 flex-wrap">
-                          <span className={`text-xs font-mono font-bold select-all ${isLight ? 'text-emerald-900 font-black' : 'text-emerald-400'}`}>
-                            {displayPhone}
-                          </span>
-                          <button
-                            type="button"
-                            onClick={() => toggleSinglePhoneMask(order.id)}
-                            className={`p-1 rounded cursor-pointer transition-colors ${
-                              isLight ? 'text-slate-500 hover:text-slate-900 hover:bg-slate-100' : 'text-zinc-400 hover:text-white hover:bg-white/10'
-                            }`}
-                            title={isPhoneHidden ? 'Show full phone number' : 'Mask phone number'}
-                          >
-                            {isPhoneHidden ? <Eye size={13} /> : <EyeOff size={13} />}
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => handleCopy(order.customerPhone, `ph-${order.id}`)}
-                            className={`p-1 rounded cursor-pointer transition-colors ${
-                              isLight ? 'text-slate-500 hover:text-slate-900 hover:bg-slate-100' : 'text-zinc-400 hover:text-white hover:bg-white/10'
-                            }`}
-                            title="Copy Registered Mobile Number"
-                          >
-                            {copiedKey === `ph-${order.id}` ? <Check size={12} className="text-emerald-500" /> : <Copy size={12} />}
-                          </button>
+                        <div className="space-y-1">
+                          <div className="flex items-center gap-1.5 flex-wrap">
+                            <span className={`text-xs font-mono font-bold select-all ${isLight ? 'text-emerald-900 font-black' : 'text-emerald-400'}`}>
+                              {displayPhone}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => toggleSinglePhoneMask(order.id)}
+                              className={`p-1 rounded cursor-pointer transition-colors ${
+                                isLight ? 'text-slate-500 hover:text-slate-900 hover:bg-slate-100' : 'text-zinc-400 hover:text-white hover:bg-white/10'
+                              }`}
+                              title={isPhoneHidden ? 'Show full phone number' : 'Mask phone number'}
+                            >
+                              {isPhoneHidden ? <Eye size={13} /> : <EyeOff size={13} />}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleCopy(order.customerPhone, `ph-${order.id}`)}
+                              className={`p-1 rounded cursor-pointer transition-colors ${
+                                isLight ? 'text-slate-500 hover:text-slate-900 hover:bg-slate-100' : 'text-zinc-400 hover:text-white hover:bg-white/10'
+                              }`}
+                              title="Copy Registered Mobile Number"
+                            >
+                              {copiedKey === `ph-${order.id}` ? <Check size={12} className="text-emerald-500" /> : <Copy size={12} />}
+                            </button>
+                          </div>
+                          {order.customerEmail && (
+                            <div className={`text-[11px] font-mono break-all select-all ${isLight ? 'text-sky-800 font-semibold' : 'text-sky-400'}`}>
+                              {order.customerEmail}
+                            </div>
+                          )}
                         </div>
                       </td>
 
@@ -1859,7 +2041,10 @@ export const AdminPurchaseManager: React.FC<AdminPurchaseManagerProps> = ({
 
                       {/* Column 6: Admin Approval Status */}
                       <td className="py-3.5 px-4">
-                        {getStatusBadge(order.status)}
+                        <div className="space-y-1.5">
+                          <div>{getStatusBadge(order.status)}</div>
+                          <div>{renderEmailStatusBadge(order)}</div>
+                        </div>
                       </td>
 
                       {/* Column 7: Actions */}
@@ -1876,14 +2061,26 @@ export const AdminPurchaseManager: React.FC<AdminPurchaseManagerProps> = ({
                               Approve
                             </button>
                           ) : (
-                            <button
-                              type="button"
-                              onClick={() => handleDecideOrder('revoke', order)}
-                              className="py-1.5 px-2.5 rounded-lg bg-rose-600 hover:bg-rose-500 text-white font-mono font-bold text-xs shadow-xs transition-colors cursor-pointer"
-                              title="Revoke Approval & Lock Access"
-                            >
-                              Revoke
-                            </button>
+                            <>
+                              <button
+                                type="button"
+                                disabled={sendingEmailOrderId === order.id}
+                                onClick={() => handleSendApprovalEmail(order)}
+                                className="py-1.5 px-2.5 rounded-lg bg-sky-600 hover:bg-sky-500 text-white font-mono font-bold text-xs shadow-xs transition-colors cursor-pointer inline-flex items-center gap-1 disabled:opacity-50"
+                                title={order.customerEmail ? `Send Google Drive link email to ${order.customerEmail}` : 'Add email & send Drive link'}
+                              >
+                                {sendingEmailOrderId === order.id ? <RefreshCw size={12} className="animate-spin" /> : <Send size={12} />}
+                                <span>{order.emailNotificationStatus === 'sent' ? 'Resend' : 'Email'}</span>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => handleDecideOrder('revoke', order)}
+                                className="py-1.5 px-2.5 rounded-lg bg-rose-600 hover:bg-rose-500 text-white font-mono font-bold text-xs shadow-xs transition-colors cursor-pointer"
+                                title="Revoke Approval & Lock Access"
+                              >
+                                Revoke
+                              </button>
+                            </>
                           )}
 
                           {isPendingReview && (
@@ -2048,6 +2245,25 @@ export const AdminPurchaseManager: React.FC<AdminPurchaseManagerProps> = ({
                   </span>
                   <div className="mt-0.5">{getStatusBadge(activeReviewOrder.status)}</div>
                 </div>
+
+                <div className={`sm:col-span-2 p-3 rounded-xl border ${isLight ? 'bg-slate-50 border-slate-200' : 'bg-white/5 border-white/10'}`}>
+                  <div className="flex items-center justify-between gap-2 flex-wrap">
+                    <div>
+                      <span className={`text-[11px] uppercase font-bold block ${isLight ? 'text-slate-500' : 'text-zinc-400'}`}>
+                        Customer Delivery Email &amp; Automated Notification
+                      </span>
+                      <span className={`font-bold text-sm break-all select-all ${isLight ? 'text-sky-900 font-black' : 'text-sky-400'}`}>
+                        {activeReviewOrder.customerEmail || 'No email address provided'}
+                      </span>
+                    </div>
+                    <div>{renderEmailStatusBadge(activeReviewOrder)}</div>
+                  </div>
+                  {activeReviewOrder.emailNotificationError && activeReviewOrder.emailNotificationStatus !== 'sent' && (
+                    <p className={`text-[11px] mt-1.5 ${isLight ? 'text-rose-700' : 'text-rose-300'}`}>
+                      {activeReviewOrder.emailNotificationError}
+                    </p>
+                  )}
+                </div>
               </div>
 
               {/* UTR Verification Details */}
@@ -2163,6 +2379,22 @@ export const AdminPurchaseManager: React.FC<AdminPurchaseManagerProps> = ({
                       </p>
                     </div>
                   </div>
+
+                  <button
+                    type="button"
+                    disabled={sendingEmailOrderId === activeReviewOrder.id}
+                    onClick={() => handleSendApprovalEmail(activeReviewOrder)}
+                    className="w-full py-2.5 px-4 rounded-xl font-mono font-bold text-xs uppercase bg-sky-600 hover:bg-sky-500 text-white flex items-center justify-center gap-2 cursor-pointer shadow-sm disabled:opacity-50"
+                  >
+                    {sendingEmailOrderId === activeReviewOrder.id ? <RefreshCw size={14} className="animate-spin" /> : <Send size={14} />}
+                    <span>
+                      {sendingEmailOrderId === activeReviewOrder.id
+                        ? 'Sending Approval Email...'
+                        : activeReviewOrder.emailNotificationStatus === 'sent'
+                        ? 'Resend Google Drive Link Email'
+                        : 'Send Google Drive Link Email Now'}
+                    </span>
+                  </button>
 
                   <div className={`pt-3 border-t space-y-2 ${isLight ? 'border-slate-200' : 'border-white/10'}`}>
                     <label className="text-rose-500 font-bold block text-xs">
@@ -2387,6 +2619,23 @@ export const AdminPurchaseManager: React.FC<AdminPurchaseManagerProps> = ({
                   maxLength={10}
                   value={editFormData.customerPhone}
                   onChange={e => setEditFormData(prev => ({ ...prev, customerPhone: e.target.value.replace(/[^\d]/g, '') }))}
+                  className={`w-full px-3.5 py-2.5 rounded-xl outline-none font-mono ${
+                    isLight
+                      ? 'bg-slate-50 border border-slate-300 text-slate-900 focus:bg-white focus:border-amber-500'
+                      : 'bg-black/60 border border-white/15 text-white focus:border-amber-500'
+                  }`}
+                />
+              </div>
+
+              <div className="space-y-1.5">
+                <label className={`text-xs font-bold uppercase block ${isLight ? 'text-slate-700 font-bold' : 'text-zinc-300'}`}>
+                  Customer Email Address (For Automated Approval Email)
+                </label>
+                <input
+                  type="email"
+                  value={editFormData.customerEmail}
+                  onChange={e => setEditFormData(prev => ({ ...prev, customerEmail: e.target.value }))}
+                  placeholder="customer@example.com"
                   className={`w-full px-3.5 py-2.5 rounded-xl outline-none font-mono ${
                     isLight
                       ? 'bg-slate-50 border border-slate-300 text-slate-900 focus:bg-white focus:border-amber-500'

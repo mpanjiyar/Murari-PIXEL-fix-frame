@@ -48,6 +48,7 @@ import {
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import { VaultItem, VaultLink } from '../types';
+import { VaultTriggerButton as ModernVaultTriggerButton } from './VaultTriggerButton';
 
 interface VaultModalProps {
   isOpen: boolean;
@@ -62,23 +63,12 @@ export const VaultTriggerButton: React.FC<{
   theme?: 'dark' | 'light' | 'mono';
 }> = ({ onClick, className = '', theme = 'dark' }) => {
   return (
-    <button
-      type="button"
+    <ModernVaultTriggerButton
       onClick={onClick}
-      title="Open Secure Text & File Vault"
-      aria-label="Open Secure Vault"
-      className={`group relative inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[10px] font-mono font-bold uppercase tracking-wider transition-all duration-200 cursor-pointer shadow-sm select-none ${
-        theme === 'light'
-          ? 'bg-slate-100 hover:bg-slate-200/90 text-slate-700 hover:text-[#FF5500] border border-slate-300/80 shadow-slate-200/50'
-          : 'bg-zinc-900/90 hover:bg-zinc-800 text-zinc-300 hover:text-white border border-white/10 hover:border-[#FF5500]/50 shadow-black/40'
-      } ${className}`}
-    >
-      <span className="relative flex items-center justify-center">
-        <Lock size={11} className="text-[#FF5500] transition-transform duration-300 group-hover:scale-110 group-hover:rotate-6" />
-        <span className="absolute -top-0.5 -right-0.5 w-1 h-1 bg-[#FF5500] rounded-full animate-ping opacity-75" />
-      </span>
-      <span className="group-hover:text-[#FF5500] transition-colors">Vault</span>
-    </button>
+      currentTheme={theme}
+      className={className}
+      size="sm"
+    />
   );
 };
 

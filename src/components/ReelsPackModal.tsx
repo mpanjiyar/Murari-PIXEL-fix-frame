@@ -32,7 +32,7 @@ import {
 } from 'lucide-react';
 import { db } from '../firebase';
 import { doc, setDoc, onSnapshot, getDoc, getDocs, collection } from 'firebase/firestore';
-import { ReelPurchaseOrder, ReelOrderStatus } from '../types';
+import { ReelPurchaseOrder, ReelOrderStatus, normalizePujaOfferText } from '../types';
 import { submitPaymentReferenceWithRetry } from '../utils/retryWithBackoff';
 
 interface ReelsPackModalProps {
@@ -164,11 +164,11 @@ export const ReelsPackModal: React.FC<ReelsPackModalProps> = ({
     receiverName: 'MURARI PANJIYAR',
     productPrice: 199.0,
     currency: 'INR',
-    campaignName: 'Puja Special Offer',
+    campaignName: 'Puja Offer',
     productName: '150K+ MEGA PACK — REELS & SHORTS',
     headline: '150K+ MEGA PACK OF REELS & SHORTS',
     subtitle: 'Take your content creation to the next level with a massive collection of short-form videos for your creative projects.',
-    badgeText: 'PUJA SPECIAL OFFER',
+    badgeText: 'PUJA OFFER',
     masterDriveLink: '',
     customQrUrl: '',
     supportEmail: 'Mpanjiyar100@gmail.com',
@@ -234,7 +234,12 @@ export const ReelsPackModal: React.FC<ReelsPackModalProps> = ({
       .then(res => res.json())
       .then(data => {
         if (data.success && data.config) {
-          setStoreConfig(prev => ({ ...prev, ...data.config }));
+          setStoreConfig(prev => ({
+            ...prev,
+            ...data.config,
+            campaignName: normalizePujaOfferText(data.config.campaignName, 'Puja Offer'),
+            badgeText: normalizePujaOfferText(data.config.badgeText, 'PUJA OFFER').toUpperCase(),
+          }));
         }
       })
       .catch(() => {});
@@ -751,7 +756,7 @@ export const ReelsPackModal: React.FC<ReelsPackModalProps> = ({
                 id: assignedId,
                 productId: '150k-mega-reels-pack',
                 productName: storeConfig.productName || '150K+ MEGA PACK — REELS & SHORTS',
-                campaign: storeConfig.campaignName || 'Puja Special Offer',
+                campaign: normalizePujaOfferText(storeConfig.campaignName, 'Puja Offer'),
                 amount: storeConfig.productPrice || 199.0,
                 currency: 'INR',
                 customerName: submittedSnapshot.customerName,
@@ -818,7 +823,7 @@ export const ReelsPackModal: React.FC<ReelsPackModalProps> = ({
               id: fallbackId,
               productId: '150k-mega-reels-pack',
               productName: storeConfig.productName || '150K+ MEGA PACK — REELS & SHORTS',
-              campaign: storeConfig.campaignName || 'Puja Special Offer',
+              campaign: normalizePujaOfferText(storeConfig.campaignName, 'Puja Offer'),
               amount: storeConfig.productPrice || 199.0,
               currency: 'INR',
               customerName: customerName.trim(),
@@ -1560,7 +1565,7 @@ export const ReelsPackModal: React.FC<ReelsPackModalProps> = ({
                           <span className={`font-mono font-black text-[11px] uppercase tracking-wider ${
                             isLight ? 'text-amber-950 font-black' : 'text-amber-400 font-black'
                           }`}>
-                            ✨ {storeConfig.campaignName || 'Puja Special Offer'}
+                            {normalizePujaOfferText(storeConfig.campaignName, 'Puja Offer')}
                           </span>
                           <span className={`text-[10px] font-black px-2.5 py-0.5 rounded-full border ${
                             isLight

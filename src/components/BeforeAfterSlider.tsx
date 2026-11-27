@@ -64,7 +64,9 @@ export const BeforeAfterSlider: React.FC<BeforeAfterSliderProps> = ({
   }, [isDragging, handleMouseMove, handleTouchMove, handleMouseUp]);
 
   const onStart = useCallback((e: React.MouseEvent | React.TouchEvent) => {
-    e.preventDefault();
+    if (!('touches' in e)) {
+      e.preventDefault();
+    }
     setIsDragging(true);
     if ('touches' in e) {
       if (e.touches.length > 0) {
@@ -118,7 +120,7 @@ export const BeforeAfterSlider: React.FC<BeforeAfterSliderProps> = ({
 
       {/* Interactive Drag Bar & Handle */}
       <div 
-        className="absolute top-0 bottom-0 z-30 w-1 bg-white hover:bg-amber-400 cursor-ew-resize transition-colors duration-200"
+        className="absolute top-0 bottom-0 z-30 w-1 bg-white hover:bg-amber-400 cursor-ew-resize touch-none transition-colors duration-200"
         style={{ left: `${sliderPosition}%`, transform: 'translateX(-50%)' }}
         onMouseDown={onStart}
         onTouchStart={onStart}

@@ -45,6 +45,7 @@ import { AdminPurchaseManager } from './AdminPurchaseManager';
 import { MegaPackBundleDirectory } from './MegaPackBundleDirectory';
 import { AdminCornerTrigger } from './AdminCornerTrigger';
 import { submitPaymentReferenceWithRetry } from '../utils/retryWithBackoff';
+import { normalizePujaOfferText } from '../types';
 
 interface StandaloneReelsOfferPageProps {
   currentTheme?: 'light' | 'normal' | 'mono';
@@ -204,11 +205,11 @@ export function StandaloneReelsOfferPage({
     receiverName: 'MURARI PANJIYAR',
     productPrice: 199.0,
     currency: 'INR',
-    campaignName: 'Puja Special Offer',
+    campaignName: 'Puja Offer',
     productName: '150K+ MEGA PACK — REELS & SHORTS',
     headline: '150K+ MEGA PACK OF REELS & SHORTS',
     subtitle: 'Take your content creation to the next level with a massive collection of short-form videos for your creative projects.',
-    badgeText: 'PUJA SPECIAL OFFER',
+    badgeText: 'PUJA OFFER',
     masterDriveLink: '',
     customQrUrl: '',
     supportEmail: 'Mpanjiyar100@gmail.com',
@@ -282,8 +283,13 @@ export function StandaloneReelsOfferPage({
       .then(res => res.json())
       .then(data => {
         if (data.success && data.config) {
-          setConfig(prev => ({ ...prev, ...data.config }));
-          setAdminForm(prev => ({ ...prev, ...data.config }));
+          const normalizedConfig = {
+            ...data.config,
+            campaignName: normalizePujaOfferText(data.config.campaignName, 'Puja Offer'),
+            badgeText: normalizePujaOfferText(data.config.badgeText, 'PUJA OFFER').toUpperCase(),
+          };
+          setConfig(prev => ({ ...prev, ...normalizedConfig }));
+          setAdminForm(prev => ({ ...prev, ...normalizedConfig }));
         }
       })
       .catch(() => {});
@@ -622,7 +628,7 @@ export function StandaloneReelsOfferPage({
                 id: assignedId,
                 productId: '150k-mega-reels-pack',
                 productName: config.productName || '150K+ MEGA PACK — REELS & SHORTS',
-                campaign: config.campaignName || 'Puja Special Offer',
+                campaign: normalizePujaOfferText(config.campaignName, 'Puja Offer'),
                 amount: config.productPrice || 199.0,
                 currency: 'INR',
                 customerName: customerName.trim(),
@@ -690,7 +696,7 @@ export function StandaloneReelsOfferPage({
               id: activeOrderId,
               productId: '150k-mega-reels-pack',
               productName: config.productName || '150K+ MEGA PACK — REELS & SHORTS',
-              campaign: config.campaignName || 'Puja Special Offer',
+              campaign: normalizePujaOfferText(config.campaignName, 'Puja Offer'),
               amount: config.productPrice || 199.0,
               currency: 'INR',
               customerName: customerName.trim(),
@@ -1017,7 +1023,7 @@ export function StandaloneReelsOfferPage({
                   150K+ CREATOR VAULT
                 </span>
                 <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-red-500/20 text-red-400 border border-red-500/30 font-bold uppercase">
-                  Puja Special
+                  Puja Offer
                 </span>
               </div>
               <p className="text-[10px] text-zinc-400 font-mono hidden sm:block">
@@ -1071,7 +1077,7 @@ export function StandaloneReelsOfferPage({
             className="inline-flex items-center gap-2 px-4 py-1.5 rounded-full bg-gradient-to-r from-red-600/20 via-orange-500/20 to-amber-500/20 border border-amber-500/30 text-amber-300 font-mono text-xs font-bold uppercase tracking-widest shadow-lg"
           >
             <Sparkles size={14} className="text-amber-400 animate-pulse" />
-            <span>{config.badgeText || 'DURGA PUJA SPECIAL OFFER'}</span>
+            <span>{normalizePujaOfferText(config.badgeText, 'PUJA OFFER').toUpperCase()}</span>
             <span className="w-1.5 h-1.5 rounded-full bg-amber-400 animate-ping" />
           </motion.div>
 
@@ -1513,7 +1519,7 @@ export function StandaloneReelsOfferPage({
           <span>•</span>
           <span>Phone: {config.supportPhone}</span>
         </div>
-        <p>© 2026 150K+ Reels Pack — Puja Special Offer. All Rights Reserved.</p>
+        <p>© 2026 150K+ Reels Pack — Puja Offer. All Rights Reserved.</p>
         <div>
           <button
             type="button"

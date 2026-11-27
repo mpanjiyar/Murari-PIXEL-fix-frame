@@ -31,10 +31,9 @@ import {
   Mail
 } from 'lucide-react';
 import { VaultItem, VaultLink } from './PixelFixVault';
-import { INITIAL_KNOWLEDGE_DOCS } from '../data/vaultKnowledgeBase';
 
 interface AdminVaultManagerProps {
-  adminKey: string;
+  adminKey?: string;
   currentTheme?: 'normal' | 'mono' | 'light';
 }
 
@@ -82,7 +81,14 @@ export const AdminVaultManager: React.FC<AdminVaultManagerProps> = ({
   const [uploadCat, setUploadCat] = useState('Drivers & Utilities');
   const [isUploading, setIsUploading] = useState(false);
 
+  // Strict in-memory Vault Bearer token (never persisted in storage)
+  const [vaultToken, setVaultToken] = useState<string | null>(null);
+  const [vaultUnlockInput, setVaultUnlockInput] = useState('');
+  const [vaultUnlockError, setVaultUnlockError] = useState<string | null>(null);
+  const [isUnlockingVault, setIsUnlockingVault] = useState(false);
+
   // Password change state
+  const [currentVaultPassword, setCurrentVaultPassword] = useState('');
   const [newVaultPassword, setNewVaultPassword] = useState('');
   const [confirmVaultPassword, setConfirmVaultPassword] = useState('');
   const [isUpdatingPassword, setIsUpdatingPassword] = useState(false);
@@ -92,33 +98,71 @@ export const AdminVaultManager: React.FC<AdminVaultManagerProps> = ({
   const [newRecoveryEmailInput, setNewRecoveryEmailInput] = useState('');
   const [isUpdatingRecoveryEmail, setIsUpdatingRecoveryEmail] = useState(false);
 
-  // Headers
+  // Headers (strictly Bearer session token)
   const getHeaders = useCallback(() => {
-    return {
-      'Content-Type': 'application/json',
-      'x-admin-key': adminKey
+    const headers: Record<string, string> = {
+      'Content-Type': 'application/json'
     };
-  }, [adminKey]);
+    if (vaultToken) {
+      headers['Authorization'] = `Bearer ${vaultToken}`;
+    }
+    return headers;
+  }, [vaultToken]);
 
-  // Fetch Items & Stats
+  const handleUnlockAdminVault = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!vaultUnlockInput.trim()) return;
+    setIsUnlockingVault(true);
+    setVaultUnlockError(null);
+    try {
+      const res = await fetch('/api/vault/auth', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ password: vaultUnlockInput.trim() })
+      });
+      const data = await res.json();
+      if (!res.ok || !data.success || !data.token) {
+        setVaultUnlockError(data.error || 'Incorrect Vault password.');
+        return;
+      }
+      setVaultToken(data.token);
+      setVaultUnlockInput('');
+    } catch {
+      setVaultUnlockError('Failed to verify Vault password. Please try again.');
+    } finally {
+      setIsUnlockingVault(false);
+    }
+  };
+
+  // Fetch Items & Stats strictly when authenticated with Vault token
   const fetchData = useCallback(async () => {
+    if (!vaultToken) {
+      setItems([]);
+      setStats(null);
+      setIsLoading(false);
+      return;
+    }
     setIsLoading(true);
     try {
       const [itemsRes, statsRes, recRes] = await Promise.all([
         fetch('/api/vault/items', { headers: getHeaders() }).catch(() => null),
         fetch('/api/vault/stats', { headers: getHeaders() }).catch(() => null),
-        fetch('/api/vault/recovery-info').catch(() => null)
+        fetch('/api/vault/recovery-info', { headers: getHeaders() }).catch(() => null)
       ]);
+
+      if (itemsRes && (itemsRes.status === 401 || itemsRes.status === 403)) {
+        setVaultToken(null);
+        setItems([]);
+        setStats(null);
+        setVaultUnlockError('Vault session expired. Please enter the Vault password again.');
+        return;
+      }
 
       if (itemsRes && itemsRes.ok) {
         const itemsData = await itemsRes.json();
-        if (itemsData.success && Array.isArray(itemsData.items) && itemsData.items.length > 0) {
+        if (itemsData.success && Array.isArray(itemsData.items)) {
           setItems(itemsData.items);
-        } else {
-          setItems(INITIAL_KNOWLEDGE_DOCS as any);
         }
-      } else {
-        setItems(INITIAL_KNOWLEDGE_DOCS as any);
       }
 
       if (statsRes && statsRes.ok) {
@@ -133,16 +177,65 @@ export const AdminVaultManager: React.FC<AdminVaultManagerProps> = ({
         }
       }
     } catch (e) {
-      console.warn('[Admin Vault] Fallback to local knowledge base:', e);
-      setItems(INITIAL_KNOWLEDGE_DOCS as any);
+      console.warn('[Admin Vault] Failed to load Vault items:', e);
     } finally {
       setIsLoading(false);
     }
-  }, [getHeaders]);
+  }, [vaultToken, getHeaders]);
 
   useEffect(() => {
     fetchData();
   }, [fetchData]);
+
+  // Auto-lock Admin Vault Manager after 5 minutes of inactivity
+  useEffect(() => {
+    if (!vaultToken) return;
+    const INACTIVITY_MS = 5 * 60 * 1000;
+    let lastActivity = Date.now();
+    let locked = false;
+
+    const lockSession = () => {
+      if (locked) return;
+      locked = true;
+      fetch('/api/vault/lock', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${vaultToken}`
+        },
+        body: JSON.stringify({ token: vaultToken }),
+        keepalive: true
+      }).catch(() => {});
+      setVaultToken(null);
+      setItems([]);
+      setStats(null);
+      setActiveModal('none');
+      setVaultUnlockError('Vault locked automatically after 5 minutes of inactivity.');
+    };
+
+    const onActivity = () => {
+      const now = Date.now();
+      if (now - lastActivity >= INACTIVITY_MS) {
+        lockSession();
+        return;
+      }
+      lastActivity = now;
+    };
+
+    const interval = setInterval(() => {
+      if (Date.now() - lastActivity >= INACTIVITY_MS) {
+        lockSession();
+      }
+    }, 5000);
+
+    const events: Array<keyof WindowEventMap> = ['mousemove', 'mousedown', 'keydown', 'scroll', 'touchstart', 'click'];
+    events.forEach((evt) => window.addEventListener(evt, onActivity, { passive: true }));
+
+    return () => {
+      clearInterval(interval);
+      events.forEach((evt) => window.removeEventListener(evt, onActivity));
+    };
+  }, [vaultToken]);
 
   // Format bytes
   const formatBytes = (bytes: number): string => {
@@ -267,9 +360,26 @@ export const AdminVaultManager: React.FC<AdminVaultManagerProps> = ({
     }
   };
 
-  // Download
-  const handleDownload = (item: VaultItem) => {
-    window.open(`/api/vault/download/${item.id}?token=${encodeURIComponent(adminKey)}`, '_blank');
+  // Download (Bearer-authenticated Blob download)
+  const handleDownload = async (item: VaultItem) => {
+    if (!vaultToken) return;
+    try {
+      const res = await fetch(`/api/vault/download/${encodeURIComponent(item.id)}`, {
+        headers: { Authorization: `Bearer ${vaultToken}` }
+      });
+      if (!res.ok) return;
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = item.originalFileName || (item.fileType === 'text' ? `${item.name}.txt` : item.name);
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+    } catch (e) {
+      console.error(e);
+    }
   };
 
   // Delete
@@ -292,8 +402,12 @@ export const AdminVaultManager: React.FC<AdminVaultManagerProps> = ({
   // Change Password
   const handleChangePassword = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (newVaultPassword.length < 6) {
-      setFeedbackMsg({ type: 'error', text: 'Password must be at least 6 characters.' });
+    if (!currentVaultPassword.trim()) {
+      setFeedbackMsg({ type: 'error', text: 'Current Vault password is required.' });
+      return;
+    }
+    if (newVaultPassword.trim().length < 8) {
+      setFeedbackMsg({ type: 'error', text: 'New password must be at least 8 characters.' });
       return;
     }
     if (newVaultPassword !== confirmVaultPassword) {
@@ -309,20 +423,21 @@ export const AdminVaultManager: React.FC<AdminVaultManagerProps> = ({
         method: 'POST',
         headers: getHeaders(),
         body: JSON.stringify({
-          newPassword: newVaultPassword,
-          adminKey
+          currentPassword: currentVaultPassword,
+          newPassword: newVaultPassword
         })
       });
 
       const data = await res.json();
       if (res.ok && data.success) {
-        setFeedbackMsg({ type: 'success', text: 'Vault password successfully updated! All active tokens revoked.' });
+        setFeedbackMsg({ type: 'success', text: 'Vault password updated! Locking session...' });
         setTimeout(() => {
           setActiveModal('none');
+          setCurrentVaultPassword('');
           setNewVaultPassword('');
           setConfirmVaultPassword('');
-          fetchData();
-        }, 1500);
+          setVaultToken(null);
+        }, 1400);
       } else {
         setFeedbackMsg({ type: 'error', text: data.error || 'Failed to change password.' });
       }
@@ -366,6 +481,55 @@ export const AdminVaultManager: React.FC<AdminVaultManagerProps> = ({
       setIsUpdatingRecoveryEmail(false);
     }
   };
+
+  if (!vaultToken) {
+    return (
+      <div className="p-6 sm:p-8 rounded-2xl bg-[#14141E] border border-white/10 max-w-md mx-auto space-y-5 text-left">
+        <div className="flex items-center gap-3">
+          <div className="w-10 h-10 rounded-xl bg-[#FF5500]/15 border border-[#FF5500]/30 flex items-center justify-center text-[#FF5500]">
+            <Lock size={18} />
+          </div>
+          <div>
+            <h2 className="text-sm font-black text-white uppercase tracking-wider font-mono">
+              Unlock Private Vault
+            </h2>
+            <p className="text-xs text-slate-400">
+              Enter the Vault password to manage Vault documents.
+            </p>
+          </div>
+        </div>
+
+        {vaultUnlockError && (
+          <div className="p-3 rounded-xl bg-rose-500/10 border border-rose-500/30 text-rose-400 text-xs flex items-center gap-2 font-mono">
+            <AlertCircle size={14} className="shrink-0" />
+            <span>{vaultUnlockError}</span>
+          </div>
+        )}
+
+        <form onSubmit={handleUnlockAdminVault} className="space-y-3">
+          <LagFreeInput
+            type="password"
+            value={vaultUnlockInput}
+            onChange={(e) => {
+              setVaultUnlockInput(e.target.value);
+              setVaultUnlockError(null);
+            }}
+            placeholder="Enter Vault password..."
+            required
+            className="w-full bg-[#0d0e17] border border-white/15 focus:border-[#FF5500] rounded-xl px-3.5 py-2.5 text-xs text-white outline-none font-mono"
+          />
+          <button
+            type="submit"
+            disabled={isUnlockingVault || !vaultUnlockInput.trim()}
+            className="w-full py-2.5 rounded-xl bg-[#FF5500] hover:bg-[#FF4400] text-white text-xs font-mono font-bold uppercase flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
+          >
+            <Unlock size={14} />
+            <span>{isUnlockingVault ? 'Verifying...' : 'Unlock Vault Manager'}</span>
+          </button>
+        </form>
+      </div>
+    );
+  }
 
   return (
     <div className="space-y-6">
@@ -827,19 +991,31 @@ export const AdminVaultManager: React.FC<AdminVaultManagerProps> = ({
 
             <form onSubmit={handleChangePassword} className="space-y-3">
               <div className="space-y-1">
-                <label className="text-[11px] font-bold uppercase text-slate-400 font-mono">New Passcode</label>
+                <label className="text-[11px] font-bold uppercase text-slate-400 font-mono">Current Vault Password</label>
                 <LagFreeInput
                   type="password"
                   required
-                  value={newVaultPassword}
-                  onChange={(e) => setNewVaultPassword(e.target.value)}
-                  placeholder="Min 6 characters..."
+                  value={currentVaultPassword}
+                  onChange={(e) => setCurrentVaultPassword(e.target.value)}
+                  placeholder="Enter current Vault password..."
                   className="w-full bg-[#181824] border border-white/10 rounded-xl px-3.5 py-2 text-xs text-white outline-none"
                 />
               </div>
 
               <div className="space-y-1">
-                <label className="text-[11px] font-bold uppercase text-slate-400 font-mono">Confirm Passcode</label>
+                <label className="text-[11px] font-bold uppercase text-slate-400 font-mono">New Password</label>
+                <LagFreeInput
+                  type="password"
+                  required
+                  value={newVaultPassword}
+                  onChange={(e) => setNewVaultPassword(e.target.value)}
+                  placeholder="Min 8 characters..."
+                  className="w-full bg-[#181824] border border-white/10 rounded-xl px-3.5 py-2 text-xs text-white outline-none"
+                />
+              </div>
+
+              <div className="space-y-1">
+                <label className="text-[11px] font-bold uppercase text-slate-400 font-mono">Confirm Password</label>
                 <LagFreeInput
                   type="password"
                   required

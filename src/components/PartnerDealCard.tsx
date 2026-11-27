@@ -110,8 +110,14 @@ export const PartnerDealCard = React.memo<PartnerDealCardProps>(
                   alt={item.title}
                   loading="lazy"
                   decoding="async"
+                  referrerPolicy="no-referrer"
                   onError={() => {
-                    setImgSrc('https://images.unsplash.com/photo-1542751371-adc38448a05e?q=80&w=600&auto=format&fit=crop');
+                    const fallback = 'https://images.unsplash.com/photo-1542751371-adc38448a05e?q=80&w=600&auto=format&fit=crop';
+                    if (item.imageUrl && imgSrc === item.imageUrl && imgSrc.startsWith('http')) {
+                      setImgSrc(`/api/image-proxy?url=${encodeURIComponent(item.imageUrl)}`);
+                    } else if (imgSrc !== fallback) {
+                      setImgSrc(fallback);
+                    }
                   }}
                   className="w-full h-full object-contain transition-transform duration-500 ease-out group-hover:scale-[1.04]"
                 />

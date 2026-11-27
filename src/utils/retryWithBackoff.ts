@@ -24,6 +24,7 @@ export interface SubmitPaymentPayload {
   utrReference: string;
   customerName: string;
   customerPhone: string;
+  customerEmail?: string;
   customerNotes?: string;
 }
 

@@ -2,159 +2,159 @@ import React from 'react';
 
 interface VaultTriggerButtonProps {
   onClick: () => void;
-  currentTheme?: 'light' | 'dark' | 'mono' | string;
+  currentTheme?: 'light' | 'dark' | 'normal' | 'mono' | string;
   className?: string;
-  tooltipText?: string;
-  tooltipPosition?: 'top' | 'bottom' | 'left' | 'right';
+  size?: 'sm' | 'md';
+  isActive?: boolean;
+  ariaLabel?: string;
 }
 
 /**
- * Premium Minimal Vault Trigger Icon
- * - Pure GPU-accelerated Tailwind CSS hover animation:
- *   - Subtle scale-up (108%)
- *   - Soft neon-amber/orange glow
- *   - Micro-rotation (-6deg) with lock tumbler depth shift
- *   - Floating "Private Vault" tooltip
- *   - Instant, snappy click response
- * - Zero visual clutter, minimal footprint
+ * Modern Icon-Only Secure Vault Trigger
+ * - Clean sculpted safe-door chassis with precision rotary combination wheel
+ * - Strictly icon-only (no visible text labels)
+ * - GPU-composited hover/active motion with accessible touch target & focus ring
+ * - Theme-aware styling across Light, Cyber/Normal, and Mono profiles
  */
 export const VaultTriggerButton: React.FC<VaultTriggerButtonProps> = ({
   onClick,
-  currentTheme = 'dark',
+  currentTheme = 'light',
   className = '',
-  tooltipText = 'Private Vault',
-  tooltipPosition = 'top',
+  size = 'md',
+  isActive = false,
+  ariaLabel = 'Open Secure Vault',
 }) => {
   const isLight = currentTheme === 'light';
+  const isMono = currentTheme === 'mono';
 
-  // Tooltip position positioning
-  const tooltipPosClasses =
-    tooltipPosition === 'bottom'
-      ? 'top-full mt-2 left-1/2 -translate-x-1/2'
-      : tooltipPosition === 'left'
-      ? 'right-full mr-2 top-1/2 -translate-y-1/2'
-      : tooltipPosition === 'right'
-      ? 'left-full ml-2 top-1/2 -translate-y-1/2'
-      : 'bottom-full mb-2 left-1/2 -translate-x-1/2';
+  const dimensions =
+    size === 'sm'
+      ? 'w-9 h-9 rounded-xl'
+      : 'w-11 h-11 rounded-2xl';
+
+  const iconSize = size === 'sm' ? 'w-[18px] h-[18px]' : 'w-[22px] h-[22px]';
+
+  const surfaceClasses = isActive
+    ? isMono
+      ? 'bg-white text-zinc-950 border-white shadow-[0_6px_20px_-4px_rgba(255,255,255,0.3)]'
+      : 'bg-[#FF5500] text-white border-[#FF5500] shadow-[0_8px_22px_-6px_rgba(255,85,0,0.55)]'
+    : isLight
+    ? 'bg-white text-slate-800 border-slate-200/90 shadow-[0_2px_10px_-2px_rgba(15,23,42,0.08)] hover:border-[#FF5500]/60 hover:text-slate-950 hover:shadow-[0_10px_24px_-8px_rgba(255,85,0,0.28)]'
+    : isMono
+    ? 'bg-zinc-900/95 text-zinc-200 border-zinc-700/80 shadow-[0_4px_14px_rgba(0,0,0,0.45)] hover:border-white/60 hover:text-white hover:bg-zinc-800'
+    : 'bg-[#131520] text-slate-200 border-white/12 shadow-[0_4px_16px_rgba(0,0,0,0.45)] hover:border-[#FF5500]/65 hover:text-white hover:shadow-[0_10px_26px_-8px_rgba(255,85,0,0.4)]';
+
+  const dialAccentClass = isActive
+    ? isMono
+      ? 'text-zinc-950'
+      : 'text-white'
+    : isMono
+    ? 'text-zinc-300 group-hover:text-white'
+    : 'text-[#FF5500]';
+
+  const frameMutedClass = isActive
+    ? isMono
+      ? 'text-zinc-900/80'
+      : 'text-white/95'
+    : isLight
+    ? 'text-slate-700 group-hover:text-slate-900'
+    : 'text-slate-300 group-hover:text-white';
 
   return (
-    <div className={`relative inline-flex items-center justify-center group ${className}`}>
-      {/* Floating Tooltip */}
-      <div
-        role="tooltip"
-        className={`absolute ${tooltipPosClasses} pointer-events-none z-50 whitespace-nowrap px-2.5 py-1 rounded-lg text-[10px] font-mono font-extrabold uppercase tracking-wider transition-all duration-200 ease-out transform-gpu
-          opacity-0 scale-95 translate-y-1 group-hover:opacity-100 group-hover:scale-100 group-hover:translate-y-0
-          ${
-            isLight
-              ? 'bg-slate-900/95 text-white shadow-md border border-slate-800'
-              : 'bg-black/90 text-[#FF5500] shadow-[0_4px_20px_rgba(0,0,0,0.8)] border border-[#FF5500]/30'
-          }
-        `}
+    <button
+      type="button"
+      onClick={onClick}
+      aria-label={ariaLabel}
+      title={ariaLabel}
+      className={`group relative inline-flex items-center justify-center shrink-0 border cursor-pointer select-none focus:outline-none focus-visible:ring-2 focus-visible:ring-[#FF5500] focus-visible:ring-offset-1 ${
+        isLight ? 'focus-visible:ring-offset-white' : 'focus-visible:ring-offset-[#0a0b12]'
+      } transform-gpu transition-[transform,border-color,box-shadow,background-color,color] duration-200 ease-out hover:-translate-y-0.5 active:scale-95 ${dimensions} ${surfaceClasses} ${className}`}
+    >
+      {/* Subtle inner ambient sheen on hover */}
+      <span
+        aria-hidden="true"
+        className={`pointer-events-none absolute inset-0 rounded-[inherit] opacity-0 group-hover:opacity-100 transition-opacity duration-200 ${
+          isActive
+            ? 'bg-white/10'
+            : isMono
+            ? 'bg-gradient-to-br from-white/10 to-transparent'
+            : 'bg-gradient-to-br from-[#FF5500]/12 via-transparent to-transparent'
+        }`}
+      />
+
+      {/* Modern Precision Bank-Grade Safe / Vault Door Icon */}
+      <svg
+        viewBox="0 0 24 24"
+        fill="none"
+        xmlns="http://www.w3.org/2000/svg"
+        aria-hidden="true"
+        className={`relative z-10 ${iconSize} transition-transform duration-200 ease-out group-hover:scale-105`}
       >
-        <span className="flex items-center gap-1.5">
-          <span className="w-1.5 h-1.5 rounded-full bg-[#FF5500] animate-pulse" />
-          {tooltipText}
-        </span>
-      </div>
-
-      {/* Minimal Icon Trigger Button */}
-      <button
-        type="button"
-        onClick={onClick}
-        aria-label={tooltipText}
-        className={`relative flex items-center justify-center w-10 h-10 sm:w-10 sm:h-10 rounded-xl cursor-pointer select-none focus:outline-none focus-visible:ring-2 focus-visible:ring-[#FF5500] 
-          /* GPU-Accelerated Hover & Click Animation */
-          transform-gpu transition-all duration-300 ease-out will-change-transform
-          hover:scale-108 hover:-rotate-6 hover:-translate-y-0.5
-          active:scale-95 active:rotate-0 active:translate-y-0
-          ${
-            isLight
-              ? 'bg-gradient-to-b from-white to-slate-100 text-slate-800 border border-slate-200/90 shadow-sm hover:border-[#FF5500]/60 hover:shadow-[0_8px_25px_-5px_rgba(255,85,0,0.35),0_0_15px_rgba(255,85,0,0.2)]'
-              : 'bg-gradient-to-b from-[#181926] to-[#0c0d15] text-slate-200 border border-white/10 shadow-[0_4px_16px_rgba(0,0,0,0.5)] hover:border-[#FF5500]/70 hover:shadow-[0_10px_28px_-6px_rgba(255,85,0,0.45),0_0_20px_rgba(255,85,0,0.3)]'
-          }
-        `}
-      >
-        {/* Soft Radial Glow on Hover */}
-        <div
-          className="absolute inset-0 rounded-xl bg-gradient-to-br from-[#FF5500]/0 to-[#FF5500]/0 group-hover:from-[#FF5500]/20 group-hover:to-transparent transition-all duration-300 pointer-events-none"
-          aria-hidden="true"
+        {/* Outer Reinforced Safe Chassis */}
+        <rect
+          x="3.25"
+          y="3.25"
+          width="17.5"
+          height="17.5"
+          rx="4.25"
+          stroke="currentColor"
+          strokeWidth="1.65"
+          className={`${frameMutedClass} transition-colors duration-200`}
         />
 
-        {/* Micro Cyber Corner Notches for luxury vault aesthetic */}
-        <span
-          className="absolute top-1 left-1 w-1.5 h-1.5 border-t border-l border-white/20 group-hover:border-[#FF5500] transition-colors duration-300 pointer-events-none"
-          aria-hidden="true"
+        {/* Heavy-Duty Left Vault Hinges */}
+        <path
+          d="M2.25 7.75H4.25M2.25 16.25H4.25"
+          stroke="currentColor"
+          strokeWidth="1.9"
+          strokeLinecap="round"
+          className={`${frameMutedClass} transition-colors duration-200`}
         />
-        <span
-          className="absolute bottom-1 right-1 w-1.5 h-1.5 border-b border-r border-white/20 group-hover:border-[#FF5500] transition-colors duration-300 pointer-events-none"
-          aria-hidden="true"
+
+        {/* Subtle Inner Armored Frame Accent */}
+        <rect
+          x="5.85"
+          y="5.85"
+          width="12.3"
+          height="12.3"
+          rx="2.35"
+          stroke="currentColor"
+          strokeWidth="1"
+          strokeOpacity="0.24"
+          className={frameMutedClass}
         />
 
-        {/* Futuristic Vault Lock Icon */}
-        <div className="relative flex items-center justify-center transform-gpu transition-transform duration-300 ease-out group-hover:translate-x-0.5 group-hover:-translate-y-0.5">
-          <svg
-            className="w-5 h-5 transition-transform duration-300 group-hover:scale-105"
-            viewBox="0 0 24 24"
-            fill="none"
-            xmlns="http://www.w3.org/2000/svg"
-          >
-            {/* Outer Circular Safe Tumbler Dial */}
-            <circle
-              cx="12"
-              cy="12"
-              r="9.5"
-              stroke="currentColor"
-              strokeWidth="1.2"
-              strokeDasharray="2 2"
-              className={
-                isLight
-                  ? 'opacity-40 text-slate-500 group-hover:opacity-85 group-hover:text-[#FF5500] transition-colors'
-                  : 'opacity-35 text-slate-400 group-hover:opacity-90 group-hover:text-[#FF5500] transition-colors'
-              }
-            />
-
-            {/* Futuristic Vault Body */}
-            <rect
-              x="6.75"
-              y="9.5"
-              width="10.5"
-              height="8.5"
-              rx="2.2"
-              className={
-                isLight
-                  ? 'fill-slate-100 group-hover:fill-white transition-colors'
-                  : 'fill-[#11121c] group-hover:fill-[#1a1b2a] transition-colors'
-              }
-              stroke="currentColor"
-              strokeWidth="1.3"
-            />
-
-            {/* Hardened Locking Shackle with slight unlock lift on hover */}
-            <path
-              d="M8.75 9.5V6.75C8.75 4.95482 10.2048 3.5 12 3.5C13.7952 3.5 15.25 4.95482 15.25 6.75V9.5"
-              stroke="currentColor"
-              strokeWidth="1.5"
-              strokeLinecap="round"
-              className="text-[#FF5500] transition-all duration-300 group-hover:-translate-y-0.5"
-            />
-
-            {/* Cipher Keyhole / Core Tumbler */}
-            <circle
-              cx="12"
-              cy="13.2"
-              r="1.3"
-              className="fill-[#FF5500] transition-transform duration-300 group-hover:scale-110"
-            />
-            <path
-              d="M12 14.5V16"
-              stroke="#FF5500"
-              strokeWidth="1.2"
-              strokeLinecap="round"
-            />
-          </svg>
-        </div>
-      </button>
-    </div>
+        {/* Rotating Mechanical Combination Dial & Spokes */}
+        <g
+          className={`${dialAccentClass} origin-center transition-transform duration-300 ease-out group-hover:rotate-45`}
+          style={{ transformBox: 'view-box', transformOrigin: '12px 12px' }}
+        >
+          {/* Outer Combination Ring */}
+          <circle
+            cx="12"
+            cy="12"
+            r="3.85"
+            stroke="currentColor"
+            strokeWidth="1.55"
+          />
+          {/* 4 Balanced Locking Wheel Spokes */}
+          <path
+            d="M12 6.85V8.3M12 15.7V17.15M6.85 12H8.3M15.7 12H17.15"
+            stroke="currentColor"
+            strokeWidth="1.5"
+            strokeLinecap="round"
+          />
+          {/* Precision Core Tumbler Hub */}
+          <circle
+            cx="12"
+            cy="12"
+            r="1.3"
+            fill="currentColor"
+          />
+        </g>
+      </svg>
+    </button>
   );
 };
+
 export default VaultTriggerButton;

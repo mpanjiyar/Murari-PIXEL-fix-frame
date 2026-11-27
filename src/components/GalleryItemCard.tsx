@@ -66,13 +66,17 @@ export const GalleryItemCard = React.memo<GalleryItemCardProps>(
         }`}
       >
         {/* Media Frame (4:3 matches landscape wedding & event photography with balanced framing on all screens) */}
-        <div className="relative w-full aspect-[4/3] overflow-hidden bg-zinc-900/10 dark:bg-zinc-900">
+        <div
+          className={`relative w-full aspect-[4/3] overflow-hidden ${
+            currentTheme === 'light' ? 'bg-slate-100' : 'bg-zinc-900'
+          }`}
+        >
           <LazyImage
             src={item.imageUrl}
             alt={item.altText || item.title}
             priority={priority}
             isThumbnail={true}
-            targetWidth={640}
+            targetWidth={720}
             className="w-full h-full object-cover object-center transition-transform duration-500 ease-out group-hover:scale-[1.04]"
           />
 

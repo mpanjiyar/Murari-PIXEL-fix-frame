@@ -129,7 +129,7 @@ export const OfferSectionAdminModal: React.FC<OfferSectionAdminModalProps> = ({
   };
 
   const themeOptions: { id: FestivalThemeType; name: string; gradient: string }[] = [
-    { id: 'durga', name: 'Puja & Navratri', gradient: 'from-red-600 via-amber-500 to-orange-500' },
+    { id: 'durga', name: 'Puja Offer Festive', gradient: 'from-red-600 via-amber-500 to-orange-500' },
     { id: 'diwali', name: 'Diwali Spark', gradient: 'from-amber-400 via-yellow-500 to-red-500' },
     { id: 'orange', name: 'TechVanta Signature Neon', gradient: 'from-[#FF5500] via-orange-500 to-amber-500' },
     { id: 'emerald', name: 'Prosperity Emerald', gradient: 'from-emerald-500 via-teal-400 to-cyan-500' },
@@ -280,7 +280,7 @@ export const OfferSectionAdminModal: React.FC<OfferSectionAdminModalProps> = ({
                       type="text"
                       value={form.badgeText}
                       onChange={(e: any) => setForm({ ...form, badgeText: e.target.value })}
-                      placeholder="e.g. 🎉 DURGA PUJA SPECIAL OFFER"
+                      placeholder="e.g. PUJA OFFER"
                       className={inputClass}
                     />
                   </div>
@@ -333,7 +333,7 @@ export const OfferSectionAdminModal: React.FC<OfferSectionAdminModalProps> = ({
                         type="text"
                         value={form.floatingBadgeTitle}
                         onChange={(e: any) => setForm({ ...form, floatingBadgeTitle: e.target.value })}
-                        placeholder="e.g. 🎉 DURGA PUJA OFFER"
+                        placeholder="e.g. PUJA OFFER"
                         className={smallInputClass}
                       />
                     </div>
@@ -975,7 +975,7 @@ export const OfferSectionAdminModal: React.FC<OfferSectionAdminModalProps> = ({
                         ) : (
                           <Sparkles size={11} className="text-amber-400" />
                         )}
-                        <span>{form.badgeText || '🎉 DURGA PUJA SPECIAL OFFER'}</span>
+                        <span>{form.badgeText || 'PUJA OFFER'}</span>
                       </div>
 
                       {/* Headline */}
