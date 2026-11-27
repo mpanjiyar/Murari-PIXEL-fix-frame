@@ -37,7 +37,7 @@ const VAULT_DIR = path.resolve(process.cwd(), "vault_data");
 const FILES_DIR = path.resolve(VAULT_DIR, "files");
 const AUTH_FILE = path.resolve(VAULT_DIR, "vault_auth.json");
 const ITEMS_FILE = path.resolve(VAULT_DIR, "vault_items.json");
-const RESTORE_MARKER_FILE = path.resolve(VAULT_DIR, ".vault_kb_restored_v1");
+const RESTORE_MARKER_FILE = path.resolve(VAULT_DIR, ".vault_kb_restored_v2");
 
 // Completely isolated Private Folder storage paths
 const PRIVATE_FILES_DIR = path.resolve(VAULT_DIR, "private_files");
@@ -46,6 +46,49 @@ const PRIVATE_ITEMS_FILE = path.resolve(VAULT_DIR, "private_folder_items.json");
 
 const SCRYPT_PARAMS = { N: 16384, r: 8, p: 1, keylen: 64 };
 const MAX_UPLOAD_BYTES = 50 * 1024 * 1024; // 50 MB
+const MAX_INLINE_TEXT_BYTES = 2 * 1024 * 1024; // 2 MB UTF-8 inline preview/editor cap
+const TEXT_EXTENSIONS = new Set([
+  "txt", "md", "markdown", "log", "json", "csv", "ini", "cfg", "conf",
+  "xml", "yaml", "yml", "bat", "cmd", "ps1", "sh", "sql", "env"
+]);
+
+function isTextUpload(ext: string, mimeType?: string): boolean {
+  if (TEXT_EXTENSIONS.has(ext.toLowerCase())) return true;
+  if (typeof mimeType === "string") {
+    const lower = mimeType.toLowerCase();
+    if (lower.startsWith("text/") || lower === "application/json" || lower === "application/xml") {
+      return true;
+    }
+  }
+  return false;
+}
+
+function hydrateTextItemContent(item: VaultItem, resolveFn: (storedFileName: string) => string | null): VaultItem {
+  const extFromName = path.extname(path.basename(item.originalFileName || item.storedFileName || "")).toLowerCase().replace(".", "");
+  const shouldBeText = item.fileType === "text" || isTextUpload(extFromName, item.mimeType);
+  if (!shouldBeText) return item;
+
+  let nextItem = item.fileType === "text" ? item : { ...item, fileType: "text" as const };
+  if (typeof nextItem.content === "string") {
+    return nextItem;
+  }
+
+  if (nextItem.storedFileName) {
+    const filePath = resolveFn(nextItem.storedFileName);
+    if (filePath && fs.existsSync(filePath)) {
+      try {
+        const stat = fs.statSync(filePath);
+        if (stat.size <= MAX_INLINE_TEXT_BYTES) {
+          const decoded = fs.readFileSync(filePath, "utf-8");
+          return { ...nextItem, content: decoded };
+        }
+      } catch {
+        // Keep item metadata if file cannot be decoded as text
+      }
+    }
+  }
+  return nextItem;
+}
 
 // Active session tokens with sliding idle expiry: token -> { createdAt, expiresAt }
 const activeTokens = new Map<string, { createdAt: number; expiresAt: number }>();
@@ -223,7 +266,7 @@ function loadPrivateFolderItems(): VaultItem[] {
     try {
       const data = JSON.parse(fs.readFileSync(PRIVATE_ITEMS_FILE, "utf-8"));
       if (Array.isArray(data)) {
-        return data;
+        return data.map((it) => hydrateTextItemContent(it, resolveSafePrivateFilePath));
       }
     } catch (e) {
       console.warn("[Vault Private Folder] Failed to parse private_folder_items.json:", e);
@@ -395,20 +438,23 @@ function loadVaultItems(): VaultItem[] {
     }
   }
 
-  // One-time non-destructive restoration of all original Vault knowledge base text documents
+  // Non-destructive restoration of all original Vault knowledge base text documents
   // Preserves all existing items in vault_items.json without deleting or overwriting them
+  let changed = false;
+
+  // Always ensure every item has a valid folder assignment and hydrated text content
+  items = items.map((it) => {
+    let next = hydrateTextItemContent(it, resolveSafeVaultFilePath);
+    if (next !== it) changed = true;
+    if (!next.folder || !next.folder.trim()) {
+      changed = true;
+      next = { ...next, folder: getDefaultFolderForItem(next) };
+    }
+    return next;
+  });
+
   if (!fileExisted || !fs.existsSync(RESTORE_MARKER_FILE)) {
     const existingIds = new Set(items.map((it) => it.id));
-    let changed = false;
-
-    // Ensure existing items have a clean folder assignment without altering their content
-    items = items.map((it) => {
-      if (!it.folder || !it.folder.trim()) {
-        changed = true;
-        return { ...it, folder: getDefaultFolderForItem(it) };
-      }
-      return it;
-    });
 
     // Restore original text documents from vaultKnowledgeBase if missing
     const restoredOriginals: VaultItem[] = [];
@@ -439,15 +485,15 @@ function loadVaultItems(): VaultItem[] {
       items = [...restoredOriginals, ...items];
     }
 
-    if (changed || !fileExisted) {
-      fs.writeFileSync(ITEMS_FILE, JSON.stringify(items, null, 2), "utf-8");
-    }
-
     try {
       fs.writeFileSync(RESTORE_MARKER_FILE, new Date().toISOString(), "utf-8");
     } catch {
       // ignore marker write failure
     }
+  }
+
+  if (changed || !fileExisted) {
+    fs.writeFileSync(ITEMS_FILE, JSON.stringify(items, null, 2), "utf-8");
   }
 
   return items;
@@ -887,6 +933,17 @@ export function registerVaultRoutes(app: express.Application) {
           };
 
           items[index] = updated;
+          // Keep physical uploaded text file synchronized when edited in Vault
+          if (existing.storedFileName) {
+            const safePath = resolveSafeVaultFilePath(existing.storedFileName);
+            if (safePath && fs.existsSync(safePath)) {
+              try {
+                fs.writeFileSync(safePath, safeContent, "utf-8");
+              } catch {
+                // Non-fatal; JSON content remains authoritative
+              }
+            }
+          }
           saveVaultItems(items);
           return res.json({ success: true, item: updated, message: "Document updated successfully." });
         }
@@ -981,14 +1038,19 @@ export function registerVaultRoutes(app: express.Application) {
       fs.writeFileSync(filePath, fileBuffer);
 
       let detectedType: VaultItem["fileType"] = "other";
-      if (["txt", "md", "log", "json"].includes(ext)) detectedType = "text";
+      if (isTextUpload(ext, mimeType)) detectedType = "text";
       else if (ext === "pdf") detectedType = "pdf";
       else if (["doc", "docx"].includes(ext)) detectedType = "doc";
-      else if (["xls", "xlsx", "csv"].includes(ext)) detectedType = "xls";
+      else if (["xls", "xlsx"].includes(ext)) detectedType = "xls";
       else if (["zip", "rar", "7z", "tar", "gz"].includes(ext)) detectedType = "zip";
       else if (["jpg", "jpeg"].includes(ext)) detectedType = "jpg";
       else if (ext === "png") detectedType = "png";
       else if (ext === "webp") detectedType = "webp";
+
+      const inlineTextContent =
+        detectedType === "text" && sizeBytes <= MAX_INLINE_TEXT_BYTES
+          ? fileBuffer.toString("utf-8")
+          : undefined;
 
       const now = new Date().toISOString();
       const safeOriginalName = path.basename(fileName.trim());
@@ -1003,6 +1065,7 @@ export function registerVaultRoutes(app: express.Application) {
         originalFileName: safeOriginalName,
         storedFileName,
         mimeType: typeof mimeType === "string" && mimeType.trim() ? mimeType.trim() : "application/octet-stream",
+        ...(inlineTextContent !== undefined ? { content: inlineTextContent } : {}),
         sizeBytes,
         createdAt: now,
         updatedAt: now,
@@ -1346,6 +1409,16 @@ export function registerVaultRoutes(app: express.Application) {
             updatedAt: now
           };
           items[index] = updated;
+          if (existing.storedFileName) {
+            const safePath = resolveSafePrivateFilePath(existing.storedFileName);
+            if (safePath && fs.existsSync(safePath)) {
+              try {
+                fs.writeFileSync(safePath, safeContent, "utf-8");
+              } catch {
+                // Non-fatal; JSON content remains authoritative
+              }
+            }
+          }
           savePrivateFolderItems(items);
           return res.json({ success: true, item: updated, message: "Private document updated." });
         }
@@ -1438,14 +1511,19 @@ export function registerVaultRoutes(app: express.Application) {
       fs.writeFileSync(filePath, fileBuffer);
 
       let detectedType: VaultItem["fileType"] = "other";
-      if (["txt", "md", "log", "json"].includes(ext)) detectedType = "text";
+      if (isTextUpload(ext, mimeType)) detectedType = "text";
       else if (ext === "pdf") detectedType = "pdf";
       else if (["doc", "docx"].includes(ext)) detectedType = "doc";
-      else if (["xls", "xlsx", "csv"].includes(ext)) detectedType = "xls";
+      else if (["xls", "xlsx"].includes(ext)) detectedType = "xls";
       else if (["zip", "rar", "7z", "tar", "gz"].includes(ext)) detectedType = "zip";
       else if (["jpg", "jpeg"].includes(ext)) detectedType = "jpg";
       else if (ext === "png") detectedType = "png";
       else if (ext === "webp") detectedType = "webp";
+
+      const inlineTextContent =
+        detectedType === "text" && sizeBytes <= MAX_INLINE_TEXT_BYTES
+          ? fileBuffer.toString("utf-8")
+          : undefined;
 
       const now = new Date().toISOString();
       const safeOriginalName = path.basename(fileName.trim());
@@ -1460,6 +1538,7 @@ export function registerVaultRoutes(app: express.Application) {
         originalFileName: safeOriginalName,
         storedFileName,
         mimeType: typeof mimeType === "string" && mimeType.trim() ? mimeType.trim() : "application/octet-stream",
+        ...(inlineTextContent !== undefined ? { content: inlineTextContent } : {}),
         sizeBytes,
         createdAt: now,
         updatedAt: now,

@@ -1,5 +1,130 @@
 [
   {
+    "id": "vault_private_credential_doc",
+    "name": "Confidential – Technicians Operating Standard & Network Guidelines",
+    "description": "Encrypted technical protocols for doorstep hardware diagnostics, network gateway setup, and field maintenance.",
+    "category": "Confidential",
+    "folder": "00 – Private & Confidential",
+    "fileType": "text",
+    "isProtected": true,
+    "sizeBytes": 840,
+    "createdAt": "2026-11-27T18:56:21.105Z",
+    "updatedAt": "2026-11-27T18:56:21.105Z",
+    "createdBy": "Lead Admin",
+    "content": "# TechVanta — Technician Operations Guide\n\n[SECURITY NOTICE: Confidential Technical Document]\n\n1. Standard Field Procedures\n- Conduct initial diagnostic scan before servicing hardware.\n- Test voltages on all active lines with digital multimeter.\n- Record serial numbers and client authorization before servicing.\n\n2. Network Gateway Best Practices\n- Verify WPA3 encryption on client access points.\n- Ensure isolated guest networks for IoT devices.",
+    "links": []
+  },
+  {
+    "id": "kb_win_install",
+    "name": "Windows 10/11 Clean Installation & Partitioning SOP",
+    "description": "Complete guide for UEFI/GPT media creation, TPM 2.0 bypass procedures for older machines, and recovery partition setup.",
+    "category": "Operating Systems",
+    "folder": "01 – Windows",
+    "fileType": "text",
+    "sizeBytes": 2840,
+    "createdAt": "2026-11-27T18:56:21.105Z",
+    "updatedAt": "2026-11-27T18:56:21.105Z",
+    "createdBy": "Murari Panjiyar",
+    "content": "# Windows 10/11 Clean Installation Standard Operating Procedure\n\n## Preparation\n1. Create official bootable media via Rufus or Windows Media Creation Tool in UEFI (GPT) partition scheme.\n2. For legacy CPU upgrades (bypassing TPM / SecureBoot):\n   - At installation setup screen, press Shift + F10.\n   - Type regedit and navigate to:\n     HKEY_LOCAL_MACHINE\\SYSTEM\\Setup\\LabConfig\n   - Create DWORD (32-bit): BypassTPMCheck = 1\n   - Create DWORD (32-bit): BypassSecureBootCheck = 1\n   - Create DWORD (32-bit): BypassRAMCheck = 1\n\n## Partitioning Scheme\n- Diskpart -> select disk 0 -> clean -> convert gpt\n- Create EFI System Partition (100MB FAT32), MSR (16MB), and Primary OS partition.",
+    "links": [
+      {
+        "title": "Official Windows 11 ISO Download",
+        "url": "https://www.microsoft.com/software-download/windows11",
+        "status": "valid"
+      },
+      {
+        "title": "Rufus Bootable USB Creator",
+        "url": "https://rufus.ie",
+        "status": "valid"
+      }
+    ]
+  },
+  {
+    "id": "kb_win_activation",
+    "name": "Windows Retail License Key Activation & Troubleshooting",
+    "description": "Slmgr commands, digital entitlement verification, and phone activation fallback steps for retail keys.",
+    "category": "Licensing",
+    "folder": "01 – Windows",
+    "fileType": "text",
+    "sizeBytes": 1980,
+    "createdAt": "2026-11-27T18:56:21.105Z",
+    "updatedAt": "2026-11-27T18:56:21.105Z",
+    "createdBy": "Murari Panjiyar",
+    "content": "# Windows License Key Activation Guide\n\n## Command Line Activation\nOpen Command Prompt as Administrator:\n1. Uninstall existing license:\n   `slmgr.vbs /upk`\n2. Clear product key from registry:\n   `slmgr.vbs /cpky`\n3. Install new genuine retail key:\n   `slmgr.vbs /ipk <25-DIGIT-PRODUCT-KEY>`\n4. Activate online:\n   `slmgr.vbs /ato`\n5. Verify permanent activation status:\n   `slmgr.vbs /xpr`\n\n## Error 0xC004C003 / 0x803FA067 Resolution\n- Check system clock and time zone sync.\n- Disconnect internet, input generic key to trigger edition upgrade, then apply retail key online.",
+    "links": [
+      {
+        "title": "Microsoft Licensing Support Portal",
+        "url": "https://support.microsoft.com/windows",
+        "status": "valid"
+      }
+    ]
+  },
+  {
+    "id": "kb_cmd_reference",
+    "name": "CMD Technical Troubleshooting Commands Reference",
+    "description": "Essential Windows Command Prompt diagnostics for network, system integrity, disk health, and process inspection.",
+    "category": "Commands",
+    "folder": "04 – CMD Commands",
+    "fileType": "text",
+    "sizeBytes": 3100,
+    "createdAt": "2026-11-27T18:56:21.105Z",
+    "updatedAt": "2026-11-27T18:56:21.105Z",
+    "createdBy": "Murari Panjiyar",
+    "content": "# TechVanta — CMD Essential Technical Reference\n\n## 1. Network Diagnostics\n- `ipconfig /all` : Full network interface details, MAC address, DHCP server & DNS servers.\n- `ipconfig /flushdns` : Clears DNS resolver cache to fix unreachable domains.\n- `ipconfig /release && ipconfig /renew` : Re-negotiates local IP address with router DHCP.\n- `ping -t 8.8.8.8` : Continuous latency test to Google DNS to identify packet loss.\n- `tracert 1.1.1.1` : Traces router hops to determine where connection bottlenecks occur.\n- `netstat -ano` : Lists all active TCP/UDP ports and owning process IDs (PID).\n\n## 2. System Integrity & File Repair\n- `sfc /scannow` : System File Checker scans and repairs corrupted Windows binaries.\n- `DISM /Online /Cleanup-Image /RestoreHealth` : Downloads fresh component store from Windows Update.\n- `chkdsk C: /f /r` : Scans NTFS filesystem for corrupted file clusters and bad disk sectors.\n\n## 3. Hardware & Power Analysis\n- `powercfg /batteryreport` : Generates detailed laptop battery capacity and wear report in HTML.\n- `wmic diskdrive get model,status` : Queries SMART hardware status of all connected drives.\n- `systeminfo` : Full BIOS version, motherboard model, uptime, and installed hotfixes.",
+    "links": [
+      {
+        "title": "Microsoft Command-Line Documentation",
+        "url": "https://learn.microsoft.com/en-us/windows-server/administration/windows-commands/windows-commands",
+        "status": "valid"
+      }
+    ]
+  },
+  {
+    "id": "kb_powershell_reference",
+    "name": "PowerShell System Administration & Diagnostics Scriptbook",
+    "description": "Curated PowerShell one-liners for driver extraction, hardware telemetry, service restarts, and package management.",
+    "category": "Scripts",
+    "folder": "05 – PowerShell",
+    "fileType": "text",
+    "sizeBytes": 2950,
+    "createdAt": "2026-11-27T18:56:21.105Z",
+    "updatedAt": "2026-11-27T18:56:21.105Z",
+    "createdBy": "Murari Panjiyar",
+    "content": "# TechVanta — PowerShell Systems Administrator Reference\n\n## 1. Hardware Inspection\n```powershell\n# Get exact RAM stick models, speeds, and capacity\nGet-CimInstance Win32_PhysicalMemory | Select-Object Manufacturer, PartNumber, Speed, @{Name=\"CapacityGB\";Expression={$_.Capacity/1GB}}\n\n# Storage drive health and media type (NVMe SSD vs SATA HDD)\nGet-PhysicalDisk | Select-Object DeviceId, FriendlyName, MediaType, OperationalStatus, HealthStatus, @{Name=\"SizeGB\";Expression={[math]::Round($_.Size/1GB)}}\n```\n\n## 2. Driver Export Backup\n```powershell\n# Export all 3rd-party installed drivers to external USB folder before formatting\nExport-WindowsDriver -Online -Destination \"D:\\DriverBackup\"\n```\n\n## 3. Package Management\n```powershell\n# Install software via Windows Package Manager\nwinget install Google.Chrome\nwinget install 7zip.7zip\nwinget install VideoLAN.VLC\nwinget install AnyDeskSoftwareGmbH.AnyDesk\n```",
+    "links": [
+      {
+        "title": "Microsoft PowerShell Documentation",
+        "url": "https://learn.microsoft.com/en-us/powershell/",
+        "status": "valid"
+      }
+    ]
+  },
+  {
+    "id": "kb_hw_ram_ssd",
+    "name": "Hardware Diagnostics: RAM, NVMe SSD & PSU Failure Signs",
+    "description": "Symptom matrix for memory corruption, NVMe thermal throttling, cold solder joints, and fluctuating 12V PSU rail voltage.",
+    "category": "Hardware",
+    "folder": "07 – Hardware Troubleshooting",
+    "fileType": "text",
+    "sizeBytes": 3400,
+    "createdAt": "2026-11-27T18:56:21.105Z",
+    "updatedAt": "2026-11-27T18:56:21.105Z",
+    "createdBy": "Murari Panjiyar",
+    "content": "# Hardware Diagnostic Protocols\n\n## 1. RAM (Memory) Failure Symptoms\n- Random Blue Screens: `MEMORY_MANAGEMENT`, `IRQL_NOT_LESS_OR_EQUAL`, `PAGE_FAULT_IN_NONPAGED_AREA`.\n- Applications crashing silently with no event log.\n- Diagnostic Test: Run Windows Memory Diagnostic (`mdsched.exe`) or boot MemTest86 USB for 4 full passes.\n- Fix: Reseat modules, clean gold contact pins with 99% isopropyl alcohol, test single DIMMs sequentially.\n\n## 2. NVMe SSD Thermal & Controller Failure\n- Symptoms: Drive disappears from BIOS after heavy sustained write load.\n- Cause: Phison/Silicon Motion controller hitting 85°C+ safety shutdown threshold.\n- Fix: Apply 1mm thermal pad under aluminum motherboard heatsink, verify PCIe link speed in CrystalDiskInfo.\n\n## 3. Power Supply (PSU) Voltage Drops\n- Measure 24-pin ATX connector under GPU load:\n  - +12V rail tolerance: 11.40V - 12.60V (any drop below 11.40V causes instant black screen reboot).\n  - +5V rail tolerance: 4.75V - 5.25V.\n  - +3.3V rail tolerance: 3.14V - 3.47V.",
+    "links": [
+      {
+        "title": "MemTest86 RAM Diagnostic Tool",
+        "url": "https://www.memtest86.com",
+        "status": "valid"
+      },
+      {
+        "title": "CrystalDiskInfo SMART Health Monitor",
+        "url": "https://crystalmark.info/en/software/crystaldiskinfo/",
+        "status": "valid"
+      }
+    ]
+  },
+  {
     "id": "vault_doc_1",
     "name": "PC Repair Diagnostic SOP & Flowchart",
     "description": "Standard operating procedure for hardware diagnostics, RAM testing, thermal throttling inspection, and blue screen troubleshooting.",
@@ -21,7 +146,8 @@
     "sizeBytes": 885,
     "createdAt": "2026-10-02T08:18:40.930Z",
     "updatedAt": "2026-10-03T08:18:40.931Z",
-    "createdBy": "admin"
+    "createdBy": "admin",
+    "folder": "07 – Hardware Troubleshooting"
   },
   {
     "id": "vault_doc_2",
@@ -45,6 +171,7 @@
     "sizeBytes": 520,
     "createdAt": "2026-10-01T08:18:40.931Z",
     "updatedAt": "2026-10-03T20:18:40.931Z",
-    "createdBy": "admin"
+    "createdBy": "admin",
+    "folder": "03 – Drivers"
   }
 ]

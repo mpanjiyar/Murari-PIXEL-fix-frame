@@ -26,7 +26,8 @@ interface LazyImageProps {
 const globalLoadedImageCache = new Set<string>();
 
 // Max time to wait on a single URL before advancing to the next fallback candidate
-const ATTEMPT_STALL_TIMEOUT_MS = 6500;
+const ATTEMPT_STALL_TIMEOUT_MS = 8000;
+const INTERSECTION_LOOKAHEAD_PX = 350;
 
 export const LazyImage: React.FC<LazyImageProps> = React.memo(
   ({
@@ -94,7 +95,7 @@ export const LazyImage: React.FC<LazyImageProps> = React.memo(
       }
     }, [src, fallbackChain, priority]);
 
-    // Generous IntersectionObserver (800px lookahead, threshold 0) so scrolling is always pre-warmed
+    // IntersectionObserver defers offscreen image rendering until approaching the viewport
     useEffect(() => {
       if (isInView) return;
 
@@ -106,9 +107,12 @@ export const LazyImage: React.FC<LazyImageProps> = React.memo(
       const el = containerRef.current;
       if (!el) return;
 
-      // Immediately reveal if already near viewport on mount
+      // Immediately reveal if already within lookahead range on mount
       const rect = el.getBoundingClientRect();
-      if (rect.top < window.innerHeight + 800 && rect.bottom > -800) {
+      if (
+        rect.top < window.innerHeight + INTERSECTION_LOOKAHEAD_PX &&
+        rect.bottom > -INTERSECTION_LOOKAHEAD_PX
+      ) {
         setIsInView(true);
         return;
       }
@@ -116,21 +120,25 @@ export const LazyImage: React.FC<LazyImageProps> = React.memo(
       const observer = new IntersectionObserver(
         (entries) => {
           for (const entry of entries) {
-            if (entry.isIntersecting) {
+            if (entry.isIntersecting || entry.intersectionRatio > 0) {
               setIsInView(true);
+              observer.unobserve(el);
               observer.disconnect();
               break;
             }
           }
         },
         {
-          rootMargin: '800px 0px',
-          threshold: 0,
+          rootMargin: `${INTERSECTION_LOOKAHEAD_PX}px 0px`,
+          threshold: 0.01,
         }
       );
 
       observer.observe(el);
-      return () => observer.disconnect();
+      return () => {
+        observer.unobserve(el);
+        observer.disconnect();
+      };
     }, [isInView, src]);
 
     const markLoaded = useCallback(
@@ -272,7 +280,7 @@ export const LazyImage: React.FC<LazyImageProps> = React.memo(
               sizes={resolvedSizes}
               alt={alt}
               decoding="async"
-              loading="eager"
+              loading={priority ? 'eager' : 'lazy'}
               fetchPriority={priority ? 'high' : 'auto'}
               referrerPolicy={referrerPolicy}
               onLoad={handleLoad}

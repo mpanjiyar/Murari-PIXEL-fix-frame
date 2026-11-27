@@ -1,5 +1,4 @@
 import React, { useState, useEffect, useCallback } from 'react';
-import { LagFreeInput, LagFreeTextArea } from './LagFreeInputs';
 import {
   Lock,
   Unlock,
@@ -246,6 +245,13 @@ export const AdminVaultManager: React.FC<AdminVaultManagerProps> = ({
     return `${(bytes / Math.pow(k, i)).toFixed(1)} ${sizes[i]}`;
   };
 
+  const dynamicCategories = Array.from(
+    new Set([
+      ...VAULT_CATEGORIES,
+      ...items.map((it) => it.category).filter((c): c is string => Boolean(c && c.trim()))
+    ])
+  );
+
   // Filter items
   const filteredItems = items.filter((item) => {
     const matchesCat = selectedCategory === 'All' || item.category === selectedCategory;
@@ -253,7 +259,7 @@ export const AdminVaultManager: React.FC<AdminVaultManagerProps> = ({
     const matchesSearch =
       !q ||
       item.name.toLowerCase().includes(q) ||
-      item.description.toLowerCase().includes(q) ||
+      (item.description && item.description.toLowerCase().includes(q)) ||
       (item.content && item.content.toLowerCase().includes(q));
     return matchesCat && matchesSearch;
   });
@@ -333,7 +339,8 @@ export const AdminVaultManager: React.FC<AdminVaultManagerProps> = ({
         method: 'POST',
         headers: getHeaders(),
         body: JSON.stringify({
-          fileName: uploadName.trim() || uploadFile.name,
+          name: uploadName.trim() || uploadFile.name,
+          fileName: uploadFile.name,
           description: uploadDesc.trim(),
           category: uploadCat,
           mimeType: uploadFile.type,
@@ -507,7 +514,7 @@ export const AdminVaultManager: React.FC<AdminVaultManagerProps> = ({
         )}
 
         <form onSubmit={handleUnlockAdminVault} className="space-y-3">
-          <LagFreeInput
+          <input
             type="password"
             value={vaultUnlockInput}
             onChange={(e) => {
@@ -630,7 +637,7 @@ export const AdminVaultManager: React.FC<AdminVaultManagerProps> = ({
       <div className="p-4 rounded-xl bg-[#14141E] border border-white/10 flex flex-col sm:flex-row items-center justify-between gap-3">
         <div className="relative w-full sm:w-80">
           <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
-          <LagFreeInput
+          <input
             type="text"
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
@@ -640,7 +647,7 @@ export const AdminVaultManager: React.FC<AdminVaultManagerProps> = ({
         </div>
 
         <div className="flex items-center gap-1.5 overflow-x-auto w-full sm:w-auto">
-          {VAULT_CATEGORIES.map((cat) => (
+          {dynamicCategories.map((cat) => (
             <button
               key={cat}
               onClick={() => setSelectedCategory(cat)}
@@ -763,7 +770,7 @@ export const AdminVaultManager: React.FC<AdminVaultManagerProps> = ({
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <div className="sm:col-span-2 space-y-1">
                   <label className="text-[11px] font-bold uppercase text-slate-400 font-mono">File Name</label>
-                  <LagFreeInput
+                  <input
                     type="text"
                     value={docName}
                     onChange={(e) => setDocName(e.target.value)}
@@ -778,7 +785,7 @@ export const AdminVaultManager: React.FC<AdminVaultManagerProps> = ({
                     onChange={(e) => setDocCategory(e.target.value)}
                     className="w-full bg-[#181824] border border-white/10 rounded-xl px-3 py-2 text-xs text-white outline-none"
                   >
-                    {VAULT_CATEGORIES.filter((c) => c !== 'All').map((c) => (
+                    {dynamicCategories.filter((c) => c !== 'All').map((c) => (
                       <option key={c} value={c}>
                         {c}
                       </option>
@@ -789,7 +796,7 @@ export const AdminVaultManager: React.FC<AdminVaultManagerProps> = ({
 
               <div className="space-y-1">
                 <label className="text-[11px] font-bold uppercase text-slate-400 font-mono">Description</label>
-                <LagFreeInput
+                <input
                   type="text"
                   value={docDescription}
                   onChange={(e) => setDocDescription(e.target.value)}
@@ -800,7 +807,7 @@ export const AdminVaultManager: React.FC<AdminVaultManagerProps> = ({
 
               <div className="space-y-1">
                 <label className="text-[11px] font-bold uppercase text-slate-400 font-mono">Content</label>
-                <LagFreeTextArea
+                <textarea
                   rows={8}
                   value={docContent}
                   onChange={(e) => setDocContent(e.target.value)}
@@ -813,14 +820,14 @@ export const AdminVaultManager: React.FC<AdminVaultManagerProps> = ({
               <div className="space-y-2 p-3 bg-black/40 rounded-xl border border-white/5">
                 <span className="text-[11px] font-bold text-white uppercase font-mono">Attached Links</span>
                 <div className="grid grid-cols-2 gap-2">
-                  <LagFreeInput
+                  <input
                     type="text"
                     value={newLinkTitle}
                     onChange={(e) => setNewLinkTitle(e.target.value)}
                     placeholder="Link Label (e.g. Google Drive Repo)"
                     className="bg-[#181824] border border-white/10 rounded-lg px-2.5 py-1.5 text-xs text-white"
                   />
-                  <LagFreeInput
+                  <input
                     type="url"
                     value={newLinkUrl}
                     onChange={(e) => setNewLinkUrl(e.target.value)}
@@ -913,7 +920,7 @@ export const AdminVaultManager: React.FC<AdminVaultManagerProps> = ({
               <div className="space-y-3 pt-2">
                 <div className="space-y-1">
                   <label className="text-[11px] font-bold uppercase text-slate-400 font-mono">File Name</label>
-                  <LagFreeInput
+                  <input
                     type="text"
                     value={uploadName}
                     onChange={(e) => setUploadName(e.target.value)}
@@ -927,7 +934,7 @@ export const AdminVaultManager: React.FC<AdminVaultManagerProps> = ({
                     onChange={(e) => setUploadCat(e.target.value)}
                     className="w-full bg-[#181824] border border-white/10 rounded-xl px-3 py-2 text-xs text-white outline-none"
                   >
-                    {VAULT_CATEGORIES.filter((c) => c !== 'All').map((c) => (
+                    {dynamicCategories.filter((c) => c !== 'All').map((c) => (
                       <option key={c} value={c}>
                         {c}
                       </option>
@@ -936,7 +943,7 @@ export const AdminVaultManager: React.FC<AdminVaultManagerProps> = ({
                 </div>
                 <div className="space-y-1">
                   <label className="text-[11px] font-bold uppercase text-slate-400 font-mono">Description</label>
-                  <LagFreeInput
+                  <input
                     type="text"
                     value={uploadDesc}
                     onChange={(e) => setUploadDesc(e.target.value)}
@@ -992,7 +999,7 @@ export const AdminVaultManager: React.FC<AdminVaultManagerProps> = ({
             <form onSubmit={handleChangePassword} className="space-y-3">
               <div className="space-y-1">
                 <label className="text-[11px] font-bold uppercase text-slate-400 font-mono">Current Vault Password</label>
-                <LagFreeInput
+                <input
                   type="password"
                   required
                   value={currentVaultPassword}
@@ -1004,7 +1011,7 @@ export const AdminVaultManager: React.FC<AdminVaultManagerProps> = ({
 
               <div className="space-y-1">
                 <label className="text-[11px] font-bold uppercase text-slate-400 font-mono">New Password</label>
-                <LagFreeInput
+                <input
                   type="password"
                   required
                   value={newVaultPassword}
@@ -1016,7 +1023,7 @@ export const AdminVaultManager: React.FC<AdminVaultManagerProps> = ({
 
               <div className="space-y-1">
                 <label className="text-[11px] font-bold uppercase text-slate-400 font-mono">Confirm Password</label>
-                <LagFreeInput
+                <input
                   type="password"
                   required
                   value={confirmVaultPassword}
@@ -1079,7 +1086,7 @@ export const AdminVaultManager: React.FC<AdminVaultManagerProps> = ({
                 <label className="text-[11px] font-bold uppercase text-slate-400 font-mono">
                   Registered Recovery Email Address
                 </label>
-                <LagFreeInput
+                <input
                   type="email"
                   required
                   value={newRecoveryEmailInput}

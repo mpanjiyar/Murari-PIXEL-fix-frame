@@ -1,5 +1,4 @@
 import React, { useState, useEffect, useRef, useMemo, useCallback } from 'react';
-import { LagFreeInput, LagFreeTextArea } from './LagFreeInputs';
 import {
   Lock,
   Unlock,
@@ -214,14 +213,29 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
   // Real-Time Data States (Strictly empty until password authenticated)
   const [items, setItems] = useState<VaultItem[]>([]);
   const [folders, setFolders] = useState<VaultFolder[]>(() => {
+    const merged: VaultFolder[] = [...KNOWLEDGE_BASE_FOLDERS];
     try {
       const saved = localStorage.getItem('tv_vault_custom_folders');
       if (saved) {
         const parsed = JSON.parse(saved);
-        if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+        if (Array.isArray(parsed)) {
+          const existingNames = new Set(merged.map((f) => f.name));
+          for (const f of parsed) {
+            if (f && typeof f.name === 'string' && f.name.trim() && !existingNames.has(f.name.trim())) {
+              merged.push({
+                id: f.id || `folder_${existingNames.size}`,
+                name: f.name.trim(),
+                color: f.color || '#FF5500',
+                createdAt: f.createdAt,
+                updatedAt: f.updatedAt
+              });
+              existingNames.add(f.name.trim());
+            }
+          }
+        }
       }
     } catch {}
-    return KNOWLEDGE_BASE_FOLDERS;
+    return merged;
   });
   const [technicalLinks, setTechnicalLinks] = useState<VaultLinkItem[]>([]);
   const [syncStatus, setSyncStatus] = useState<'connected' | 'connecting' | 'offline' | 'syncing'>('connected');
@@ -887,6 +901,12 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
     };
   }, [token, getAuthHeaders]);
 
+  // Keep refs of editor fields so 10-second draft auto-save never interrupts typing or triggers false recovery prompts
+  const editorFieldsRef = useRef({ docName, docContent, docFolder, docCategory });
+  useEffect(() => {
+    editorFieldsRef.current = { docName, docContent, docFolder, docCategory };
+  }, [docName, docContent, docFolder, docCategory]);
+
   // AUTO-SAVE DRAFTS PROTECTION (Local Browser Persistence Every 10 Seconds — Disabled for Private Folder)
   useEffect(() => {
     if (isPrivateFolderSelected || (activeModal !== 'create_text' && activeModal !== 'edit_text')) {
@@ -902,14 +922,15 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
       const savedRaw = localStorage.getItem(draftKey);
       if (savedRaw) {
         const data = JSON.parse(savedRaw);
-        if (data && data.draftContent && data.draftContent !== docContent) {
+        if (data && data.draftContent && data.draftContent !== editorFieldsRef.current.docContent) {
           setRecoverableDraft(data);
         }
       }
     } catch {}
 
     autoSaveTimerRef.current = setInterval(() => {
-      if (!docName.trim() && !docContent.trim()) return;
+      const current = editorFieldsRef.current;
+      if (!current.docName.trim() && !current.docContent.trim()) return;
 
       setDraftStatus('saving');
       try {
@@ -919,10 +940,10 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
           JSON.stringify({
             id: draftKey,
             documentId: currentEditingDocIdRef.current,
-            documentName: docName || 'Untitled Document',
-            draftContent: docContent,
-            folder: docFolder,
-            category: docCategory,
+            documentName: current.docName || 'Untitled Document',
+            draftContent: current.docContent,
+            folder: current.docFolder,
+            category: current.docCategory,
             lastSavedTimestamp: now
           })
         );
@@ -936,7 +957,7 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
     return () => {
       if (autoSaveTimerRef.current) clearInterval(autoSaveTimerRef.current);
     };
-  }, [isPrivateFolderSelected, activeModal, docName, docContent, docFolder, docCategory, selectedItem]);
+  }, [isPrivateFolderSelected, activeModal, selectedItem?.id]);
 
   // ADD OR EDIT CLICKABLE LINK TO DOCUMENT WITH VALIDATION
   const handleAddLinkToDoc = () => {
@@ -1038,6 +1059,9 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
         setPrivateItems((prev) => [savedItem, ...prev.filter((p) => p.id !== savedItem.id)]);
       } else {
         setItems((prev) => [savedItem, ...prev.filter((p) => p.id !== savedItem.id)]);
+        if (selectedFolder !== 'All' && savedItem.folder && selectedFolder !== savedItem.folder) {
+          setSelectedFolder(savedItem.folder);
+        }
         if (currentEditingDocIdRef.current) {
           localStorage.removeItem(`tv_vault_draft_${currentEditingDocIdRef.current}`);
         }
@@ -1060,6 +1084,7 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
         setSelectedItem(null);
       } else {
         setSelectedItem(savedItem);
+        setActiveModal('edit_text');
       }
     } catch (err: any) {
       showToast(err?.message || 'Failed to save document.');
@@ -1136,6 +1161,9 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
             setPrivateItems((prev) => [savedItem, ...prev.filter((p) => p.id !== savedItem.id)]);
           } else {
             setItems((prev) => [savedItem, ...prev.filter((p) => p.id !== savedItem.id)]);
+            if (selectedFolder !== 'All' && savedItem.folder && selectedFolder !== savedItem.folder) {
+              setSelectedFolder(savedItem.folder);
+            }
           }
           setUploadProgress(100);
           setUploadStage('success');
@@ -1656,6 +1684,20 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
     return counts;
   }, [items]);
 
+  // Ensure every folder referenced by an item appears in the sidebar so no text files are orphaned
+  const displayFolders = useMemo(() => {
+    const list = [...folders];
+    const known = new Set(list.map((f) => f.name));
+    items.forEach((it) => {
+      const fName = (it.folder || '01 – Windows').trim();
+      if (fName && !known.has(fName)) {
+        known.add(fName);
+        list.push({ id: `auto_folder_${known.size}`, name: fName, color: '#FF5500' });
+      }
+    });
+    return list;
+  }, [folders, items]);
+
   // Total Storage Size (Regular Vault items only — never leaks Private Folder size while locked)
   const totalStorageBytes = useMemo(() => {
     return items.reduce((acc, it) => acc + (it.sizeBytes || 0), 0);
@@ -1835,7 +1877,7 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
                     Vault Password
                   </label>
                   <div className="relative">
-                    <LagFreeInput
+                    <input
                       type={showPassword ? 'text' : 'password'}
                       value={passwordInput}
                       onChange={(e) => {
@@ -1973,7 +2015,7 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
                 </button>
 
                 {/* Specific Knowledge Folders */}
-                {folders.map((folder) => {
+                {displayFolders.map((folder) => {
                   const exactCount = folderCounts[folder.name] || 0;
                   const isSelected = selectedFolder === folder.name && activeTab === 'files';
                   return (
@@ -2071,14 +2113,14 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
             </aside>
 
             {/* MAIN CONTENT AREA */}
-            <main className="flex-1 flex flex-col overflow-hidden bg-[#0a0b12]">
+            <main className="flex-1 flex flex-col overflow-hidden bg-[#0a0b12] min-h-[420px]">
               {/* ACTION TOOLBAR & SEARCH (Hidden while Private Folder is locked so zero private actions or Change Password appear) */}
               {!(activeTab === 'files' && isPrivateFolderSelected && !isPrivateFolderUnlocked) && (
                 <div className="p-3 sm:p-4 border-b border-white/10 bg-[#0f101b]/80 backdrop-blur-md flex flex-col md:flex-row items-stretch md:items-center justify-between gap-3 shrink-0">
                   {/* Search Bar */}
                   <div className="relative flex-1 max-w-lg">
                     <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" size={14} />
-                    <LagFreeInput
+                    <input
                       type="text"
                       value={isPrivateFolderSelected ? privateSearchQuery : searchQuery}
                       onChange={(e) =>
@@ -2355,7 +2397,7 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
                             Private Folder Password
                           </label>
                           <div className="relative">
-                            <LagFreeInput
+                            <input
                               type={showPrivatePassword ? 'text' : 'password'}
                               value={privatePasswordInput}
                               onChange={(e) => {
@@ -2449,7 +2491,11 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
                         key={item.id}
                         initial={{ opacity: 0, y: 6 }}
                         animate={{ opacity: 1, y: 0 }}
-                        className="group relative bg-[#131422]/95 hover:bg-[#18192a] border border-white/10 hover:border-[#FF5500]/50 rounded-2xl p-4 transition-all duration-200 flex flex-col justify-between shadow-sm hover:shadow-[0_8px_25px_rgba(255,85,0,0.15)] text-left"
+                        onClick={() => {
+                          setSelectedItem(item);
+                          setActiveModal('view_item');
+                        }}
+                        className="group relative bg-[#131422]/95 hover:bg-[#18192a] border border-white/10 hover:border-[#FF5500]/50 rounded-2xl p-4 transition-all duration-200 flex flex-col justify-between shadow-sm hover:shadow-[0_8px_25px_rgba(255,85,0,0.15)] text-left cursor-pointer"
                       >
                         <div className="space-y-3">
                           <div className="flex items-center justify-between gap-2">
@@ -2470,34 +2516,38 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
                           </div>
 
                           <div>
-                            <h3
-                              onClick={() => {
-                                setSelectedItem(item);
-                                setActiveModal('view_item');
-                              }}
-                              className="text-sm font-bold text-white group-hover:text-[#FF5500] transition-colors cursor-pointer line-clamp-1 font-mono"
-                            >
+                            <h3 className="text-sm font-bold text-white group-hover:text-[#FF5500] transition-colors line-clamp-1 font-mono">
                               {item.name}
                             </h3>
                             <p className="text-xs text-slate-400 mt-1 line-clamp-2 leading-relaxed">
-                              {item.description || (isPrivateFolderSelected ? 'Protected private document.' : 'Technical procedure document.')}
+                              {item.description ||
+                                (item.content
+                                  ? item.content.replace(/\s+/g, ' ').trim().slice(0, 140)
+                                  : isPrivateFolderSelected
+                                    ? 'Protected private document.'
+                                    : 'Technical procedure document.')}
                             </p>
                           </div>
                         </div>
 
                         {/* Card Actions Footer */}
                         <div className="pt-3 mt-3 border-t border-white/5 flex items-center justify-between text-[11px] text-slate-500 font-mono">
-                          <span>{formatBytes(item.sizeBytes)}</span>
+                          <span className="flex items-center gap-1.5">
+                            <span>{formatBytes(item.sizeBytes)}</span>
+                            <span className="uppercase text-[9px] px-1.5 py-0.5 rounded bg-white/5 text-slate-400">
+                              {item.fileType}
+                            </span>
+                          </span>
 
-                          <div className="flex items-center gap-1">
+                          <div className="flex items-center gap-1" onClick={(e) => e.stopPropagation()}>
                             <button
                               type="button"
                               onClick={() => {
                                 setSelectedItem(item);
                                 setActiveModal('view_item');
                               }}
-                              title="Preview"
-                              className="p-1.5 rounded-lg hover:bg-white/10 text-slate-400 hover:text-white"
+                              title="Open & Read"
+                              className="p-1.5 rounded-lg hover:bg-white/10 text-slate-400 hover:text-white cursor-pointer"
                             >
                               <Eye size={13} />
                             </button>
@@ -2505,7 +2555,7 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
                               type="button"
                               onClick={() => handleDownload(item)}
                               title="Download File"
-                              className="p-1.5 rounded-lg hover:bg-white/10 text-slate-400 hover:text-[#FF5500]"
+                              className="p-1.5 rounded-lg hover:bg-white/10 text-slate-400 hover:text-[#FF5500] cursor-pointer"
                             >
                               <Download size={13} />
                             </button>
@@ -2519,7 +2569,7 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
                                     setActiveModal('rename_item');
                                   }}
                                   title="Rename"
-                                  className="p-1.5 rounded-lg hover:bg-white/10 text-slate-400 hover:text-white"
+                                  className="p-1.5 rounded-lg hover:bg-white/10 text-slate-400 hover:text-white cursor-pointer"
                                 >
                                   <Edit size={13} />
                                 </button>
@@ -2530,7 +2580,7 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
                                     setActiveModal('delete_confirm');
                                   }}
                                   title="Delete Document"
-                                  className="p-1.5 rounded-lg hover:bg-rose-500/10 text-slate-400 hover:text-rose-400"
+                                  className="p-1.5 rounded-lg hover:bg-rose-500/10 text-slate-400 hover:text-rose-400 cursor-pointer"
                                 >
                                   <Trash2 size={13} />
                                 </button>
@@ -2699,10 +2749,10 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
                   </p>
                 )}
 
-                {selectedItem.content ? (
+                {selectedItem.fileType === 'text' || selectedItem.content !== undefined ? (
                   <div className="space-y-1.5">
                     <div className="flex items-center justify-between text-[11px] font-mono text-slate-400">
-                      <span>Technical Documentation & Commands</span>
+                      <span>Text File Content</span>
                       <button
                         type="button"
                         onClick={() => {
@@ -2715,8 +2765,14 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
                         <span>Copy Content</span>
                       </button>
                     </div>
-                    <div className="p-4 rounded-xl bg-[#090a10] border border-white/10 text-xs text-slate-200 font-mono whitespace-pre-wrap overflow-x-auto max-h-96 leading-relaxed select-text">
-                      {renderDocumentContentWithLinks(selectedItem.content || '')}
+                    <div className="p-4 rounded-xl bg-[#090a10] border border-white/10 text-xs text-slate-200 font-mono whitespace-pre-wrap break-words overflow-auto max-h-[55vh] leading-relaxed select-text">
+                      {selectedItem.content && selectedItem.content.length > 0 ? (
+                        renderDocumentContentWithLinks(selectedItem.content)
+                      ) : (
+                        <span className="text-slate-500 italic">
+                          This text file is currently empty. Click &ldquo;Edit Document&rdquo; below to add content.
+                        </span>
+                      )}
                     </div>
                   </div>
                 ) : (selectedItem.fileDataUrl || previewBlobUrl) && selectedItem.fileType.match(/jpg|jpeg|png|webp|gif|svg/i) ? (
@@ -2757,7 +2813,7 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
                         }}
                         className="bg-[#0a0b12] border border-white/10 rounded-lg px-2.5 py-1 text-xs text-white outline-none cursor-pointer"
                       >
-                        {folders.map((f) => (
+                        {displayFolders.map((f) => (
                           <option key={f.id} value={f.name}>
                             {f.name}
                           </option>
@@ -2926,7 +2982,7 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div className="space-y-1">
                     <label className="text-[11px] font-bold uppercase text-slate-300 font-mono">Document Title</label>
-                    <LagFreeInput
+                    <input
                       type="text"
                       value={docName}
                       onChange={(e) => setDocName(e.target.value)}
@@ -2950,7 +3006,7 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
                         onChange={(e) => setDocFolder(e.target.value)}
                         className="w-full bg-[#0a0b12] border border-white/10 focus:border-[#FF5500] rounded-xl px-3 py-2 text-xs text-white outline-none font-mono"
                       >
-                        {folders.map((f) => (
+                        {displayFolders.map((f) => (
                           <option key={f.id} value={f.name}>
                             {f.name}
                           </option>
@@ -2962,7 +3018,7 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
 
                 <div className="space-y-1">
                   <label className="text-[11px] font-bold uppercase text-slate-300 font-mono">Description / Summary</label>
-                  <LagFreeInput
+                  <input
                     type="text"
                     value={docDescription}
                     onChange={(e) => setDocDescription(e.target.value)}
@@ -3045,7 +3101,7 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
 
                 {/* Editor Textarea */}
                 <div className="space-y-1">
-                  <LagFreeTextArea
+                  <textarea
                     rows={10}
                     value={docContent}
                     onChange={(e) => setDocContent(e.target.value)}
@@ -3079,14 +3135,14 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
                   {linkInputError && <p className="text-xs text-rose-400 font-mono">{linkInputError}</p>}
 
                   <div className="grid grid-cols-1 sm:grid-cols-5 gap-2">
-                    <LagFreeInput
+                    <input
                       type="text"
                       value={newLinkTitle}
                       onChange={(e) => setNewLinkTitle(e.target.value)}
                       placeholder="Link display title (e.g. Download Windows Driver)..."
                       className="sm:col-span-2 bg-[#12131e] border border-white/10 rounded-lg px-2.5 py-1.5 text-xs text-white outline-none font-mono"
                     />
-                    <LagFreeInput
+                    <input
                       type="url"
                       value={newLinkUrl}
                       onChange={(e) => setNewLinkUrl(e.target.value)}
@@ -3273,11 +3329,28 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
                     </div>
                   </div>
 
-                  <div className="flex items-center justify-end gap-2 pt-2 border-t border-white/10">
+                  <div className="flex items-center justify-end gap-2 flex-wrap pt-2 border-t border-white/10">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const uploaded = lastUploadedItem;
+                        setUploadStage('select');
+                        setUploadFile(null);
+                        setUploadName('');
+                        setUploadDescription('');
+                        setLastUploadedItem(null);
+                        setSelectedItem(uploaded);
+                        setActiveModal('view_item');
+                      }}
+                      className="px-4 py-2 rounded-xl bg-white/10 hover:bg-white/15 text-white text-xs font-mono font-bold flex items-center gap-1.5 cursor-pointer"
+                    >
+                      <Eye size={13} />
+                      <span>View File</span>
+                    </button>
                     <button
                       type="button"
                       onClick={() => handleDownload(lastUploadedItem)}
-                      className="px-4 py-2 rounded-xl bg-white/10 hover:bg-white/15 text-white text-xs font-mono font-bold flex items-center gap-1.5"
+                      className="px-4 py-2 rounded-xl bg-white/10 hover:bg-white/15 text-white text-xs font-mono font-bold flex items-center gap-1.5 cursor-pointer"
                     >
                       <Download size={13} />
                       <span>Download File</span>
@@ -3292,7 +3365,7 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
                         setUploadDescription('');
                         setLastUploadedItem(null);
                       }}
-                      className="px-5 py-2 rounded-xl bg-[#FF5500] hover:bg-[#FF4400] text-white text-xs font-bold uppercase font-mono"
+                      className="px-5 py-2 rounded-xl bg-[#FF5500] hover:bg-[#FF4400] text-white text-xs font-bold uppercase font-mono cursor-pointer"
                     >
                       Done
                     </button>
@@ -3351,7 +3424,7 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     <div className="space-y-1">
                       <label className="text-[11px] font-bold uppercase text-slate-300 font-mono">Display Name</label>
-                      <LagFreeInput
+                      <input
                         type="text"
                         value={uploadName}
                         onChange={(e) => setUploadName(e.target.value)}
@@ -3372,7 +3445,7 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
                           onChange={(e) => setUploadFolder(e.target.value)}
                           className="w-full bg-[#0a0b12] border border-white/10 focus:border-[#FF5500] rounded-xl px-3 py-2 text-xs text-white outline-none font-mono"
                         >
-                          {folders.map((f) => (
+                          {displayFolders.map((f) => (
                             <option key={f.id} value={f.name}>
                               {f.name}
                             </option>
@@ -3453,7 +3526,7 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
             <div className="w-full max-w-md bg-[#141524] border border-white/10 rounded-2xl md:rounded-3xl p-5 sm:p-6 space-y-4 shadow-2xl relative text-left">
               <h3 className="text-sm font-bold text-white font-mono uppercase">Rename Document</h3>
               <form onSubmit={handleRenameSubmit} className="space-y-3">
-                <LagFreeInput
+                <input
                   type="text"
                   value={renameInputValue}
                   onChange={(e) => setRenameInputValue(e.target.value)}
@@ -3489,7 +3562,7 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
               <form onSubmit={handleCreateFolder} className="space-y-3">
                 <div className="space-y-1">
                   <label className="text-[11px] font-bold uppercase text-slate-300 font-mono">Folder Name</label>
-                  <LagFreeInput
+                  <input
                     type="text"
                     value={newFolderName}
                     onChange={(e) => setNewFolderName(e.target.value)}
@@ -3527,7 +3600,7 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
               <form onSubmit={handleRenameFolderSubmit} className="space-y-3">
                 <div className="space-y-1">
                   <label className="text-[11px] font-bold uppercase text-slate-300 font-mono">Folder Name</label>
-                  <LagFreeInput
+                  <input
                     type="text"
                     value={renameFolderName}
                     onChange={(e) => setRenameFolderName(e.target.value)}
@@ -3590,7 +3663,7 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
               <form onSubmit={handleChangePassword} className="space-y-3">
                 <div className="space-y-1">
                   <label className="text-[11px] font-bold uppercase text-slate-300 font-mono">Current Passcode</label>
-                  <LagFreeInput
+                  <input
                     type="password"
                     value={currentPwInput}
                     onChange={(e) => setCurrentPwInput(e.target.value)}
@@ -3600,7 +3673,7 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
                 </div>
                 <div className="space-y-1">
                   <label className="text-[11px] font-bold uppercase text-slate-300 font-mono">New Password (min 8 chars)</label>
-                  <LagFreeInput
+                  <input
                     type="password"
                     value={newPwInput}
                     onChange={(e) => setNewPwInput(e.target.value)}
@@ -3611,7 +3684,7 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
                 </div>
                 <div className="space-y-1">
                   <label className="text-[11px] font-bold uppercase text-slate-300 font-mono">Confirm New Password</label>
-                  <LagFreeInput
+                  <input
                     type="password"
                     value={confirmPwInput}
                     onChange={(e) => setConfirmPwInput(e.target.value)}
@@ -3681,7 +3754,7 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
                   <label className="text-[11px] font-bold uppercase text-slate-300 font-mono">
                     Current Private Folder Password
                   </label>
-                  <LagFreeInput
+                  <input
                     type="password"
                     value={currentPrivatePwInput}
                     onChange={(e) => setCurrentPrivatePwInput(e.target.value)}
@@ -3694,7 +3767,7 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
                   <label className="text-[11px] font-bold uppercase text-slate-300 font-mono">
                     New Password (min 8 chars)
                   </label>
-                  <LagFreeInput
+                  <input
                     type="password"
                     value={newPrivatePwInput}
                     onChange={(e) => setNewPrivatePwInput(e.target.value)}
@@ -3708,7 +3781,7 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
                   <label className="text-[11px] font-bold uppercase text-slate-300 font-mono">
                     Confirm New Password
                   </label>
-                  <LagFreeInput
+                  <input
                     type="password"
                     value={confirmPrivatePwInput}
                     onChange={(e) => setConfirmPrivatePwInput(e.target.value)}
