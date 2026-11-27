@@ -109,7 +109,7 @@ export function initVault() {
         {
           id: "usr_tech_doorstep",
           name: "Doorstep IT Tech Engineer",
-          email: "support@pixelfix.in",
+          email: "support@techvanta.in",
           role: "editor",
           addedAt: new Date().toISOString()
         }
@@ -133,7 +133,7 @@ export function initVault() {
         mimeType: "text/plain",
         size: 1420,
         folder: "PC Repair",
-        content: `### Pixel Fix Doorstep Diagnostic & Repair Protocol
+        content: `### TechVanta Doorstep Diagnostic & Repair Protocol
 
 1. **Physical Power & Beep Code Verification**
    - Check SMPS rail voltages (12V, 5V, 3.3V).
@@ -151,7 +151,7 @@ export function initVault() {
         links: [
           {
             title: "Download Driver Package (Google Drive)",
-            url: "https://drive.google.com/drive/folders/1PixelFixDriverCollectionAssam2026",
+            url: "https://drive.google.com/drive/folders/1TechVantaDriverCollectionAssam2026",
             valid: true,
             type: "Google Drive"
           },

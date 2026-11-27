@@ -4,6 +4,7 @@
  */
 
 import { GalleryItem, ServiceDetail, Testimony } from './types';
+import { LOCAL_GALLERY_ASSETS } from './utils/galleryImageResolver';
 
 export const INITIAL_IT_SERVICES: ServiceDetail[] = [
   {
@@ -299,7 +300,7 @@ export const INITIAL_GALLERY_ITEMS: GalleryItem[] = [
     id: 'g1',
     title: 'Devotional Moments & Sacred Wedding Rituals',
     category: 'wedding',
-    imageUrl: 'https://lh3.googleusercontent.com/d/10-HoXkMa_X3axop53ogpiPEyDv_w3Nbn',
+    imageUrl: LOCAL_GALLERY_ASSETS.sacredWeddingRituals,
     altText: 'A beautiful traditional Indian wedding ceremony highlighting sacred rituals and quiet devotion, photographed with Nikon Z9.',
     date: '2026-06-08',
     cameraInfo: 'Nikon Z9 • NIKKOR Z 50mm f/1.2 S • Beautiful Traditional Light'
@@ -317,7 +318,7 @@ export const INITIAL_GALLERY_ITEMS: GalleryItem[] = [
     id: 'g3',
     title: 'Joyful Outdoor Pre-Wedding Shoot, Guwahati',
     category: 'pre_wedding',
-    imageUrl: 'https://lh3.googleusercontent.com/d/1NDzHguseCZyHVR57bnsOwtdu8kuZTa9n',
+    imageUrl: LOCAL_GALLERY_ASSETS.guwahatiPrewedding,
     altText: 'Spontaneous laughing candid captured outdoors against the lush green landscapes of Assam during a dreamy pre-wedding shoot.',
     date: '2026-06-08',
     cameraInfo: 'Nikon Z8 • NIKKOR Z 135mm f/1.8 S Plena • Dreamy Bokeh'
@@ -326,7 +327,7 @@ export const INITIAL_GALLERY_ITEMS: GalleryItem[] = [
     id: 'g4',
     title: 'Imperial Bridal Entry Under Phoolon Ki Chadar',
     category: 'wedding',
-    imageUrl: 'https://lh3.googleusercontent.com/d/1NZ5KZgS7OnNAlh-2LK73Z5vFxQEXqHBF',
+    imageUrl: LOCAL_GALLERY_ASSETS.bridalChadarEntry,
     altText: 'Elegant grand bridal entry under a beautifully handcrafted fresh flower canopy, surrounded by loving family.',
     date: '2026-06-08',
     cameraInfo: 'Nikon Z9 • NIKKOR Z 24-70mm f/2.8 S • Dynamic Flash Mix'
@@ -472,7 +473,7 @@ export const INITIAL_TESTIMONIALS: Testimony[] = [
 export const INSTAGRAM_POSTS = [
   {
     id: 'i1',
-    imageUrl: 'https://lh3.googleusercontent.com/d/10-HoXkMa_X3axop53ogpiPEyDv_w3Nbn',
+    imageUrl: LOCAL_GALLERY_ASSETS.sacredWeddingRituals,
     likes: 452,
     comments: 28,
     caption: 'Chasing timeless moments and candid smiles under the morning sun. Truly beautiful. ✨🌸 #PixelFrame #GuwahatiWeddings #AssamDiaries',
@@ -490,7 +491,7 @@ export const INSTAGRAM_POSTS = [
   },
   {
     id: 'i3',
-    imageUrl: 'https://lh3.googleusercontent.com/d/1NDzHguseCZyHVR57bnsOwtdu8kuZTa9n',
+    imageUrl: LOCAL_GALLERY_ASSETS.guwahatiPrewedding,
     likes: 512,
     comments: 34,
     caption: 'Intricate ornaments, detailed silk embroidery, and elegance of the traditional Assamese bridal wear. 💍🌾 #MekhelaChador #BridalPortraits #AssamesePride',
@@ -499,7 +500,7 @@ export const INSTAGRAM_POSTS = [
   },
   {
     id: 'v1',
-    imageUrl: 'https://lh3.googleusercontent.com/d/1NZ5KZgS7OnNAlh-2LK73Z5vFxQEXqHBF',
+    imageUrl: LOCAL_GALLERY_ASSETS.bridalChadarEntry,
     videoUrl: 'https://assets.mixkit.co/videos/preview/mixkit-videographer-with-a-camera-at-a-wedding-40118-large.mp4',
     likes: 685,
     comments: 42,
@@ -576,7 +577,7 @@ export const INITIAL_AFFILIATE_LINKS: any[] = [
   {
     id: 'aff-1',
     title: 'Samsung 990 PRO Gen4 NVMe M.2 SSD',
-    description: 'The absolute speed champion for workstation laptop and desktop upgrades. Boasts blistering 7450MB/s speeds. Highly recommended for Pixel Fix speed transformations.',
+    description: 'The absolute speed champion for workstation laptop and desktop upgrades. Boasts blistering 7450MB/s speeds. Highly recommended for TechVanta speed transformations.',
     category: 'it_tech, my_gears',
     url: 'https://amazon.in/dp/B0BHJDY57J',
     imageUrl: 'https://images.unsplash.com/photo-1563770660941-20978e870e26?auto=format&fit=crop&q=80&w=300',

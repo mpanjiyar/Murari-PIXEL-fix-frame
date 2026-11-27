@@ -98,7 +98,7 @@ export const PrivacyPolicyPage: React.FC<PrivacyPolicyPageProps> = ({
         icon: Layers,
         badge: 'General',
         summary: 'Business structure, service jurisdiction, and digital policy fundamentals.',
-        keywords: ['overview', 'scope', 'business', 'assam', 'guwahati', 'pixel fix', 'pixel frame', 'services']
+        keywords: ['overview', 'scope', 'business', 'assam', 'guwahati', 'techvanta', 'pixel frame', 'services']
       },
       {
         id: 'collection',
@@ -113,7 +113,7 @@ export const PrivacyPolicyPage: React.FC<PrivacyPolicyPageProps> = ({
       {
         id: 'it-confidentiality',
         num: '03',
-        title: 'Pixel Fix: IT Repair & Hardware Confidentiality',
+        title: 'TechVanta: IT Repair & Hardware Confidentiality',
         shortTitle: 'IT Confidentiality',
         icon: HardDrive,
         badge: 'Zero-Intrusion',
@@ -337,7 +337,7 @@ export const PrivacyPolicyPage: React.FC<PrivacyPolicyPageProps> = ({
           </h1>
 
           <p className={`text-sm sm:text-base leading-relaxed ${subText} max-w-2xl`}>
-            Official governance, hardware confidentiality safeguards, and photographic copyright protocol for <strong className={headingText}>Murari Panjiyar Portfolio</strong>, encompassing <strong className={headingText}>Pixel Fix</strong> IT engineering and <strong className={headingText}>Pixel Frame</strong> visual productions.
+            Official governance, hardware confidentiality safeguards, and photographic copyright protocol for <strong className={headingText}>Murari Panjiyar Portfolio</strong>, encompassing <strong className={headingText}>TechVanta</strong> IT engineering and <strong className={headingText}>Pixel Frame</strong> visual productions.
           </p>
 
           {/* Quick Statistics Row */}
@@ -596,7 +596,7 @@ export const PrivacyPolicyPage: React.FC<PrivacyPolicyPageProps> = ({
                 <div className={`p-4 rounded-2xl border ${innerCardBg} space-y-1.5`}>
                   <div className="flex items-center gap-2">
                     <span className="w-2 h-2 rounded-full bg-[#FF5500]" />
-                    <span className={`font-bold text-xs ${headingText}`}>Pixel Fix Engineering</span>
+                    <span className={`font-bold text-xs ${headingText}`}>TechVanta Engineering</span>
                   </div>
                   <p className="text-xs leading-normal">
                     Doorstep laptop/desktop repairs, chip-level motherboards, thermal servicing, OS setup, and hardware maintenance in Guwahati & regional Assam.
@@ -694,7 +694,7 @@ export const PrivacyPolicyPage: React.FC<PrivacyPolicyPageProps> = ({
             </div>
           </section>
 
-          {/* SECTION 3: Pixel Fix Hardware Confidentiality */}
+          {/* SECTION 3: TechVanta Hardware Confidentiality */}
           <section
             id="privacy-sec-it-confidentiality"
             className={`p-6 sm:p-8 rounded-3xl border transition-all ${cardBg}`}
@@ -709,7 +709,7 @@ export const PrivacyPolicyPage: React.FC<PrivacyPolicyPageProps> = ({
                     Section 03
                   </span>
                   <h2 className={`text-lg sm:text-xl font-bold ${headingText}`}>
-                    Pixel Fix: IT Repair &amp; Hardware Confidentiality
+                    TechVanta: IT Repair &amp; Hardware Confidentiality
                   </h2>
                 </div>
               </div>
@@ -731,7 +731,7 @@ export const PrivacyPolicyPage: React.FC<PrivacyPolicyPageProps> = ({
 
             <div className={`space-y-4 text-xs sm:text-sm leading-relaxed ${subText}`}>
               <p>
-                Under the <strong className={headingText}>Pixel Fix Zero-Intrusion Standard</strong>, customer digital privacy is treated with the highest technical and ethical rigor:
+                Under the <strong className={headingText}>TechVanta Zero-Intrusion Standard</strong>, customer digital privacy is treated with the highest technical and ethical rigor:
               </p>
 
               <div className={`p-5 rounded-2xl border border-emerald-500/20 bg-emerald-500/5 space-y-3 text-xs`}>
@@ -1182,7 +1182,7 @@ export const PrivacyPolicyPage: React.FC<PrivacyPolicyPageProps> = ({
                   <span className="text-slate-400 block uppercase font-bold text-[10px]">Appointed Data Officer:</span>
                   <span className={`text-sm font-bold block ${headingText}`}>Murari Panjiyar</span>
                   <span className="text-slate-400 block leading-relaxed">
-                    Lead IT Engineer (Pixel Fix) &amp; Director of Photography (Pixel Frame)<br />
+                    Lead IT Engineer (TechVanta) &amp; Director of Photography (Pixel Frame)<br />
                     Guwahati, Assam — 781001, India
                   </span>
                 </div>

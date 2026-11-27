@@ -101,7 +101,7 @@ function initAuth(): VaultAuthData {
   return authData;
 }
 
-// Initial Seed Documents for Pixel Fix
+// Initial Seed Documents for TechVanta
 const INITIAL_VAULT_ITEMS: VaultItem[] = [
   {
     id: "vault_doc_1",
@@ -109,7 +109,7 @@ const INITIAL_VAULT_ITEMS: VaultItem[] = [
     description: "Standard operating procedure for hardware diagnostics, RAM testing, thermal throttling inspection, and blue screen troubleshooting.",
     category: "Repair Notes",
     fileType: "text",
-    content: `# Pixel Fix — Diagnostic Standard Operating Procedure
+    content: `# TechVanta — Diagnostic Standard Operating Procedure
 
 1. Hardware Initial Inspection
 - Inspect power supply rails (12V, 5V, 3.3V) with digital multimeter.
@@ -132,8 +132,8 @@ const INITIAL_VAULT_ITEMS: VaultItem[] = [
         status: "valid"
       },
       {
-        title: "Pixel Fix Essential Driver Repository (Google Drive)",
-        url: "https://drive.google.com/drive/folders/1PixelFixDriverRepo",
+        title: "TechVanta Essential Driver Repository (Google Drive)",
+        url: "https://drive.google.com/drive/folders/1TechVantaDriverRepo",
         status: "valid"
       }
     ],
@@ -159,7 +159,7 @@ Always download official WHQL signed drivers. Never use third-party driver-pack 
     links: [
       {
         title: "Google Drive Master Technician Backup",
-        url: "https://drive.google.com/drive/folders/1PixelFixTechnicianTools",
+        url: "https://drive.google.com/drive/folders/1TechVantaTechnicianTools",
         status: "valid"
       },
       {

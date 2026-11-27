@@ -329,7 +329,7 @@ export const DEFAULT_OFFER_POPUP_CONFIG: OfferPopupConfig = {
   floatingBadgeEnabled: true,
   festivalTheme: 'durga',
   customLogoUrl: '',
-  masterVaultLink: '',
+  masterVaultLink: 'https://drive.google.com/drive/folders/1jkXdin8dyQ99mYKxC2JOczG8e7EHlF3C?usp=sharing',
   supportLink: 'https://wa.me/919864361940?text=Hi%20Murari,%20I%20have%20a%20question%20about%20the%20150K%2B%20Reels%20Puja%20Pack',
   floatingBadgeLink: '',
   badgeText: '🎉 PUJA SPECIAL OFFER',

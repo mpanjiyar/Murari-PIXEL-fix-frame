@@ -52,7 +52,7 @@ export const INITIAL_KNOWLEDGE_DOCS: InitialVaultDoc[] = [
     createdAt: new Date().toISOString(),
     updatedAt: new Date().toISOString(),
     createdBy: 'Lead Admin',
-    content: `# Pixel Fix — Technician Operations Guide
+    content: `# TechVanta — Technician Operations Guide
 
 [SECURITY NOTICE: Confidential Technical Document]
 
@@ -145,7 +145,7 @@ Open Command Prompt as Administrator:
     createdAt: new Date().toISOString(),
     updatedAt: new Date().toISOString(),
     createdBy: 'Murari Panjiyar',
-    content: `# Pixel Fix — CMD Essential Technical Reference
+    content: `# TechVanta — CMD Essential Technical Reference
 
 ## 1. Network Diagnostics
 - \`ipconfig /all\` : Full network interface details, MAC address, DHCP server & DNS servers.
@@ -181,7 +181,7 @@ Open Command Prompt as Administrator:
     createdAt: new Date().toISOString(),
     updatedAt: new Date().toISOString(),
     createdBy: 'Murari Panjiyar',
-    content: `# Pixel Fix — PowerShell Systems Administrator Reference
+    content: `# TechVanta — PowerShell Systems Administrator Reference
 
 ## 1. Hardware Inspection
 \`\`\`powershell

@@ -341,7 +341,7 @@ export const VaultAdminTab: React.FC<VaultAdminTabProps> = ({
           </div>
           <div>
             <span className="text-[10px] font-mono uppercase font-bold tracking-widest text-[#FF5500] block">
-              PIXEL FIX VAULT CONTROL DESK
+              TECHVANTA VAULT CONTROL DESK
             </span>
             <h2 className="text-xl font-black text-white tracking-tight">
               Encrypted Document &amp; File Vault Manager

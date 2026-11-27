@@ -137,6 +137,17 @@ const CATEGORIES: CategoryInfo[] = [
   },
 ];
 
+const MEGA_DOWNLOAD_DRIVE_URL = 'https://drive.google.com/drive/folders/1jkXdin8dyQ99mYKxC2JOczG8e7EHlF3C?usp=sharing';
+
+const resolveDirectMegaDriveUrl = (...candidates: Array<string | null | undefined>): string => {
+  for (const candidate of candidates) {
+    if (candidate && typeof candidate === 'string' && candidate.trim().startsWith('http') && !candidate.includes('vault-access')) {
+      return candidate.trim();
+    }
+  }
+  return MEGA_DOWNLOAD_DRIVE_URL;
+};
+
 export const ReelsPackModal: React.FC<ReelsPackModalProps> = ({
   isOpen,
   onClose,
@@ -257,7 +268,7 @@ export const ReelsPackModal: React.FC<ReelsPackModalProps> = ({
 
             // Access gate: ONLY unlock Google Drive link if status is explicitly APPROVED
             if (data.order.status === 'APPROVED' || data.order.status === 'approved') {
-              const approvedUrl = data.links?.masterGoogleDrive || data.order.masterDriveLink || storeConfig.masterDriveLink || (orderId ? `/api/reels/vault-access/${orderId.trim()}` : '');
+              const approvedUrl = resolveDirectMegaDriveUrl(data.links?.masterGoogleDrive, data.order.masterDriveLink, storeConfig.masterDriveLink);
               setDownloadToken(data.order.downloadToken || ('TOKEN-' + Date.now().toString(36).toUpperCase()));
               setMasterDriveUrl(approvedUrl);
             } else {
@@ -281,7 +292,7 @@ export const ReelsPackModal: React.FC<ReelsPackModalProps> = ({
                   });
                   setOrderStatus(liveData.status);
                   if (liveData.status === 'APPROVED' || liveData.status === 'approved') {
-                    const approvedUrl = liveData.masterDriveLink || (liveData as any).links?.masterGoogleDrive || storeConfig.masterDriveLink || (orderId ? `/api/reels/vault-access/${orderId.trim()}` : '');
+                    const approvedUrl = resolveDirectMegaDriveUrl(liveData.masterDriveLink, (liveData as any).links?.masterGoogleDrive, storeConfig.masterDriveLink);
                     setDownloadToken(liveData.downloadToken || ('TOKEN-' + Date.now().toString(36).toUpperCase()));
                     setMasterDriveUrl(approvedUrl);
                     return;
@@ -311,7 +322,7 @@ export const ReelsPackModal: React.FC<ReelsPackModalProps> = ({
                 });
                 setOrderStatus(liveData.status);
                 if (liveData.status === 'APPROVED' || liveData.status === 'approved') {
-                  const approvedUrl = liveData.masterDriveLink || (liveData as any).links?.masterGoogleDrive || storeConfig.masterDriveLink || (orderId ? `/api/reels/vault-access/${orderId.trim()}` : '');
+                  const approvedUrl = resolveDirectMegaDriveUrl(liveData.masterDriveLink, (liveData as any).links?.masterGoogleDrive, storeConfig.masterDriveLink);
                   setDownloadToken(liveData.downloadToken || ('TOKEN-' + Date.now().toString(36).toUpperCase()));
                   setMasterDriveUrl(approvedUrl);
                   return;
@@ -372,7 +383,7 @@ export const ReelsPackModal: React.FC<ReelsPackModalProps> = ({
             if (liveOrder) {
               const isApproved = liveOrder.status === 'APPROVED' || liveOrder.status === 'approved';
               const approvedDriveUrl = isApproved
-                ? (liveOrder.masterDriveLink || (liveOrder as any).links?.masterGoogleDrive || storeConfig.masterDriveLink || 'https://drive.google.com/drive/folders/1jkXdin8dyQ99mYKxC2JOczG8e7EHlF3C?usp=sharing')
+                ? resolveDirectMegaDriveUrl(liveOrder.masterDriveLink, (liveOrder as any).links?.masterGoogleDrive, storeConfig.masterDriveLink)
                 : null;
 
               // Synchronize lookupResult state for real-time customer screen updates
@@ -444,7 +455,7 @@ export const ReelsPackModal: React.FC<ReelsPackModalProps> = ({
           const payload = JSON.parse(event.data);
           if (payload.orderId === activeTrackDocId || payload.eventType === 'ORDER_APPROVED') {
             if (payload.status === 'APPROVED' || payload.eventType === 'ORDER_APPROVED') {
-              const approvedUrl = payload.masterDriveLink || storeConfig.masterDriveLink || 'https://drive.google.com/drive/folders/1jkXdin8dyQ99mYKxC2JOczG8e7EHlF3C?usp=sharing';
+              const approvedUrl = resolveDirectMegaDriveUrl(payload.masterDriveLink, storeConfig.masterDriveLink);
               setOrderStatus('APPROVED');
               setDownloadToken(payload.downloadToken || ('TOKEN-' + Date.now().toString(36).toUpperCase()));
               setMasterDriveUrl(approvedUrl);
@@ -511,7 +522,7 @@ export const ReelsPackModal: React.FC<ReelsPackModalProps> = ({
           .then(data => {
             if (data.success && data.order) {
               if (data.order.status === 'APPROVED' || data.order.status === 'approved') {
-                const approvedUrl = data.links?.masterGoogleDrive || data.order.masterDriveLink || storeConfig.masterDriveLink || 'https://drive.google.com/drive/folders/1jkXdin8dyQ99mYKxC2JOczG8e7EHlF3C?usp=sharing';
+                const approvedUrl = resolveDirectMegaDriveUrl(data.links?.masterGoogleDrive, data.order.masterDriveLink, storeConfig.masterDriveLink);
                 setOrderStatus('APPROVED');
                 setDownloadToken(data.order.downloadToken || ('TOKEN-' + Date.now().toString(36).toUpperCase()));
                 setMasterDriveUrl(approvedUrl);
@@ -759,9 +770,7 @@ export const ReelsPackModal: React.FC<ReelsPackModalProps> = ({
 
         if (result.order?.status === 'APPROVED' && result.order?.downloadToken) {
           setDownloadToken(result.order.downloadToken);
-          if (result.links?.masterGoogleDrive) {
-            setMasterDriveUrl(result.links.masterGoogleDrive);
-          }
+          setMasterDriveUrl(resolveDirectMegaDriveUrl(result.links?.masterGoogleDrive, result.order?.masterDriveLink, storeConfig.masterDriveLink));
           if (triggerToast) triggerToast('Your Payment Has Been Verified and Approved!', 'success');
         } else {
           if (triggerToast) triggerToast('Your payment is awaiting admin verification and approval.', 'info');
@@ -987,11 +996,12 @@ export const ReelsPackModal: React.FC<ReelsPackModalProps> = ({
         resolvedOrder.internalStatus === 'APPROVED';
 
       const driveUrl = isApproved
-        ? (resolvedOrder.googleDriveLink ||
-           resolvedOrder.masterDriveLink ||
-           (resolvedOrder.links && resolvedOrder.links.masterGoogleDrive) ||
-           storeConfig.masterDriveLink ||
-           'https://drive.google.com/drive/folders/1jkXdin8dyQ99mYKxC2JOczG8e7EHlF3C?usp=sharing')
+        ? resolveDirectMegaDriveUrl(
+            resolvedOrder.googleDriveLink,
+            resolvedOrder.masterDriveLink,
+            resolvedOrder.links && resolvedOrder.links.masterGoogleDrive,
+            storeConfig.masterDriveLink
+          )
         : null;
 
       const normStatus = isApproved
@@ -1293,42 +1303,51 @@ export const ReelsPackModal: React.FC<ReelsPackModalProps> = ({
                         </div>
                       </div>
 
-                      {/* Primary Redirect Button to Google Drive */}
-                      <div className="space-y-2 pt-1">
+                      {/* Primary Redirect Button to Mega Download Link (Google Drive) */}
+                      <div className="space-y-2.5 pt-1">
                         <a
-                          href={masterDriveUrl || 'https://drive.google.com/drive/folders/1jkXdin8dyQ99mYKxC2JOczG8e7EHlF3C?usp=sharing'}
+                          href={resolveDirectMegaDriveUrl(masterDriveUrl, storeConfig.masterDriveLink)}
                           target="_blank"
                           rel="noopener noreferrer"
                           onClick={() => {
                             if (triggerToast) {
-                              triggerToast('Opening Google Drive Master Folder in new tab...', 'success');
+                              triggerToast('Opening Mega Pack Google Drive Download Folder...', 'success');
                             }
                           }}
                           className="w-full py-3.5 px-5 rounded-xl font-mono font-black text-sm uppercase tracking-wider bg-gradient-to-r from-emerald-500 via-teal-500 to-emerald-600 hover:from-emerald-400 hover:to-teal-400 text-white flex items-center justify-center gap-2.5 shadow-xl shadow-emerald-500/25 hover:shadow-emerald-500/40 border border-emerald-400/50 transition-all cursor-pointer active:scale-[0.98] min-h-[50px]"
                         >
                           <ExternalLink size={18} />
-                          <span>Open Master Google Drive ↗</span>
+                          <span>Mega Download Link — Open Drive ↗</span>
                         </a>
 
                         <div className="flex gap-2">
                           <button
                             type="button"
                             onClick={() => {
-                              const driveLink = masterDriveUrl || 'https://drive.google.com/drive/folders/1jkXdin8dyQ99mYKxC2JOczG8e7EHlF3C?usp=sharing';
+                              const driveLink = resolveDirectMegaDriveUrl(masterDriveUrl, storeConfig.masterDriveLink);
                               navigator.clipboard.writeText(driveLink);
                               setCopiedLinkType('master_drive');
-                              if (triggerToast) triggerToast('Google Drive link copied to clipboard!', 'success');
+                              if (triggerToast) triggerToast('Mega Download link copied to clipboard!', 'success');
                               setTimeout(() => setCopiedLinkType(null), 2500);
                             }}
-                            className={`flex-1 py-2 px-3 rounded-xl font-mono text-xs font-bold border flex items-center justify-center gap-1.5 transition-colors cursor-pointer ${
+                            className={`flex-1 py-2.5 px-3 rounded-xl font-mono text-xs font-bold border flex items-center justify-center gap-1.5 transition-colors cursor-pointer ${
                               isLight
                                 ? 'bg-white hover:bg-slate-100 text-slate-800 border-slate-300'
                                 : 'bg-white/10 hover:bg-white/20 text-white border-white/20'
                             }`}
                           >
                             {copiedLinkType === 'master_drive' ? <Check size={14} className="text-emerald-500" /> : <Copy size={14} />}
-                            <span>{copiedLinkType === 'master_drive' ? 'Copied to Clipboard!' : 'Copy Drive Link'}</span>
+                            <span>{copiedLinkType === 'master_drive' ? 'Copied to Clipboard!' : 'Copy Mega Download Link'}</span>
                           </button>
+                        </div>
+
+                        <div className={`p-3 rounded-xl border text-[11px] font-mono space-y-1 ${
+                          isLight ? 'bg-white border-slate-200 text-slate-700' : 'bg-black/50 border-white/10 text-zinc-400'
+                        }`}>
+                          <span className={`text-[10px] uppercase font-bold block ${isLight ? 'text-slate-500' : 'text-zinc-500'}`}>Mega Download Google Drive URL:</span>
+                          <p className={`font-mono text-[11px] break-all select-all font-bold ${isLight ? 'text-emerald-950' : 'text-emerald-400'}`}>
+                            {resolveDirectMegaDriveUrl(masterDriveUrl, storeConfig.masterDriveLink)}
+                          </p>
                         </div>
                       </div>
                     </div>
@@ -2134,40 +2153,41 @@ export const ReelsPackModal: React.FC<ReelsPackModalProps> = ({
                           </div>
                         </div>
 
-                        {/* Primary Redirect Button to Google Drive */}
+                        {/* Primary Redirect Button to Mega Download Link (Google Drive) */}
                         <div className="space-y-2 pt-1">
                           <a
-                            href={
-                              lookupResult.googleDriveLink ||
-                              lookupResult.masterDriveLink ||
-                              masterDriveUrl ||
-                              'https://drive.google.com/drive/folders/1jkXdin8dyQ99mYKxC2JOczG8e7EHlF3C?usp=sharing'
-                            }
+                            href={resolveDirectMegaDriveUrl(
+                              lookupResult.googleDriveLink,
+                              lookupResult.masterDriveLink,
+                              masterDriveUrl,
+                              storeConfig.masterDriveLink
+                            )}
                             target="_blank"
                             rel="noopener noreferrer"
                             onClick={() => {
                               if (triggerToast) {
-                                triggerToast('Opening Google Drive Master Folder in new tab...', 'success');
+                                triggerToast('Opening Mega Pack Google Drive Download Folder...', 'success');
                               }
                             }}
                             className="w-full py-4 px-5 rounded-xl font-mono font-black text-sm sm:text-base uppercase tracking-wider bg-gradient-to-r from-emerald-500 via-teal-500 to-emerald-600 hover:from-emerald-400 hover:to-teal-400 text-white flex items-center justify-center gap-2.5 shadow-xl shadow-emerald-500/25 hover:shadow-emerald-500/40 border border-emerald-400/50 transition-all cursor-pointer active:scale-[0.98] min-h-[52px]"
                           >
                             <ExternalLink size={18} />
-                            <span>Open Master Google Drive ↗</span>
+                            <span>Mega Download Link — Open Drive ↗</span>
                           </a>
 
                           <div className="flex gap-2">
                             <button
                               type="button"
                               onClick={() => {
-                                const driveLink =
-                                  lookupResult.googleDriveLink ||
-                                  lookupResult.masterDriveLink ||
-                                  masterDriveUrl ||
-                                  'https://drive.google.com/drive/folders/1jkXdin8dyQ99mYKxC2JOczG8e7EHlF3C?usp=sharing';
+                                const driveLink = resolveDirectMegaDriveUrl(
+                                  lookupResult.googleDriveLink,
+                                  lookupResult.masterDriveLink,
+                                  masterDriveUrl,
+                                  storeConfig.masterDriveLink
+                                );
                                 navigator.clipboard.writeText(driveLink);
                                 setCopiedLinkType('master_drive');
-                                if (triggerToast) triggerToast('Google Drive link copied to clipboard!', 'success');
+                                if (triggerToast) triggerToast('Mega Download link copied to clipboard!', 'success');
                                 setTimeout(() => setCopiedLinkType(null), 2500);
                               }}
                               className={`flex-1 py-2.5 px-3 rounded-xl font-mono text-xs font-bold border flex items-center justify-center gap-1.5 transition-colors cursor-pointer ${
@@ -2184,7 +2204,7 @@ export const ReelsPackModal: React.FC<ReelsPackModalProps> = ({
                               ) : (
                                 <>
                                   <Copy size={14} />
-                                  <span>Copy Google Drive Link</span>
+                                  <span>Copy Mega Download Link</span>
                                 </>
                               )}
                             </button>
@@ -2207,9 +2227,9 @@ export const ReelsPackModal: React.FC<ReelsPackModalProps> = ({
                         <div className={`p-3 rounded-xl border text-[11px] font-mono space-y-1 ${
                           isLight ? 'bg-white border-slate-200 text-slate-700' : 'bg-black/50 border-white/10 text-zinc-400'
                         }`}>
-                          <span className={`text-[10px] uppercase font-bold block ${isLight ? 'text-slate-500' : 'text-zinc-500'}`}>Direct Google Drive URL:</span>
-                          <p className={`font-mono text-[11px] truncate select-all font-bold ${isLight ? 'text-emerald-950' : 'text-emerald-400'}`}>
-                            {lookupResult.googleDriveLink || lookupResult.masterDriveLink || 'https://drive.google.com/drive/folders/1jkXdin8dyQ99mYKxC2JOczG8e7EHlF3C?usp=sharing'}
+                          <span className={`text-[10px] uppercase font-bold block ${isLight ? 'text-slate-500' : 'text-zinc-500'}`}>Mega Download Google Drive URL:</span>
+                          <p className={`font-mono text-[11px] break-all select-all font-bold ${isLight ? 'text-emerald-950' : 'text-emerald-400'}`}>
+                            {resolveDirectMegaDriveUrl(lookupResult.googleDriveLink, lookupResult.masterDriveLink, masterDriveUrl, storeConfig.masterDriveLink)}
                           </p>
                         </div>
 

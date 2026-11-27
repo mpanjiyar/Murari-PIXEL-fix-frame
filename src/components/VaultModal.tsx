@@ -713,7 +713,7 @@ export const VaultModal: React.FC<VaultModalProps> = ({
             <div>
               <div className="flex items-center gap-2">
                 <span className="text-xs font-black uppercase tracking-widest text-[#FF5500] font-mono">
-                  Pixel Fix
+                  TechVanta
                 </span>
                 <span className="text-[10px] px-1.5 py-0.5 rounded bg-white/5 border border-white/10 text-zinc-400 font-mono">
                   v2.6 Secure

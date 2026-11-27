@@ -25,7 +25,7 @@ export async function uploadBackupToDrive(
   const metadata = {
     name: filename,
     mimeType: 'application/json',
-    description: 'Automated Backup for Murari Panjiyar Portfolio (Pixel Fix & Pixel Frame)'
+    description: 'Automated Backup for Murari Panjiyar Portfolio (TechVanta & Pixel Frame)'
   };
 
   const body =

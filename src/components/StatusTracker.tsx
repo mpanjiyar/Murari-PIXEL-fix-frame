@@ -256,7 +256,7 @@ export const INITIAL_TICKETS: SupportTicket[] = [
         id: 'b-step-1',
         stageId: 'intake',
         title: 'Motherboard Beep Diagnostics Intake',
-        description: 'Ticket generated via Pixel Fix Motherboard Beep Diagnostician tool. Motherboard arrived at diagnostics bench.',
+        description: 'Ticket generated via TechVanta Motherboard Beep Diagnostician tool. Motherboard arrived at diagnostics bench.',
         timestamp: 'Oct 06, 09:20 AM',
         status: 'completed',
         badge: 'Intake Registered'
@@ -652,7 +652,7 @@ export const StatusTracker: React.FC<StatusTrackerProps> = ({
           <div className="space-y-2">
             <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full text-[10px] font-black uppercase tracking-widest font-mono bg-[#FF5500]/10 text-[#FF5500] border border-[#FF5500]/25">
               <span className="w-2 h-2 rounded-full bg-[#FF5500] animate-pulse" />
-              <span>Pixel Fix &amp; Pixel Frame • Live Service Dispatch</span>
+              <span>TechVanta &amp; Pixel Frame • Live Service Dispatch</span>
             </div>
             <h2 className="text-2xl sm:text-3xl md:text-4xl font-black text-white tracking-tight uppercase">
               Service Status Tracker
@@ -1103,7 +1103,7 @@ export const StatusTracker: React.FC<StatusTrackerProps> = ({
                       }`}
                     >
                       <Laptop size={14} />
-                      <span>Pixel Fix IT Repair</span>
+                      <span>TechVanta IT Repair</span>
                     </button>
                     <button
                       type="button"

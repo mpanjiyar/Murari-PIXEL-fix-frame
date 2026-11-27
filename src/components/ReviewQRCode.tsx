@@ -41,7 +41,7 @@ export const ReviewQRCode: React.FC<ReviewQRCodeProps> = ({
       const blobUrl = URL.createObjectURL(blob);
       const link = document.createElement('a');
       link.href = blobUrl;
-      link.download = 'pixel_review_qr.png';
+      link.download = 'techvanta_review_qr.png';
       document.body.appendChild(link);
       link.click();
       document.body.removeChild(link);
@@ -63,7 +63,7 @@ export const ReviewQRCode: React.FC<ReviewQRCodeProps> = ({
     if (navigator.share) {
       try {
         await navigator.share({
-          title: 'Review Pixel Fix & Frame',
+          title: 'Review TechVanta & Pixel Frame',
           url: targetUrl,
         });
       } catch (err) {
@@ -238,8 +238,8 @@ export const ReviewQRCode: React.FC<ReviewQRCodeProps> = ({
             
             {/* Embedded Logo Badge in Center */}
             <div className="absolute inset-0 m-auto w-10 h-10 rounded-lg bg-white flex items-center justify-center shadow-md border border-slate-100 z-10 pointer-events-none">
-              <span className="font-black text-[8px] tracking-tighter text-[#FF5500] leading-none uppercase text-center font-sans">
-                PIXEL<br />FIX
+              <span className="font-black text-[7px] tracking-tighter text-[#FF5500] leading-none uppercase text-center font-sans">
+                TECH<br />VANTA
               </span>
             </div>
           </motion.div>

@@ -213,7 +213,7 @@ bookingRouter.post('/reserve', (req: Request, res: Response) => {
     const sTitle =
       sType === 'pixelframe'
         ? 'Pixel Frame Professional Photography'
-        : 'Pixel Fix Doorstep Computer Support';
+        : 'TechVanta Doorstep Computer Support';
 
     const ticketId = `MP-${sType === 'pixelfix' ? 'FIX' : 'PHOTO'}-${Date.now().toString().slice(-5)}`;
 

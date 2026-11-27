@@ -17,6 +17,50 @@
     transform: translateZ(0);
     backface-visibility: hidden;
   }
+
+  /* Clean horizontal scrollbars for mobile filter ribbons */
+  .no-scrollbar {
+    -ms-overflow-style: none;
+    scrollbar-width: none;
+  }
+  .no-scrollbar::-webkit-scrollbar {
+    display: none;
+  }
+
+  /* Browser-native offscreen rendering optimization for smooth gallery scrolling */
+  .gallery-card-opt {
+    content-visibility: auto;
+    contain-intrinsic-size: 280px 300px;
+  }
+}
+
+@keyframes galleryShimmerSweep {
+  0% {
+    transform: translateX(-100%);
+  }
+  100% {
+    transform: translateX(100%);
+  }
+}
+
+.gallery-shimmer {
+  position: relative;
+  overflow: hidden;
+}
+
+.gallery-shimmer::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgba(255, 255, 255, 0.14) 50%,
+    transparent 100%
+  );
+  transform: translateX(-100%);
+  animation: galleryShimmerSweep 1.5s ease-in-out infinite;
+  pointer-events: none;
 }
 
 @media (max-width: 639px) {

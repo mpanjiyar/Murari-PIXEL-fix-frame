@@ -1,6 +1,5 @@
 import React from 'react';
-import { motion } from 'motion/react';
-import { Sliders, Trash2 } from 'lucide-react';
+import { Sliders, Trash2, Expand } from 'lucide-react';
 import { GalleryItem } from '../types';
 import { LazyImage } from './LazyImage';
 
@@ -9,11 +8,24 @@ export interface GalleryItemCardProps {
   tags: ('Recent' | 'Featured' | 'Client Favorites')[];
   categoryLabel: string;
   cardStyle: string;
+  currentTheme?: 'normal' | 'mono' | 'light';
   isAuthorized: boolean;
+  priority?: boolean;
   onPreview: (item: GalleryItem) => void;
   onEdit: (item: GalleryItem) => void;
   onDelete: (item: GalleryItem) => void;
 }
+
+const formatDisplayDate = (dateStr?: string): string => {
+  if (!dateStr) return '';
+  const parsed = new Date(dateStr);
+  if (Number.isNaN(parsed.getTime())) return dateStr;
+  return parsed.toLocaleDateString('en-IN', {
+    day: 'numeric',
+    month: 'short',
+    year: 'numeric',
+  });
+};
 
 export const GalleryItemCard = React.memo<GalleryItemCardProps>(
   ({
@@ -21,102 +33,136 @@ export const GalleryItemCard = React.memo<GalleryItemCardProps>(
     tags,
     categoryLabel,
     cardStyle,
+    currentTheme = 'light',
     isAuthorized,
+    priority = false,
     onPreview,
     onEdit,
     onDelete,
   }) => {
+    const primaryTag = tags[0];
+    const shortCamera = item.cameraInfo
+      ? item.cameraInfo.split('•')[0].trim()
+      : 'Nikon Z Series';
+
+    const handleKeyDown = (e: React.KeyboardEvent<HTMLElement>) => {
+      if (e.key === 'Enter' || e.key === ' ') {
+        e.preventDefault();
+        onPreview(item);
+      }
+    };
+
     return (
-      <motion.div
-        key={item.id}
+      <article
+        role="button"
+        tabIndex={0}
         onClick={() => onPreview(item)}
-        variants={{
-          hidden: { opacity: 0, y: 20 },
-          visible: {
-            opacity: 1,
-            y: 0,
-            transition: { duration: 0.5, ease: [0.215, 0.61, 0.355, 1] },
-          },
-          show: {
-            opacity: 1,
-            y: 0,
-            transition: { duration: 0.5, ease: [0.215, 0.61, 0.355, 1] },
-          },
-        }}
-        whileHover={{
-          y: -6,
-          scale: 1.02,
-          transition: { type: 'spring', stiffness: 400, damping: 22 },
-        }}
-        className={`group rounded-2xl overflow-hidden border ${cardStyle} flex flex-col justify-between aspect-square relative cursor-pointer shadow-sm hover:shadow-lg hover:border-[#FF5500]/30 transition-all duration-300`}
+        onKeyDown={handleKeyDown}
+        aria-label={`View ${item.title} in full screen`}
+        className={`gallery-card-opt group relative rounded-2xl overflow-hidden border ${cardStyle} flex flex-col cursor-pointer select-none transition-all duration-200 ease-out hover:-translate-y-1 hover:shadow-xl hover:border-[#FF5500]/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF5500] focus-visible:ring-offset-2 ${
+          currentTheme === 'light'
+            ? 'focus-visible:ring-offset-white'
+            : 'focus-visible:ring-offset-zinc-950'
+        }`}
       >
-        {isAuthorized && (
+        {/* Media Frame (4:3 matches landscape wedding & event photography with balanced framing on all screens) */}
+        <div className="relative w-full aspect-[4/3] overflow-hidden bg-zinc-900/10 dark:bg-zinc-900">
+          <LazyImage
+            src={item.imageUrl}
+            alt={item.altText || item.title}
+            priority={priority}
+            isThumbnail={true}
+            targetWidth={640}
+            className="w-full h-full object-cover object-center transition-transform duration-500 ease-out group-hover:scale-[1.04]"
+          />
+
+          {/* Subtle top-bottom hover affordance scrim */}
           <div
-            className="absolute top-3 right-3 z-20 flex gap-1 sm:gap-1.5"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <button
-              type="button"
-              onClick={() => onEdit(item)}
-              className="bg-indigo-600 hover:bg-indigo-700 text-white font-extrabold uppercase text-[7px] sm:text-[10px] tracking-wider px-1.5 py-0.5 rounded shadow flex items-center gap-0.5 sm:gap-1 cursor-pointer"
-            >
-              <Sliders size={8} /> Edit
-            </button>
-            <button
-              type="button"
-              onClick={() => onDelete(item)}
-              className="bg-rose-600 hover:bg-rose-700 text-white font-extrabold uppercase text-[7px] sm:text-[10px] tracking-wider px-1.5 py-0.5 rounded shadow flex items-center gap-0.5 sm:gap-1 cursor-pointer"
-            >
-              <Trash2 size={8} /> Del
-            </button>
-          </div>
-        )}
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/65 via-black/10 to-black/20 opacity-75 group-hover:opacity-90 transition-opacity duration-200"
+          />
 
-        {/* Automatic Collection Tags Badge */}
-        <div className="absolute top-2 left-2 sm:top-3 sm:left-3 z-10 flex flex-wrap gap-1 pointer-events-none">
-          {tags.map((tag) => (
-            <span
-              key={tag}
-              className={`text-[6.5px] sm:text-[9px] uppercase font-mono font-extrabold tracking-wider px-1.5 sm:px-2 py-0.5 rounded backdrop-blur-md shadow-md border flex items-center gap-0.5 sm:gap-1 ${
-                tag === 'Recent'
-                  ? 'bg-emerald-950/80 text-emerald-300 border-emerald-500/30'
-                  : tag === 'Featured'
-                  ? 'bg-amber-950/80 text-amber-300 border-amber-500/30'
-                  : 'bg-pink-950/80 text-pink-300 border-pink-500/30'
-              }`}
-            >
-              {tag === 'Recent' && <span className="text-[6.5px] sm:text-[9px]">🆕</span>}
-              {tag === 'Featured' && <span className="text-[6.5px] sm:text-[9px]">⭐</span>}
-              {tag === 'Client Favorites' && <span className="text-[6.5px] sm:text-[9px]">❤️</span>}
-              {tag}
+          {/* Subtle collection indicator (single crisp label when present, no cluttered badge stacks) */}
+          {primaryTag && (
+            <span className="pointer-events-none absolute top-3 left-3 z-10 px-2.5 py-1 rounded-md text-[10px] font-semibold tracking-wide bg-black/65 text-white backdrop-blur-sm">
+              {primaryTag}
             </span>
-          ))}
+          )}
+
+          {/* Admin Quick Controls */}
+          {isAuthorized && (
+            <div
+              className="absolute top-2.5 right-2.5 z-20 flex items-center gap-1.5"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <button
+                type="button"
+                onClick={() => onEdit(item)}
+                className="bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-[10px] tracking-wide px-2.5 py-1.5 rounded-lg shadow-md flex items-center gap-1 cursor-pointer transition-colors"
+                aria-label={`Edit ${item.title}`}
+              >
+                <Sliders size={11} />
+                <span>Edit</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => onDelete(item)}
+                className="bg-rose-600 hover:bg-rose-700 text-white font-bold text-[10px] tracking-wide px-2.5 py-1.5 rounded-lg shadow-md flex items-center gap-1 cursor-pointer transition-colors"
+                aria-label={`Delete ${item.title}`}
+              >
+                <Trash2 size={11} />
+                <span>Del</span>
+              </button>
+            </div>
+          )}
+
+          {/* Expand affordance on hover (desktop) */}
+          {!isAuthorized && (
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute top-3 right-3 z-10 w-8 h-8 rounded-full bg-black/55 text-white flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity duration-200 backdrop-blur-sm"
+            >
+              <Expand size={14} />
+            </div>
+          )}
+
+          {/* Clean bottom title overlay directly inside the photo scrim for strong editorial presence */}
+          <div className="pointer-events-none absolute inset-x-0 bottom-0 z-10 p-3.5 sm:p-4">
+            <div className="flex items-center gap-1.5 text-[11px] font-medium text-amber-300/95 mb-1">
+              <span className="truncate">{categoryLabel}</span>
+              {item.date && (
+                <>
+                  <span aria-hidden="true" className="text-white/50">·</span>
+                  <span className="text-white/80 whitespace-nowrap tabular-nums">
+                    {formatDisplayDate(item.date)}
+                  </span>
+                </>
+              )}
+            </div>
+            <h3 className="text-sm sm:text-[15px] font-bold text-white leading-snug line-clamp-2 drop-shadow-xs">
+              {item.title}
+            </h3>
+          </div>
         </div>
 
-        <LazyImage
-          src={item.imageUrl}
-          alt={item.altText}
-          className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500 ease-out"
-          placeholderClassName="absolute inset-0 z-0"
-        />
-        <div className="absolute inset-0 bg-gradient-to-t from-black/95 via-black/40 to-transparent p-2.5 sm:p-4 flex flex-col justify-end">
-          <span className="text-[8px] sm:text-[10px] uppercase font-mono font-bold text-[#FF5500]">
-            {categoryLabel.toUpperCase()}
+        {/* Clean Unboxed Footer Metadata Strip (always legible, never clips or overlaps) */}
+        <div
+          className={`px-3.5 py-2.5 sm:px-4 sm:py-3 flex items-center justify-between gap-2 text-xs border-t ${
+            currentTheme === 'light'
+              ? 'bg-white border-slate-100 text-slate-600'
+              : currentTheme === 'mono'
+                ? 'bg-zinc-950 border-zinc-800/80 text-zinc-400'
+                : 'bg-zinc-950/80 border-white/5 text-slate-400'
+          }`}
+        >
+          <span className="truncate font-mono text-[11px]" title={item.cameraInfo}>
+            {shortCamera}
           </span>
-          <h3 className="text-[10.5px] sm:text-sm font-black text-white mt-0.5 sm:mt-1 leading-tight line-clamp-1">
-            {item.title}
-          </h3>
-          <div className="flex justify-between items-center text-[8.5px] sm:text-[10px] text-slate-500 pt-1.5 sm:pt-2 border-t border-white/5 mt-1.5 sm:mt-2">
-            <span className="truncate">🗓️ {item.date}</span>
-            <span
-              className="font-mono text-[7px] sm:text-[9px] uppercase text-zinc-400 bg-white/5 px-1.5 sm:px-2 py-0.5 rounded truncate max-w-[50px] sm:max-w-none"
-              title={item.cameraInfo}
-            >
-              {item.cameraInfo || 'Nikon'}
-            </span>
-          </div>
+          <span className="text-[11px] font-semibold text-[#FF5500] whitespace-nowrap shrink-0 group-hover:underline">
+            Inspect
+          </span>
         </div>
-      </motion.div>
+      </article>
     );
   }
 );

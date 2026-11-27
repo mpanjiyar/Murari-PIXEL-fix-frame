@@ -71,7 +71,7 @@ export const DISPATCH_NODES: {
     coords: [26.1445, 91.7362],
     type: 'central_hub',
     eta: '15-25 Mins',
-    desc: 'Pixel Fix & Pixel Frame Central Headquarters. Immediate doorstep technician departure.',
+    desc: 'TechVanta & Pixel Frame Central Headquarters. Immediate doorstep technician departure.',
     badge: 'HQ Base',
   },
   {

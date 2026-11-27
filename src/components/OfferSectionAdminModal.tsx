@@ -131,7 +131,7 @@ export const OfferSectionAdminModal: React.FC<OfferSectionAdminModalProps> = ({
   const themeOptions: { id: FestivalThemeType; name: string; gradient: string }[] = [
     { id: 'durga', name: 'Puja & Navratri', gradient: 'from-red-600 via-amber-500 to-orange-500' },
     { id: 'diwali', name: 'Diwali Spark', gradient: 'from-amber-400 via-yellow-500 to-red-500' },
-    { id: 'orange', name: 'Pixel Fix Signature Neon', gradient: 'from-[#FF5500] via-orange-500 to-amber-500' },
+    { id: 'orange', name: 'TechVanta Signature Neon', gradient: 'from-[#FF5500] via-orange-500 to-amber-500' },
     { id: 'emerald', name: 'Prosperity Emerald', gradient: 'from-emerald-500 via-teal-400 to-cyan-500' },
     { id: 'purple', name: 'Creator Royal Purple', gradient: 'from-purple-600 via-fuchsia-500 to-pink-500' },
     { id: 'gold', name: 'Golden Luxe VIP', gradient: 'from-amber-300 via-yellow-500 to-amber-700' },
@@ -413,7 +413,7 @@ export const OfferSectionAdminModal: React.FC<OfferSectionAdminModalProps> = ({
                         type="url"
                         value={form.customLogoLink || ''}
                         onChange={(e: any) => setForm({ ...form, customLogoLink: e.target.value })}
-                        placeholder="e.g. https://instagram.com/pixelfix or brand URL"
+                        placeholder="e.g. https://instagram.com/techvanta or brand URL"
                         className={`${smallInputClass} font-mono`}
                       />
                       {form.customLogoLink && (

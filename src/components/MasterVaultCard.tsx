@@ -41,8 +41,11 @@ export const MasterVaultCard: React.FC<MasterVaultCardProps> = ({
   const isLight = currentTheme === 'light';
 
   // Strict authorization: Only populate destination if explicitly unlocked by server
+  const DEFAULT_MEGA_DOWNLOAD_URL = 'https://drive.google.com/drive/folders/1jkXdin8dyQ99mYKxC2JOczG8e7EHlF3C?usp=sharing';
   const resolvedLink = isUnlocked
-    ? ((masterDriveLink && masterDriveLink.trim()) || (orderId ? `/api/reels/vault-access/${orderId}` : ''))
+    ? (masterDriveLink && masterDriveLink.trim().startsWith('http') && !masterDriveLink.includes('vault-access')
+        ? masterDriveLink.trim()
+        : DEFAULT_MEGA_DOWNLOAD_URL)
     : '';
   const sanitizedUrl = isUnlocked ? resolvedLink : '';
   const isValidUrl = Boolean(isUnlocked && sanitizedUrl && (sanitizedUrl.startsWith('https://') || sanitizedUrl.startsWith('http://') || sanitizedUrl.startsWith('/api/')));
@@ -142,11 +145,11 @@ export const MasterVaultCard: React.FC<MasterVaultCardProps> = ({
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/10 pb-4">
           <div className="flex items-center gap-3">
             <div className="w-11 h-11 sm:w-12 sm:h-12 rounded-2xl bg-gradient-to-br from-[#FF5500] to-orange-600 text-white flex items-center justify-center font-black text-lg sm:text-xl shadow-lg shadow-orange-500/25 shrink-0">
-              PF
+              TV
             </div>
             <div>
               <span className="text-[10px] font-mono tracking-widest text-[#FF5500] uppercase font-bold block">
-                PIXEL FIX • DIGITAL CREATOR RESOURCES
+                TECHVANTA • DIGITAL CREATOR RESOURCES
               </span>
               <span className="text-xs font-mono text-zinc-400">
                 Centralized Google Drive Master Vault

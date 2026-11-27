@@ -5,7 +5,7 @@
     "description": "Standard operating procedure for hardware diagnostics, RAM testing, thermal throttling inspection, and blue screen troubleshooting.",
     "category": "Repair Notes",
     "fileType": "text",
-    "content": "# Pixel Fix — Diagnostic Standard Operating Procedure\n\n1. Hardware Initial Inspection\n- Inspect power supply rails (12V, 5V, 3.3V) with digital multimeter.\n- Reseat memory modules (RAM) in alternating DIMM slots (A2/B2).\n- Clean thermal compound on CPU/GPU and reapply high-performance paste.\n\n2. Software & Storage Diagnostics\n- Boot into WinPE live diagnostic USB.\n- Run SMART health test for NVMe SSD and SATA drives.\n- Run MemTest86 for 4 passes to ensure zero memory errors.\n\n3. Clean OS Installation Steps\n- Verify UEFI Secure Boot status.\n- Load manufacturer chipset and graphics drivers.\n- Install licensed productivity software suites.",
+    "content": "# TechVanta — Diagnostic Standard Operating Procedure\n\n1. Hardware Initial Inspection\n- Inspect power supply rails (12V, 5V, 3.3V) with digital multimeter.\n- Reseat memory modules (RAM) in alternating DIMM slots (A2/B2).\n- Clean thermal compound on CPU/GPU and reapply high-performance paste.\n\n2. Software & Storage Diagnostics\n- Boot into WinPE live diagnostic USB.\n- Run SMART health test for NVMe SSD and SATA drives.\n- Run MemTest86 for 4 passes to ensure zero memory errors.\n\n3. Clean OS Installation Steps\n- Verify UEFI Secure Boot status.\n- Load manufacturer chipset and graphics drivers.\n- Install licensed productivity software suites.",
     "links": [
       {
         "title": "Official MemTest86 Diagnostic USB Tool",
@@ -13,8 +13,8 @@
         "status": "valid"
       },
       {
-        "title": "Pixel Fix Essential Driver Repository (Google Drive)",
-        "url": "https://drive.google.com/drive/folders/1PixelFixDriverRepo",
+        "title": "TechVanta Essential Driver Repository (Google Drive)",
+        "url": "https://drive.google.com/drive/folders/1TechVantaDriverRepo",
         "status": "valid"
       }
     ],
@@ -33,7 +33,7 @@
     "links": [
       {
         "title": "Google Drive Master Technician Backup",
-        "url": "https://drive.google.com/drive/folders/1PixelFixTechnicianTools",
+        "url": "https://drive.google.com/drive/folders/1TechVantaTechnicianTools",
         "status": "valid"
       },
       {

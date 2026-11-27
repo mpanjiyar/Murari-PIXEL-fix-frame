@@ -377,7 +377,7 @@ export const AdminVaultManager: React.FC<AdminVaultManagerProps> = ({
               <Lock size={16} />
             </span>
             <h2 className="text-lg font-black text-white uppercase tracking-wider font-mono">
-              Pixel Fix Vault Master Control Desk
+              TechVanta Vault Master Control Desk
             </h2>
           </div>
           <p className="text-xs text-slate-400">

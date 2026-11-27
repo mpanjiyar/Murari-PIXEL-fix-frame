@@ -307,7 +307,7 @@ export const BookingAppointmentSection: React.FC<BookingAppointmentSectionProps>
 
     const serviceTitle =
       serviceType === 'pixelfix'
-        ? 'Pixel Fix Doorstep Computer Support'
+        ? 'TechVanta Doorstep Computer Support'
         : 'Pixel Frame Photography';
 
     const targetPhone = serviceType === 'pixelfix' ? contactPhoneIt : contactPhonePhotos;
@@ -324,7 +324,7 @@ export const BookingAppointmentSection: React.FC<BookingAppointmentSectionProps>
       `💰 *Estimated Estimate:* ₹${estimatedPrice}\n` +
       `📝 *Notes:* ${customerNotes.trim() || 'None'}\n` +
       `--------------------------------\n` +
-      `_Sent from Pixel Fix & Frame Official Booking Portal_`;
+      `_Sent from TechVanta & Pixel Frame Official Booking Portal_`;
 
     const cleanPhone = targetPhone.replace(/\D/g, '');
     const url = `https://wa.me/91${cleanPhone.slice(-10)}?text=${encodeURIComponent(message)}`;
@@ -544,7 +544,7 @@ export const BookingAppointmentSection: React.FC<BookingAppointmentSectionProps>
                 <div className="space-y-1 flex-1 min-w-0">
                   <div className="flex items-center justify-between gap-1">
                     <span className={`text-sm font-black uppercase truncate ${isLight ? 'text-slate-900' : 'text-white'}`}>
-                      Pixel Fix IT Support
+                      TechVanta IT Support
                     </span>
                     {serviceType === 'pixelfix' && (
                       <CheckCircle2 size={16} className="text-[#FF5500] shrink-0" />
@@ -1134,7 +1134,7 @@ export const BookingAppointmentSection: React.FC<BookingAppointmentSectionProps>
               <div className={`p-3 rounded-xl border ${isLight ? 'bg-white border-amber-200' : 'bg-black/50 border-white/10'}`}>
                 <span className="text-[10px] text-zinc-400 block uppercase">Selected Service</span>
                 <span className={`font-bold block mt-0.5 truncate ${isLight ? 'text-slate-900' : 'text-white'}`}>
-                  {serviceType === 'pixelfix' ? 'Pixel Fix IT Support' : 'Pixel Frame Photography'}
+                  {serviceType === 'pixelfix' ? 'TechVanta IT Support' : 'Pixel Frame Photography'}
                 </span>
               </div>
 

@@ -111,6 +111,12 @@ import {
 import { GalleryItem, ContactMessage, NotificationLog, AffiliateLink, SocialLink, SoftwareLicense } from './types';
 import { LicenseProductCardVisual } from './components/LicenseProductCardVisual';
 import { GalleryItemCard } from './components/GalleryItemCard';
+import {
+  LOCAL_GALLERY_ASSETS,
+  normalizeGalleryItems,
+  resolveGalleryImageUrl,
+  getImageFallbackChain,
+} from './utils/galleryImageResolver';
 import { SoftwareLicenseCard } from './components/SoftwareLicenseCard';
 import { VirtualPartnerDealsGrid, PartnerDealItem } from './components/VirtualPartnerDealsGrid';
 import { getCategoryBadgeLabel } from './components/PartnerDealCard';
@@ -131,6 +137,7 @@ import { ReelsPackModal } from './components/ReelsPackModal';
 import { StandaloneReelsOfferPage } from './components/StandaloneReelsOfferPage';
 import { BookingAppointmentSection } from './components/BookingAppointmentSection';
 import { AdminCornerTrigger } from './components/AdminCornerTrigger';
+import { PixelFixFaq } from './components/PixelFixFaq';
 
 // Dynamic code-split lazy loaded components to keep initial bundle ultra-fast & lightweight
 const CoverageMap = React.lazy(() => import('./components/CoverageMap'));
@@ -446,28 +453,7 @@ const themeStyles: Record<'normal' | 'mono' | 'light', ThemeStyle> = {
 };
 
 const toDirectDriveUrl = (url: string): string => {
-  if (!url) return url;
-  if (url.includes('drive.google.com/file/d/')) {
-    const parts = url.split('/file/d/');
-    if (parts[1]) {
-      const fileId = parts[1].split('/')[0].split('?')[0];
-      return `https://lh3.googleusercontent.com/d/${fileId}`;
-    }
-  }
-  if (url.includes('drive.google.com/open?id=')) {
-    const parts = url.split('?id=');
-    if (parts[1]) {
-      const fileId = parts[1].split('&')[0];
-      return `https://lh3.googleusercontent.com/d/${fileId}`;
-    }
-  }
-  if (url.includes('drive.google.com/uc?')) {
-    const match = url.match(/[?&]id=([^&]+)/);
-    if (match && match[1]) {
-      return `https://lh3.googleusercontent.com/d/${match[1]}`;
-    }
-  }
-  return url;
+  return resolveGalleryImageUrl(url);
 };
 
 const getCategoryLabel = (category: string): string => {
@@ -489,6 +475,44 @@ const getCategoryLabel = (category: string): string => {
   };
   return map[category] || category;
 };
+
+const rebrandBrandText = (text: string): string => {
+  if (!text || typeof text !== 'string') return text;
+  return text
+    .replace(/PIXEL\s*FIX/g, 'TECHVANTA')
+    .replace(/Pixel\s*Fix/g, 'TechVanta')
+    .replace(/PixelFix/g, 'TechVanta')
+    .replace(/pixelfix\.in/gi, 'techvanta.in')
+    .replace(/pixel\s*fix/gi, 'TechVanta');
+};
+
+const rebrandReviews = (list: any[]): any[] =>
+  list.map((item) =>
+    item && typeof item === 'object'
+      ? {
+          ...item,
+          text: typeof item.text === 'string' ? rebrandBrandText(item.text) : item.text,
+          comment: typeof item.comment === 'string' ? rebrandBrandText(item.comment) : item.comment,
+          role: typeof item.role === 'string' ? rebrandBrandText(item.role) : item.role,
+          service: typeof item.service === 'string' ? rebrandBrandText(item.service) : item.service,
+        }
+      : item
+  );
+
+const rebrandServices = (list: any[]): any[] =>
+  list.map((srv) =>
+    srv && typeof srv === 'object'
+      ? {
+          ...srv,
+          title: typeof srv.title === 'string' ? rebrandBrandText(srv.title) : srv.title,
+          description: typeof srv.description === 'string' ? rebrandBrandText(srv.description) : srv.description,
+          proTip: typeof srv.proTip === 'string' ? rebrandBrandText(srv.proTip) : srv.proTip,
+          features: Array.isArray(srv.features)
+            ? srv.features.map((f: any) => (typeof f === 'string' ? rebrandBrandText(f) : f))
+            : srv.features,
+        }
+      : srv
+  );
 
 const slideVariants = {
   enter: (direction: number) => ({
@@ -756,20 +780,21 @@ export default function App() {
   }, [activeTab]);
 
   // Client dynamic visual database (uploaded by client / managed inside dashboard)
-  const [isGalleryLoading, setIsGalleryLoading] = useState(true);
+  const [isGalleryLoading, setIsGalleryLoading] = useState(false);
   const [galleryItems, setGalleryItems] = useState<GalleryItem[]>(() => {
     const saved = localStorage.getItem('mp_gallery_items');
     if (saved) {
       try {
         const parsed = JSON.parse(saved);
-        // Clean reset if they have old Unsplash images, if the order has changed, or if length doesn't match our new high-end 16 items
-        const hasUnsplash = parsed.some((p: any) => p.imageUrl && p.imageUrl.includes('unsplash.com'));
-        const firstIsTarget = parsed[0]?.imageUrl && parsed[0].imageUrl.includes('10-HoXkMa_X3axop53ogpiPEyDv_w3Nbn');
-        const hasOldCategories = parsed.some((p: any) => (p.id === 'g11' && p.category !== 'bridal_portraits') || (p.id === 'g5' && p.category !== 'corporate') || (p.id === 'g6' && p.category === 'wedding'));
-        if (hasUnsplash || parsed.length !== 16 || !firstIsTarget || hasOldCategories) {
+        if (!Array.isArray(parsed) || parsed.length === 0) {
           return INITIAL_GALLERY_ITEMS;
         }
-        return parsed;
+        const hasUnsplash = parsed.some((p: any) => p.imageUrl && p.imageUrl.includes('unsplash.com'));
+        const hasOldCategories = parsed.some((p: any) => (p.id === 'g11' && p.category !== 'bridal_portraits') || (p.id === 'g5' && p.category !== 'corporate') || (p.id === 'g6' && p.category === 'wedding'));
+        if (hasUnsplash || hasOldCategories) {
+          return INITIAL_GALLERY_ITEMS;
+        }
+        return normalizeGalleryItems(parsed);
       } catch (e) { return INITIAL_GALLERY_ITEMS; }
     }
     return INITIAL_GALLERY_ITEMS;
@@ -910,7 +935,7 @@ export default function App() {
   const [pixelFixReviews, setPixelFixReviews] = useState<any[]>(() => {
     const saved = localStorage.getItem('mp_pixelfix_reviews_custom');
     if (saved) {
-      try { return JSON.parse(saved); } catch (e) { return INITIAL_PIXELFIX_REVIEWS; }
+      try { return rebrandReviews(JSON.parse(saved)); } catch (e) { return INITIAL_PIXELFIX_REVIEWS; }
     }
     return INITIAL_PIXELFIX_REVIEWS;
   });
@@ -918,11 +943,14 @@ export default function App() {
   const [activeDetailService, setActiveDetailService] = useState<any | null>(null);
 
   const [heroHeadline, setHeroHeadline] = useState<string>(() => {
-    return localStorage.getItem('mp_hero_headline') || 'Empowering Your Tech. Framing Your Memories.';
+    return rebrandBrandText(localStorage.getItem('mp_hero_headline') || 'Empowering Your Tech. Framing Your Memories.');
   });
 
   const [heroSubheadline, setHeroSubheadline] = useState<string>(() => {
-    return localStorage.getItem('mp_hero_subheadline') || "Hi, I'm Murari Panjiyar. Guwahati's dual solution specialist. Through Pixel Fix, I deliver professional, certified home-visit IT diagnostic and operating setups. Through Pixel Frame, I provide premium visual storytelling for weddings, corporate milestones, and private celebrations.";
+    return rebrandBrandText(
+      localStorage.getItem('mp_hero_subheadline') ||
+        "Hi, I'm Murari Panjiyar. Guwahati's dual solution specialist. Through TechVanta, I deliver professional, certified home-visit IT diagnostic and operating setups. Through Pixel Frame, I provide premium visual storytelling for weddings, corporate milestones, and private celebrations."
+    );
   });
 
   const [profilePhotoUrl, setProfilePhotoUrl] = useState<string>(() => {
@@ -946,16 +974,19 @@ export default function App() {
   }, [profilePhotoUrl]);
 
   const [bioHeadline, setBioHeadline] = useState<string>(() => {
-    return localStorage.getItem('mp_bio_headline') || 'THE CREATIVE LOGIC OF A DUAL ARTIST';
+    return rebrandBrandText(localStorage.getItem('mp_bio_headline') || 'THE CREATIVE LOGIC OF A DUAL ARTIST');
   });
 
   const [bioText, setBioText] = useState<string>(() => {
-    return localStorage.getItem('mp_bio_text') || '"Through my dual business structures, I aim to offer seamless tech support that keeps your home-office or corporate workstation running smoothly on-demand via Pixel Fix, alongside stunning cinematography from Pixel Frame that helps you cherish life\'s biggest milestones forever."';
+    return rebrandBrandText(
+      localStorage.getItem('mp_bio_text') ||
+        '"Through my dual business structures, I aim to offer seamless tech support that keeps your home-office or corporate workstation running smoothly on-demand via TechVanta, alongside stunning cinematography from Pixel Frame that helps you cherish life\'s biggest milestones forever."'
+    );
   });
 
   // Dynamic Site Customization States (Firebase & Live Admin Sync)
   const [logoText, setLogoText] = useState<string>('MURARI PANJIYAR');
-  const [logoSubtext, setLogoSubtext] = useState<string>('Pixel Fix & Pixel Frame');
+  const [logoSubtext, setLogoSubtext] = useState<string>('TechVanta & Pixel Frame');
   const [logoUrl, setLogoUrl] = useState<string>('');
   const [faviconUrl, setFaviconUrl] = useState<string>('');
   const [bannerText, setBannerText] = useState<string>('🚨 Guwahati local area doorstep dispatcher • Booking & Live Quote Estimator Engine Active 📱');
@@ -1518,17 +1549,17 @@ export default function App() {
     const unsubSite = onSnapshot(doc(db, 'site_config', 'homepage'), async (docSnap) => {
       if (docSnap.exists()) {
         const data = docSnap.data();
-        if (data.heroHeadline) setHeroHeadline(data.heroHeadline);
-        if (data.heroSubheadline) setHeroSubheadline(data.heroSubheadline);
+        if (data.heroHeadline) setHeroHeadline(rebrandBrandText(data.heroHeadline));
+        if (data.heroSubheadline) setHeroSubheadline(rebrandBrandText(data.heroSubheadline));
         if (data.profilePhotoUrl) setProfilePhotoUrl(data.profilePhotoUrl);
-        if (data.bioHeadline) setBioHeadline(data.bioHeadline);
-        if (data.bioText) setBioText(data.bioText);
-        if (data.logoText) setLogoText(data.logoText);
-        if (data.logoSubtext) setLogoSubtext(data.logoSubtext);
+        if (data.bioHeadline) setBioHeadline(rebrandBrandText(data.bioHeadline));
+        if (data.bioText) setBioText(rebrandBrandText(data.bioText));
+        if (data.logoText) setLogoText(rebrandBrandText(data.logoText));
+        if (data.logoSubtext) setLogoSubtext(rebrandBrandText(data.logoSubtext));
         if (data.logoUrl !== undefined) setLogoUrl(data.logoUrl);
         if (data.faviconUrl !== undefined) setFaviconUrl(data.faviconUrl);
-        if (data.bannerText !== undefined) setBannerText(data.bannerText);
-        if (data.exploreButtonText) setExploreButtonText(data.exploreButtonText);
+        if (data.bannerText !== undefined) setBannerText(rebrandBrandText(data.bannerText));
+        if (data.exploreButtonText) setExploreButtonText(rebrandBrandText(data.exploreButtonText));
         if (data.exploreButtonLink) setExploreButtonLink(data.exploreButtonLink);
         if (data.contactPhoneIt) setContactPhoneIt(data.contactPhoneIt);
         if (data.contactPhonePhotos) setContactPhonePhotos(data.contactPhonePhotos);
@@ -1536,7 +1567,7 @@ export default function App() {
         if (data.contactAddress) setContactAddress(data.contactAddress);
 
         // Nested lists
-        if (data.itServices && Array.isArray(data.itServices)) setItServices(data.itServices);
+        if (data.itServices && Array.isArray(data.itServices)) setItServices(rebrandServices(data.itServices));
         if (data.photoServices && Array.isArray(data.photoServices)) setPhotoServices(data.photoServices);
 
         // Self-Healing Migration: Check if any large lists are still inside the monolithic document.
@@ -1659,8 +1690,8 @@ export default function App() {
     const unsubGallery = onSnapshot(doc(db, 'site_config', 'gallery_items'), (docSnap) => {
       if (docSnap.exists()) {
         const data = docSnap.data();
-        if (data.galleryItems && Array.isArray(data.galleryItems)) {
-          setGalleryItems(data.galleryItems);
+        if (data.galleryItems && Array.isArray(data.galleryItems) && data.galleryItems.length > 0) {
+          setGalleryItems(normalizeGalleryItems(data.galleryItems));
         }
       }
       setIsGalleryLoading(false);
@@ -1684,11 +1715,11 @@ export default function App() {
       if (docSnap.exists()) {
         const data = docSnap.data();
         if (data.pixelFixReviews && Array.isArray(data.pixelFixReviews)) {
-          setPixelFixReviews(data.pixelFixReviews);
+          setPixelFixReviews(rebrandReviews(data.pixelFixReviews));
         }
       }
     }, (err) => {
-      console.error("Pixel fix reviews snap error: ", err);
+      console.error("TechVanta reviews snap error: ", err);
     });
 
     const unsubInstagram = onSnapshot(doc(db, 'site_config', 'instagram_posts'), (docSnap) => {
@@ -2741,12 +2772,12 @@ export default function App() {
       });
     });
 
-    // 5. PixelFix Reviews
+    // 5. TechVanta Reviews
     pixelFixReviews.forEach((r) => {
       images.push({
         id: `pixelfix_${r.id}`,
         title: `${r.name} Avatar`,
-        section: `Pixel Fix Customer Reviews (${r.role})`,
+        section: `TechVanta Customer Reviews (${r.role})`,
         url: r.avatar,
         type: 'review',
         originalItem: r
@@ -2863,23 +2894,16 @@ export default function App() {
 
   // Active picture preview modal
   const [previewImage, setPreviewImage] = useState<GalleryItem | null>(null);
-  const [modalImageAspectRatio, setModalImageAspectRatio] = useState<number | null>(null);
+  const [gallerySearchQuery, setGallerySearchQuery] = useState<string>('');
 
+  // Lock background page scroll cleanly while Lightbox is open
   useEffect(() => {
-    if (previewImage?.imageUrl) {
-      const img = new Image();
-      img.src = previewImage.imageUrl;
-      img.onload = () => {
-        if (img.naturalWidth && img.naturalHeight) {
-          setModalImageAspectRatio(img.naturalWidth / img.naturalHeight);
-        }
-      };
-      img.onerror = () => {
-        setModalImageAspectRatio(null);
-      };
-    } else {
-      setModalImageAspectRatio(null);
-    }
+    if (!previewImage) return;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    return () => {
+      document.body.style.overflow = prevOverflow;
+    };
   }, [previewImage]);
 
   const [previewMode, setPreviewMode] = useState<'finished' | 'comparison'>('finished');
@@ -3097,6 +3121,12 @@ export default function App() {
         return;
       }
 
+      if (hash === 'techvanta') {
+        setActiveTab('pixelfix');
+        setIsVaultOpen(false);
+        return;
+      }
+
       const validTabs = ['home', 'about', 'pixelfix', 'pixelframe', 'gallery', 'contact', 'affiliate', 'bios', 'packages', 'beep', 'smps', 'privacy', 'vault'];
       if (hash && validTabs.includes(hash)) {
         setActiveTab(hash as any);
@@ -3130,8 +3160,9 @@ export default function App() {
         }
       } else {
         const currentHash = window.location.hash.replace('#', '');
-        if (activeTab !== currentHash || window.location.pathname === '/admin' || window.location.pathname === '/vault') {
-          window.history.pushState(null, '', `/#${activeTab}`);
+        const urlHash = activeTab === 'pixelfix' ? 'techvanta' : activeTab;
+        if (urlHash !== currentHash || window.location.pathname === '/admin' || window.location.pathname === '/vault') {
+          window.history.pushState(null, '', `/#${urlHash}`);
         }
       }
       window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -3216,7 +3247,7 @@ export default function App() {
         mediaType: item.media_type === 'VIDEO' ? 'VIDEO' : 'IMAGE',
         likes: Math.floor(Math.random() * 200) + 150, // Simulated counts
         comments: Math.floor(Math.random() * 25) + 10, // Simulated counts
-        caption: item.caption || 'Captured with precision. ✨ #PixelFrame #PixelFix',
+        caption: item.caption || 'Captured with precision. ✨ #PixelFrame #TechVanta',
         permalink: item.permalink || 'https://instagram.com/mpanjiyar1',
         timestamp: item.timestamp
       }));
@@ -3837,7 +3868,7 @@ export default function App() {
   // Redirection formatters to direct WhatsApp calls
   const handleSendITQuoteWhatsApp = () => {
     const price = itPriceEstimate();
-    const textMessage = `Hi Murari (Pixel Fix),\n\nI just designed an estimate support request using your portfolio quote calculator! 💻\n\n- Number of devices: ${itDeviceCount}\n- OS genuine install: ${itNeedOS ? 'Yes' : 'No'}\n- MS Office Setup: ${itNeedOffice ? 'Yes' : 'No'}\n- SSD Upgrade labor: ${itSsdUpgrade ? 'Yes' : 'No'}\n- Speed priority: ${itServiceSpeed.toUpperCase()}\n\n*Estimated Total Proposal: ₹${price} onwards*\n\nMy name: ${bookingName || 'Prospective Client'}\nMy Contact Mobile: ${bookingPhone || 'N/A'}\nNotes: ${bookingNotes || 'Please contact me at doorstep.'}\n\nPlease verify your availability! Thanks.`;
+    const textMessage = `Hi Murari (TechVanta),\n\nI just designed an estimate support request using your portfolio quote calculator! 💻\n\n- Number of devices: ${itDeviceCount}\n- OS genuine install: ${itNeedOS ? 'Yes' : 'No'}\n- MS Office Setup: ${itNeedOffice ? 'Yes' : 'No'}\n- SSD Upgrade labor: ${itSsdUpgrade ? 'Yes' : 'No'}\n- Speed priority: ${itServiceSpeed.toUpperCase()}\n\n*Estimated Total Proposal: ₹${price} onwards*\n\nMy name: ${bookingName || 'Prospective Client'}\nMy Contact Mobile: ${bookingPhone || 'N/A'}\nNotes: ${bookingNotes || 'Please contact me at doorstep.'}\n\nPlease verify your availability! Thanks.`;
     
     // Log inquiry to dashboard database
     const newMsg: ContactMessage = {
@@ -3920,7 +3951,7 @@ export default function App() {
     }
     const ticketId = 'MP-' + (quoteType === 'pixelfix' ? 'FIX' : 'PHOTO') + '-' + Date.now().toString().slice(-5);
     const est = quoteType === 'pixelfix' ? itPriceEstimate() : photoPriceEstimate();
-    const serviceTitle = quoteType === 'pixelfix' ? 'Pixel Fix Doorstep Computer Support' : 'Pixel Frame Event Photography';
+    const serviceTitle = quoteType === 'pixelfix' ? 'TechVanta Doorstep Computer Support' : 'Pixel Frame Event Photography';
     
     const details = quoteType === 'pixelfix'
       ? `Devices: ${itDeviceCount} | Windows Setup: ${itNeedOS ? 'Yes' : 'No'} | MS Office: ${itNeedOffice ? 'Yes' : 'No'} | SSD Upgrade: ${itSsdUpgrade ? 'Yes' : 'No'} | Speed: ${itServiceSpeed}`
@@ -3958,7 +3989,7 @@ export default function App() {
     }
     const ticketId = 'MP-' + (quoteType === 'pixelfix' ? 'FIX' : 'PHOTO') + '-' + Date.now().toString().slice(-5);
     const est = quoteType === 'pixelfix' ? itPriceEstimate() : photoPriceEstimate();
-    const serviceTitle = quoteType === 'pixelfix' ? 'Pixel Fix Doorstep Computer Support' : 'Pixel Frame Photography';
+    const serviceTitle = quoteType === 'pixelfix' ? 'TechVanta Doorstep Computer Support' : 'Pixel Frame Photography';
     const number = quoteType === 'pixelfix' ? '918638875231' : '919864361940';
 
     const text = 
@@ -3972,7 +4003,7 @@ export default function App() {
       `💰 *Estimated Proposal:* ₹${est}\n` +
       `📝 *Notes / Symptoms:* ${bookingNotes || 'Standard consultation requested'}\n` +
       `--------------------------------\n` +
-      `_Sent via Pixel Fix & Frame Official Booking Portal_`;
+      `_Sent via TechVanta & Pixel Frame Official Booking Portal_`;
 
     const newMsg: ContactMessage = {
       id: ticketId,
@@ -4154,24 +4185,81 @@ export default function App() {
   // Style helper mapping state
   const s = themeStyles[currentTheme];
 
+  // Precompute collection tags & category counts once per galleryItems change (prevents O(N^2) work in render)
+  const galleryTagsMap = useMemo(() => {
+    const map = new Map<string, ('Recent' | 'Featured' | 'Client Favorites')[]>();
+    galleryItems.forEach((item) => {
+      map.set(item.id, getGalleryItemTags(item, galleryItems));
+    });
+    return map;
+  }, [galleryItems]);
+
+  const galleryCategoryCounts = useMemo(() => {
+    const counts: Record<string, number> = { all: galleryItems.length };
+    galleryItems.forEach((item) => {
+      counts[item.category] = (counts[item.category] || 0) + 1;
+    });
+    return counts;
+  }, [galleryItems]);
+
   const filteredItems = useMemo(() => {
     let items = galleryItems;
-    
-    // Filter by type if not 'all'
+
+    // Filter by category if not 'all'
     if (activeGalleryFilter !== 'all') {
-      items = items.filter(p => p.category === activeGalleryFilter);
+      items = items.filter((p) => p.category === activeGalleryFilter);
     }
-    
-    // Filter by tag if not 'all'
+
+    // Filter by collection tag if not 'all'
     if (activeGalleryTagFilter !== 'all') {
-      items = items.filter(p => {
-        const tags = getGalleryItemTags(p, galleryItems);
+      items = items.filter((p) => {
+        const tags = galleryTagsMap.get(p.id) || [];
         return tags.includes(activeGalleryTagFilter);
       });
     }
-    
+
+    // Filter by search query if present
+    const q = gallerySearchQuery.trim().toLowerCase();
+    if (q) {
+      items = items.filter((p) => {
+        const title = (p.title || '').toLowerCase();
+        const cat = getCategoryLabel(p.category).toLowerCase();
+        const cam = (p.cameraInfo || '').toLowerCase();
+        return title.includes(q) || cat.includes(q) || cam.includes(q);
+      });
+    }
+
     return items;
-  }, [galleryItems, activeGalleryFilter, activeGalleryTagFilter]);
+  }, [galleryItems, galleryTagsMap, activeGalleryFilter, activeGalleryTagFilter, gallerySearchQuery]);
+
+  // Stable memoized callbacks for GalleryItemCard so React.memo prevents wasted re-renders
+  const handlePreviewGalleryItem = useCallback((previewTarget: GalleryItem) => {
+    setPreviewImage(previewTarget);
+  }, []);
+
+  const handleEditGalleryItem = useCallback((editTarget: GalleryItem) => {
+    setEditingItem({
+      type: 'gallery_item',
+      id: editTarget.id,
+      data: { ...editTarget },
+    });
+  }, []);
+
+  const handleDeleteGalleryCardItem = useCallback(
+    async (deleteTarget: GalleryItem) => {
+      if (confirm('Delete this gallery item?')) {
+        const updated = galleryItems.filter((g) => g.id !== deleteTarget.id);
+        setGalleryItems(updated);
+        try {
+          await updateSiteConfig({ galleryItems: updated });
+          triggerToast('Portfolio image successfully deleted.', 'info');
+        } catch (err) {
+          console.error('Failed to delete gallery item:', err);
+        }
+      }
+    },
+    [galleryItems]
+  );
 
   // Swipe & keyboard navigation helpers for the image preview modal
   const [navigationDirection, setNavigationDirection] = useState<number>(0);
@@ -4187,19 +4275,38 @@ export default function App() {
   const hasPrevPreview = previewImageIndex > 0;
   const hasNextPreview = previewImageIndex >= 0 && previewImageIndex < filteredItems.length - 1;
 
-  const navigatePrevPreview = () => {
-    if (hasPrevPreview) {
+  const navigatePrevPreview = useCallback(() => {
+    if (previewImageIndex > 0) {
       setNavigationDirection(-1);
       setPreviewImage(filteredItems[previewImageIndex - 1]);
     }
-  };
+  }, [previewImageIndex, filteredItems]);
 
-  const navigateNextPreview = () => {
-    if (hasNextPreview) {
+  const navigateNextPreview = useCallback(() => {
+    if (previewImageIndex >= 0 && previewImageIndex < filteredItems.length - 1) {
       setNavigationDirection(1);
       setPreviewImage(filteredItems[previewImageIndex + 1]);
     }
-  };
+  }, [previewImageIndex, filteredItems]);
+
+  // Preload adjacent lightbox images at optimized CDN size for instant next/prev navigation
+  useEffect(() => {
+    if (!previewImage || previewImageIndex === -1) return;
+    const neighbors = [
+      filteredItems[previewImageIndex - 1],
+      filteredItems[previewImageIndex + 1],
+    ].filter(Boolean);
+
+    neighbors.forEach((item) => {
+      const chain = getImageFallbackChain(item.imageUrl, 1400);
+      if (chain[0]) {
+        const preload = new Image();
+        preload.referrerPolicy = 'no-referrer';
+        preload.decoding = 'async';
+        preload.src = chain[0];
+      }
+    });
+  }, [previewImage, previewImageIndex, filteredItems]);
 
   useEffect(() => {
     if (!previewImage) {
@@ -4220,7 +4327,7 @@ export default function App() {
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [previewImage, previewImageIndex, filteredItems]);
+  }, [previewImage, navigatePrevPreview, navigateNextPreview]);
 
   const handleTouchStart = (e: React.TouchEvent) => {
     swipeStartX.current = e.touches[0].clientX;
@@ -4661,7 +4768,7 @@ export default function App() {
             } backdrop-blur-md`}>
               {[
                 { id: 'home', label: 'Home' },
-                { id: 'pixelfix', label: 'Pixel Fix' },
+                { id: 'pixelfix', label: 'TechVanta' },
                 { id: 'pixelframe', label: 'Pixel Frame' },
                 { id: 'gallery', label: 'Gallery' },
                 { id: 'affiliate', label: 'Partner Deals' },
@@ -4884,7 +4991,7 @@ export default function App() {
               >
                 {[
                   { id: 'home', label: 'Home', icon: Home },
-                  { id: 'pixelfix', label: 'Pixel Fix', icon: Sliders },
+                  { id: 'pixelfix', label: 'TechVanta', icon: Sliders },
                   { id: 'pixelframe', label: 'Pixel Frame', icon: Camera },
                   { id: 'gallery', label: 'Gallery', icon: FolderOpen },
                   { id: 'affiliate', label: 'Partner Deals', icon: ShoppingBag },
@@ -5253,7 +5360,7 @@ export default function App() {
                       currentTheme === 'light' ? 'bg-white border-slate-200 text-slate-800 shadow-sm' : 'bg-white/5 border-white/5'
                     }`}>
                       <div className="flex items-center justify-between">
-                        <span className="text-[10px] text-zinc-500 uppercase block font-sans font-bold">Pixel Fix IT Support:</span>
+                        <span className="text-[10px] text-zinc-500 uppercase block font-sans font-bold">TechVanta IT Support:</span>
                         <span className="inline-flex items-center gap-1 text-[9px] text-emerald-500 font-bold bg-emerald-500/10 px-1.5 py-0.5 rounded-full">
                           <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" /> Live
                         </span>
@@ -5341,7 +5448,7 @@ export default function App() {
                       </div>
 
                       <div>
-                        <h4 className="font-extrabold uppercase text-[11px] tracking-widest text-[#FF5500]">Pixel Fix IT Services</h4>
+                        <h4 className="font-extrabold uppercase text-[11px] tracking-widest text-[#FF5500]">TechVanta IT Services</h4>
                         <h3 className={`text-lg font-black mt-0.5 ${currentTheme === 'light' ? 'text-slate-900' : 'text-white'}`}>Laptop &amp; Desktop Engineering</h3>
                       </div>
 
@@ -5594,7 +5701,10 @@ export default function App() {
                           e.preventDefault();
                           const targetTab = exploreButtonLink.replace('#', '');
                           const validTabs = ['home', 'pixelfix', 'pixelframe', 'gallery', 'about', 'affiliate', 'contact', 'dashboard', 'bios', 'packages', 'beep'];
-                          if (validTabs.includes(targetTab)) {
+                          if (targetTab === 'techvanta') {
+                            setActiveTab('pixelfix');
+                            window.scrollTo({ top: 0, behavior: 'smooth' });
+                          } else if (validTabs.includes(targetTab)) {
                             setActiveTab(targetTab as any);
                             window.scrollTo({ top: 0, behavior: 'smooth' });
                           } else {
@@ -5791,7 +5901,7 @@ export default function App() {
                     }`}
                   >
                     <Laptop size={14} />
-                    <span>Pixel Fix Support Setup</span>
+                    <span>TechVanta Support Setup</span>
                   </button>
                   <button
                     onClick={() => setQuoteType('pixelframe')}
@@ -6602,7 +6712,7 @@ export default function App() {
             {/* Header branding taglines */}
             <div className="text-center space-y-4 max-w-3xl mx-auto">
               <span className="inline-block bg-[#FF5500]/10 text-[#FF5500] text-xs font-bold uppercase tracking-widest px-4 py-1 rounded-full border border-[#FF5500]/20 font-mono">
-                PIXEL FIX — AT-DOORSTEP IT Support
+                TECHVANTA — AT-DOORSTEP IT Support
               </span>
               <ScrollRevealText
                 tag="h1"
@@ -6774,7 +6884,7 @@ export default function App() {
               <h3 className={`text-xl font-extrabold ${currentTheme === 'light' ? 'text-slate-900' : 'text-white'}`}>Genuine Installation &amp; Troubleshooting Guidelines</h3>
               <div className={`grid grid-cols-1 md:grid-cols-2 gap-6 text-xs ${currentTheme === 'light' ? 'text-slate-700' : 'text-slate-300'}`}>
                 <div className="space-y-1">
-                  <span className={`font-extrabold block ${currentTheme === 'light' ? 'text-slate-900' : 'text-white'}`}>Q: Does Pixel Fix provide genuine license configurations?</span>
+                  <span className={`font-extrabold block ${currentTheme === 'light' ? 'text-slate-900' : 'text-white'}`}>Q: Does TechVanta provide genuine license configurations?</span>
                   <p className={`${currentTheme === 'light' ? 'text-slate-600' : 'text-slate-400'}`}>Yes! We thoroughly advise and assist customers about acquiring official Microsoft certifications, license upgrades, and configuring secure digital offices. No insecure pirated cracks mapped into our setups.</p>
                 </div>
                 <div className="space-y-1">
@@ -6783,6 +6893,14 @@ export default function App() {
                 </div>
               </div>
             </div>
+
+            {/* Customer Inquiries FAQ Component */}
+            <PixelFixFaq
+              currentTheme={currentTheme}
+              cardClassName={s.card}
+              contactPhone={contactPhoneIt}
+              onAskQuestion={(msg) => triggerQuickBooking('it_fix', msg)}
+            />
 
             {/* Assam-Based Client Reviews */}
             <div className="space-y-6 pt-4">
@@ -7195,267 +7313,333 @@ export default function App() {
 
         {/* FULL CLIENT PORTFOLIO GALLERY */}
         {activeTab === 'gallery' && (
-          <motion.div
+          <section
             key="gallery"
-            initial={{ opacity: 0, y: 15 }}
-            animate={{ opacity: 1, y: 0 }}
-            exit={{ opacity: 0, y: -15 }}
-            transition={{ type: "spring", stiffness: 180, damping: 20 }}
-            className="space-y-8 text-left"
+            aria-label="Curated Client Portfolio Gallery"
+            className="space-y-6 sm:space-y-8 text-left"
           >
-            {/* Header titles */}
-            <div>
-              <span className={`text-[10px] uppercase tracking-[0.2em] font-bold block mb-1 ${s.tagline}`}>
-                PIXEL FRAME — DIGITAL IMAGE SHOWCASE DATABASE
-              </span>
-              <ScrollRevealText
-                tag="h1"
-                className={`text-3xl font-black ${
-                  currentTheme === 'light' ? 'text-slate-900' : 'text-white'
-                }`}
-                text="CURATED CLIENT PORTFOLIOS"
-              />
-              <ScrollReveal variant="fade-up" delay={0.15}>
-                <p className={`text-xs md:text-sm mt-1 max-w-2xl ${
-                  currentTheme === 'light' ? 'text-slate-600 font-medium' : 'text-slate-400'
-                }`}>
-                  Filter through our wedding cinematic highlights, anniversary files, custom outdoor solo outputs and professional corporate captures. Click any card to expand and view full image specifications.
+            {/* Editorial Header + Quick Search */}
+            <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-4 pb-5 border-b border-slate-200/70 dark:border-white/10">
+              <div className="space-y-1.5 max-w-2xl">
+                <p className={`text-xs font-semibold tracking-wide ${s.tagline}`}>
+                  Pixel Frame · Curated Photography Archive
                 </p>
-              </ScrollReveal>
-            </div>
-
-            {/* Filter segments */}
-            <div className={`flex flex-wrap items-center gap-2 pb-4 border-b ${s.divider}`}>
-              {[
-                { id: 'all', label: 'All Projects' },
-                { id: 'wedding', label: '💍 Wedding' },
-                { id: 'haldi', label: '💛 Haldi' },
-                { id: 'mehendi', label: '🌿 Mehendi' },
-                { id: 'reception', label: '🥂 Reception' },
-                { id: 'engagement', label: '✨ Engagement' },
-                { id: 'pre_wedding', label: '📸 Pre-Wedding' },
-                { id: 'bridal_portraits', label: '👰 Bridal' },
-                { id: 'groom_portraits', label: '🤵 Groom' },
-                { id: 'couple_portraits', label: '👩‍❤️‍👨 Couple' },
-                { id: 'candid_moments', label: '⚡ Candid' },
-                { id: 'family_photos', label: '👨‍👩‍👧‍👦 Family' },
-                { id: 'corporate', label: '👔 Corporate' },
-                { id: 'party', label: '🎉 Events' },
-                { id: 'custom', label: '🌲 Outdoor' }
-              ].map((filter) => (
-                <button
-                  key={filter.id}
-                  onClick={() => setActiveGalleryFilter(filter.id)}
-                  className={`px-4 py-2 rounded-lg text-xs font-extrabold uppercase tracking-wide transition-all relative z-0 overflow-hidden ${
-                    activeGalleryFilter === filter.id
-                      ? 'text-white border-transparent shadow-md'
-                      : currentTheme === 'light'
-                        ? 'bg-slate-100 text-slate-700 border border-slate-205/70 hover:bg-slate-200'
-                        : 'bg-black/20 text-slate-400 border border-white/5 hover:border-white/10'
+                <h1
+                  className={`text-2xl sm:text-3xl md:text-4xl font-black tracking-tight text-balance ${
+                    currentTheme === 'light' ? 'text-slate-900' : 'text-white'
                   }`}
                 >
-                  <span className="relative z-10">{filter.label}</span>
-                  {activeGalleryFilter === filter.id && (
-                    <motion.span
-                      layoutId="activeGalleryCategoryFilterPill"
-                      className="absolute inset-0 bg-[#FF5500] -z-10"
-                      transition={{ type: "spring", stiffness: 380, damping: 28 }}
-                    />
-                  )}
-                </button>
-              ))}
-            </div>
-
-            {/* Collection/Tag Filters */}
-            <div className="flex flex-wrap items-center gap-2 pt-2 pb-4">
-              <span className={`text-[10px] uppercase tracking-wider font-bold mr-1 ${
-                currentTheme === 'light' ? 'text-slate-500' : 'text-zinc-400'
-              }`}>
-                Filter by Collection:
-              </span>
-              {[
-                { id: 'all', label: 'All Collections' },
-                { id: 'Recent', label: '🆕 Recent' },
-                { id: 'Featured', label: '⭐ Featured' },
-                { id: 'Client Favorites', label: '❤️ Favorites' }
-              ].map((tagFilter) => (
-                <button
-                  key={tagFilter.id}
-                  onClick={() => setActiveGalleryTagFilter(tagFilter.id as any)}
-                  className={`px-3 py-1.5 rounded-full text-[10px] font-bold uppercase tracking-wider transition-all border relative z-0 overflow-hidden ${
-                    activeGalleryTagFilter === tagFilter.id
-                      ? 'text-white border-transparent shadow-sm'
-                      : currentTheme === 'light'
-                        ? 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'
-                        : 'bg-zinc-900/40 text-slate-400 border-white/5 hover:border-white/10'
+                  Curated Client Portfolios
+                </h1>
+                <p
+                  className={`text-sm leading-relaxed ${
+                    currentTheme === 'light' ? 'text-slate-600' : 'text-slate-400'
                   }`}
                 >
-                  <span className="relative z-10">{tagFilter.label}</span>
-                  {activeGalleryTagFilter === tagFilter.id && (
-                    <motion.span
-                      layoutId="activeGalleryTagFilterPill"
-                      className={`absolute inset-0 -z-10 ${
-                        tagFilter.id === 'all'
-                          ? 'bg-[#FF5500]'
-                          : tagFilter.id === 'Recent'
-                            ? 'bg-emerald-600'
-                            : tagFilter.id === 'Featured'
-                              ? 'bg-amber-600'
-                              : 'bg-pink-600'
-                      }`}
-                      transition={{ type: "spring", stiffness: 380, damping: 28 }}
-                    />
-                  )}
-                </button>
-              ))}
-            </div>
+                  Explore wedding rituals, bridal portraits, pre-wedding sessions, and corporate highlights captured across Guwahati and Assam. Select any frame to inspect full details.
+                </p>
+              </div>
 
-            {/* Pictures layout list */}
-            {isGalleryLoading ? (
-              <div className="grid grid-cols-2 md:grid-cols-3 gap-2.5 sm:gap-6">
-                {[...Array(6)].map((_, i) => (
-                  <div
-                    key={`gallery-sk-${i}`}
-                    className={`rounded-2xl border aspect-square relative overflow-hidden flex flex-col justify-end p-3 sm:p-4 animate-pulse ${
+              {/* Search + Live Count */}
+              <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5 w-full lg:w-auto">
+                <div className="relative flex-1 sm:w-64">
+                  <Search
+                    size={15}
+                    className={`pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 ${
+                      currentTheme === 'light' ? 'text-slate-400' : 'text-zinc-500'
+                    }`}
+                  />
+                  <input
+                    type="search"
+                    value={gallerySearchQuery}
+                    onChange={(e) => setGallerySearchQuery(e.target.value)}
+                    placeholder="Search events, titles, lens..."
+                    aria-label="Search gallery photos"
+                    className={`w-full min-h-[42px] pl-10 pr-9 py-2 rounded-xl text-sm border outline-none transition-colors ${
                       currentTheme === 'light'
-                        ? 'bg-slate-50 border-slate-200/60 shadow-xs'
-                        : 'bg-zinc-950/40 border-white/5 shadow-md'
+                        ? 'bg-white border-slate-200 text-slate-900 placeholder:text-slate-400 focus:border-[#FF5500]'
+                        : 'bg-zinc-900/80 border-white/10 text-white placeholder:text-zinc-500 focus:border-[#FF5500]'
+                    }`}
+                  />
+                  {gallerySearchQuery && (
+                    <button
+                      type="button"
+                      onClick={() => setGallerySearchQuery('')}
+                      aria-label="Clear search"
+                      className={`absolute right-2.5 top-1/2 -translate-y-1/2 p-1 rounded-md cursor-pointer ${
+                        currentTheme === 'light'
+                          ? 'text-slate-400 hover:text-slate-700'
+                          : 'text-zinc-400 hover:text-white'
+                      }`}
+                    >
+                      <X size={14} />
+                    </button>
+                  )}
+                </div>
+
+                <div
+                  className={`flex items-center justify-between sm:justify-center gap-2 px-3.5 min-h-[42px] rounded-xl border text-xs font-medium whitespace-nowrap tabular-nums ${
+                    currentTheme === 'light'
+                      ? 'bg-slate-50 border-slate-200 text-slate-600'
+                      : 'bg-white/5 border-white/10 text-slate-300'
+                  }`}
+                >
+                  <span>
+                    Showing <strong className={currentTheme === 'light' ? 'text-slate-900' : 'text-white'}>{filteredItems.length}</strong> of {galleryItems.length}
+                  </span>
+                </div>
+              </div>
+            </div>
+
+            {/* Responsive Category Filter Ribbon (smooth horizontal scroll on mobile, clean wrap on desktop) */}
+            <div className="space-y-3">
+              <div
+                role="tablist"
+                aria-label="Filter gallery by category"
+                className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-1 sm:flex-wrap sm:overflow-visible -mx-1 px-1"
+              >
+                {[
+                  { id: 'all', label: 'All Projects' },
+                  { id: 'wedding', label: 'Wedding' },
+                  { id: 'bridal_portraits', label: 'Bridal' },
+                  { id: 'pre_wedding', label: 'Pre-Wedding' },
+                  { id: 'haldi', label: 'Haldi' },
+                  { id: 'mehendi', label: 'Mehendi' },
+                  { id: 'reception', label: 'Reception' },
+                  { id: 'engagement', label: 'Engagement' },
+                  { id: 'groom_portraits', label: 'Groom' },
+                  { id: 'couple_portraits', label: 'Couple' },
+                  { id: 'candid_moments', label: 'Candid' },
+                  { id: 'family_photos', label: 'Family' },
+                  { id: 'corporate', label: 'Corporate' },
+                  { id: 'party', label: 'Events' },
+                  { id: 'custom', label: 'Outdoor' }
+                ]
+                  .filter(
+                    (f) =>
+                      f.id === 'all' ||
+                      (galleryCategoryCounts[f.id] || 0) > 0 ||
+                      activeGalleryFilter === f.id ||
+                      isAuthorized
+                  )
+                  .map((filter) => {
+                    const count = galleryCategoryCounts[filter.id] || 0;
+                    const isActive = activeGalleryFilter === filter.id;
+                    return (
+                      <button
+                        key={filter.id}
+                        type="button"
+                        role="tab"
+                        aria-selected={isActive}
+                        onClick={() => setActiveGalleryFilter(filter.id)}
+                        className={`min-h-[40px] px-3.5 py-2 rounded-xl text-xs font-semibold whitespace-nowrap shrink-0 flex items-center gap-1.5 border transition-colors duration-150 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF5500] ${
+                          isActive
+                            ? 'bg-[#FF5500] text-white border-[#FF5500] shadow-sm'
+                            : currentTheme === 'light'
+                              ? 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50 hover:border-slate-300'
+                              : 'bg-zinc-900/60 text-slate-300 border-white/10 hover:bg-zinc-800 hover:text-white'
+                        }`}
+                      >
+                        <span>{filter.label}</span>
+                        <span
+                          className={`text-[11px] tabular-nums ${
+                            isActive
+                              ? 'text-white/85'
+                              : currentTheme === 'light'
+                                ? 'text-slate-400'
+                                : 'text-zinc-500'
+                          }`}
+                        >
+                          {count}
+                        </span>
+                      </button>
+                    );
+                  })}
+              </div>
+
+              {/* Collection Segmented Control + Active Reset */}
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar max-w-full">
+                  <span
+                    className={`text-xs font-medium mr-1 whitespace-nowrap shrink-0 ${
+                      currentTheme === 'light' ? 'text-slate-500' : 'text-zinc-400'
                     }`}
                   >
-                    {/* Top left pseudo tags */}
-                    <div className="absolute top-3 left-3 flex gap-1">
-                      <div className={`w-14 h-4 rounded font-mono ${
-                        currentTheme === 'light' ? 'bg-slate-200' : 'bg-zinc-800'
-                      }`} />
-                    </div>
-                    {/* Main content placeholders */}
-                    <div className="space-y-2 relative z-10">
-                      <div className={`w-16 h-3 rounded font-mono ${
-                        currentTheme === 'light' ? 'bg-slate-200' : 'bg-zinc-800/80'
-                      }`} />
-                      <div className={`w-4/5 h-5 rounded ${
-                        currentTheme === 'light' ? 'bg-slate-300' : 'bg-zinc-800'
-                      }`} />
-                      <div className={`pt-2 border-t flex justify-between items-center ${
-                        currentTheme === 'light' ? 'border-slate-200' : 'border-white/5'
-                      }`}>
-                        <div className={`w-20 h-3 rounded ${
-                          currentTheme === 'light' ? 'bg-slate-200' : 'bg-zinc-800/60'
-                        }`} />
-                        <div className={`w-12 h-3 rounded ${
-                          currentTheme === 'light' ? 'bg-slate-200' : 'bg-zinc-800/60'
-                        }`} />
-                      </div>
+                    Collection:
+                  </span>
+                  <div
+                    className={`inline-flex items-center gap-1 p-1 rounded-xl border ${
+                      currentTheme === 'light'
+                        ? 'bg-slate-100/90 border-slate-200'
+                        : 'bg-zinc-900/80 border-white/10'
+                    }`}
+                  >
+                    {[
+                      { id: 'all', label: 'All' },
+                      { id: 'Recent', label: 'Recent' },
+                      { id: 'Featured', label: 'Featured' },
+                      { id: 'Client Favorites', label: 'Favorites' }
+                    ].map((tagFilter) => {
+                      const isActive = activeGalleryTagFilter === tagFilter.id;
+                      return (
+                        <button
+                          key={tagFilter.id}
+                          type="button"
+                          onClick={() => setActiveGalleryTagFilter(tagFilter.id as any)}
+                          className={`min-h-[34px] px-3 py-1 rounded-lg text-xs font-semibold whitespace-nowrap shrink-0 transition-colors duration-150 cursor-pointer ${
+                            isActive
+                              ? currentTheme === 'light'
+                                ? 'bg-white text-slate-900 shadow-xs'
+                                : 'bg-[#FF5500] text-white shadow-xs'
+                              : currentTheme === 'light'
+                                ? 'text-slate-600 hover:text-slate-900'
+                                : 'text-slate-400 hover:text-white'
+                          }`}
+                        >
+                          {tagFilter.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {(activeGalleryFilter !== 'all' ||
+                  activeGalleryTagFilter !== 'all' ||
+                  gallerySearchQuery.trim() !== '') && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setActiveGalleryFilter('all');
+                      setActiveGalleryTagFilter('all');
+                      setGallerySearchQuery('');
+                    }}
+                    className="text-xs font-semibold text-[#FF5500] hover:underline whitespace-nowrap shrink-0 cursor-pointer"
+                  >
+                    Reset filters
+                  </button>
+                )}
+              </div>
+            </div>
+
+            {/* Responsive Photo Grid (Zero JS stagger lag, GPU-smooth scrolling) */}
+            {isGalleryLoading && galleryItems.length === 0 ? (
+              <div className="grid grid-cols-1 xs:grid-cols-2 md:grid-cols-3 xl:grid-cols-4 gap-4 sm:gap-5 lg:gap-6">
+                {[...Array(8)].map((_, i) => (
+                  <div
+                    key={`gallery-sk-${i}`}
+                    className={`rounded-2xl border overflow-hidden ${
+                      currentTheme === 'light'
+                        ? 'bg-white border-slate-200'
+                        : 'bg-zinc-900/60 border-white/10'
+                    }`}
+                  >
+                    <div className="aspect-[4/3] gallery-shimmer bg-slate-200/70 dark:bg-zinc-800/80" />
+                    <div className="p-3.5 space-y-2">
+                      <div className="h-3 w-2/3 rounded bg-slate-200 dark:bg-zinc-800" />
+                      <div className="h-2.5 w-1/2 rounded bg-slate-100 dark:bg-zinc-800/60" />
                     </div>
                   </div>
                 ))}
               </div>
             ) : filteredItems.length === 0 ? (
-              <div className="py-20 text-center font-mono text-zinc-500 text-xs flex flex-col items-center gap-3">
-                <span>No files found under this filter registry database yet.</span>
-                {isAuthorized && (
+              <div
+                className={`py-16 px-6 text-center rounded-2xl border border-dashed flex flex-col items-center gap-3 ${
+                  currentTheme === 'light'
+                    ? 'bg-slate-50 border-slate-300 text-slate-600'
+                    : 'bg-zinc-900/40 border-white/10 text-zinc-400'
+                }`}
+              >
+                <p className="text-sm font-semibold">
+                  No photos match your current filter selection.
+                </p>
+                <div className="flex flex-wrap items-center justify-center gap-2.5">
                   <button
                     type="button"
-                    onClick={() => setEditingItem({
-                      type: 'gallery_item',
-                      data: {
-                        id: 'g_' + Date.now(),
-                        title: 'New Bridal Showcase, Guwahati, India',
-                        category: activeGalleryFilter === 'all' ? 'wedding' : activeGalleryFilter,
-                        imageUrl: 'https://images.unsplash.com/photo-1607190074257-dd4b7af0309f?q=80&w=800',
-                        altText: 'Stunning local portfolio shoot by Murari Panjiyar',
-                        date: new Date().toISOString().split('T')[0],
-                        cameraInfo: 'Nikon Z8 • NIKKOR Z 85mm f/1.2 S'
-                      }
-                    })}
-                    className="bg-[#FF5500] hover:bg-[#FF4400] text-white px-4 py-2 rounded-xl text-xs font-bold uppercase tracking-wider flex items-center gap-1.5 cursor-pointer"
+                    onClick={() => {
+                      setActiveGalleryFilter('all');
+                      setActiveGalleryTagFilter('all');
+                      setGallerySearchQuery('');
+                    }}
+                    className={`px-4 py-2 rounded-xl text-xs font-semibold border cursor-pointer transition-colors ${
+                      currentTheme === 'light'
+                        ? 'bg-white border-slate-200 text-slate-800 hover:bg-slate-100'
+                        : 'bg-white/5 border-white/10 text-white hover:bg-white/10'
+                    }`}
                   >
-                    <Plus size={14} /> Add First Showcase
+                    Show All Photos
                   </button>
-                )}
+                  {isAuthorized && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setEditingItem({
+                          type: 'gallery_item',
+                          data: {
+                            id: 'g_' + Date.now(),
+                            title: 'New Bridal Showcase, Guwahati, India',
+                            category: activeGalleryFilter === 'all' ? 'wedding' : activeGalleryFilter,
+                            imageUrl: LOCAL_GALLERY_ASSETS.bridalChadarEntry,
+                            altText: 'Stunning local portfolio shoot by Murari Panjiyar',
+                            date: new Date().toISOString().split('T')[0],
+                            cameraInfo: 'Nikon Z8 • NIKKOR Z 85mm f/1.2 S',
+                          },
+                        })
+                      }
+                      className="bg-[#FF5500] hover:bg-[#FF4400] text-white px-4 py-2 rounded-xl text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+                    >
+                      <Plus size={14} /> Add First Showcase
+                    </button>
+                  )}
+                </div>
               </div>
             ) : (
-              <motion.div
-                key={`${activeGalleryFilter}-${activeGalleryTagFilter}`}
-                variants={{
-                  hidden: { opacity: 0 },
-                  visible: {
-                    opacity: 1,
-                    transition: {
-                      staggerChildren: 0.1,
-                      delayChildren: 0.05
-                    }
-                  },
-                  show: {
-                    opacity: 1,
-                    transition: {
-                      staggerChildren: 0.1,
-                      delayChildren: 0.05
-                    }
-                  }
-                }}
-                initial="hidden"
-                whileInView="visible"
-                animate="visible"
-                viewport={{ once: true, margin: "-40px" }}
-                className="grid grid-cols-2 md:grid-cols-3 gap-2.5 sm:gap-6"
-              >
-                {filteredItems.map((item) => (
+              <div className="grid grid-cols-1 xs:grid-cols-2 md:grid-cols-3 xl:grid-cols-4 gap-4 sm:gap-5 lg:gap-6">
+                {filteredItems.map((item, idx) => (
                   <GalleryItemCard
                     key={item.id}
                     item={item}
-                    tags={getGalleryItemTags(item, galleryItems)}
+                    tags={galleryTagsMap.get(item.id) || []}
                     categoryLabel={getCategoryLabel(item.category)}
                     cardStyle={s.card}
+                    currentTheme={currentTheme}
                     isAuthorized={isAuthorized}
-                    onPreview={(previewTarget) => setPreviewImage(previewTarget)}
-                    onEdit={(editTarget) => setEditingItem({
-                      type: 'gallery_item',
-                      id: editTarget.id,
-                      data: { ...editTarget }
-                    })}
-                    onDelete={async (deleteTarget) => {
-                      if (confirm('Delete this gallery item?')) {
-                        const updated = galleryItems.filter(g => g.id !== deleteTarget.id);
-                        setGalleryItems(updated);
-                        try {
-                          await updateSiteConfig({ galleryItems: updated });
-                          triggerToast('Portfolio image successfully deleted.', 'info');
-                        } catch (err) {
-                          console.error('Failed to delete gallery item:', err);
-                        }
-                      }
-                    }}
+                    priority={idx < 6}
+                    onPreview={handlePreviewGalleryItem}
+                    onEdit={handleEditGalleryItem}
+                    onDelete={handleDeleteGalleryCardItem}
                   />
                 ))}
 
                 {isAuthorized && (
-                  <div
-                    onClick={() => setEditingItem({
-                      type: 'gallery_item',
-                      data: {
-                        id: 'g_' + Date.now(),
-                        title: 'New Showcase portfolio by Murari Panjiyar',
-                        category: activeGalleryFilter === 'all' ? 'wedding' : activeGalleryFilter,
-                        imageUrl: 'https://images.unsplash.com/photo-1607190074257-dd4b7af0309f?q=80&w=800',
-                        altText: 'Stunning Indian portfolio shoot by Murari Panjiyar',
-                        date: new Date().toISOString().split('T')[0],
-                        cameraInfo: 'Nikon Z8 • NIKKOR Z 85mm f/1.2 S'
-                      }
-                    })}
-                    className={`group rounded-2xl overflow-hidden aspect-square border-2 border-dashed flex flex-col items-center justify-center gap-2 p-4 cursor-pointer transition-all hover:scale-[1.01] ${
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setEditingItem({
+                        type: 'gallery_item',
+                        data: {
+                          id: 'g_' + Date.now(),
+                          title: 'New Showcase Portfolio by Murari Panjiyar',
+                          category: activeGalleryFilter === 'all' ? 'wedding' : activeGalleryFilter,
+                          imageUrl: LOCAL_GALLERY_ASSETS.bridalChadarEntry,
+                          altText: 'Stunning Indian portfolio shoot by Murari Panjiyar',
+                          date: new Date().toISOString().split('T')[0],
+                          cameraInfo: 'Nikon Z8 • NIKKOR Z 85mm f/1.2 S',
+                        },
+                      })
+                    }
+                    className={`group rounded-2xl overflow-hidden min-h-[240px] border-2 border-dashed flex flex-col items-center justify-center gap-2 p-6 cursor-pointer transition-colors ${
                       currentTheme === 'light'
-                        ? 'border-slate-300 hover:border-[#FF5500] hover:bg-slate-100 text-slate-500'
-                        : 'border-white/10 hover:border-[#FF5500] hover:bg-white/5 text-slate-400'
+                        ? 'border-slate-300 hover:border-[#FF5500] hover:bg-slate-50 text-slate-600'
+                        : 'border-white/15 hover:border-[#FF5500] hover:bg-white/5 text-slate-300'
                     }`}
                   >
-                    <Plus size={28} className="text-[#FF5500]" />
-                    <span className="text-[10px] font-black uppercase text-center block">Add New Showcase</span>
-                  </div>
+                    <Plus size={26} className="text-[#FF5500]" />
+                    <span className="text-xs font-bold text-center">Add New Showcase</span>
+                  </button>
                 )}
-              </motion.div>
+              </div>
             )}
-          </motion.div>
+          </section>
         )}
 
         {/* DETAILS ABOUT / PROFILE ORIGIN STORY */}
@@ -7604,7 +7788,7 @@ export default function App() {
 
                 <div className={`grid grid-cols-1 sm:grid-cols-2 gap-3 sm:gap-4 pt-4 border-t ${s.divider}`}>
                   <div className={`p-4 rounded-xl space-y-1 ${currentTheme === 'light' ? 'bg-slate-100' : 'bg-white/5'}`}>
-                    <span className="text-xs font-black text-[#FF5500] uppercase block">🏠 PIXEL FIX SETUP</span>
+                    <span className="text-xs font-black text-[#FF5500] uppercase block">🏠 TECHVANTA SETUP</span>
                     <p className={`text-[11px] ${currentTheme === 'light' ? 'text-slate-600' : 'text-slate-400'}`}>Doorstep IT upgrades, driver alignments, malware cleansing, Router setups.</p>
                   </div>
                   <div className={`p-4 rounded-xl space-y-1 ${currentTheme === 'light' ? 'bg-slate-100' : 'bg-white/5'}`}>
@@ -8589,7 +8773,7 @@ export default function App() {
                 <div className="flex flex-wrap items-center gap-1.5 w-full md:w-auto">
                   {[
                     { id: 'all', label: 'All Packages', icon: <Sparkles size={13} /> },
-                    { id: 'it', label: 'Pixel Fix (IT)', icon: <Laptop size={13} /> },
+                    { id: 'it', label: 'TechVanta (IT)', icon: <Laptop size={13} /> },
                     { id: 'photo', label: 'Pixel Frame (Photo)', icon: <Camera size={13} /> }
                   ].map(cat => (
                     <button
@@ -8675,7 +8859,7 @@ export default function App() {
                             ? 'bg-orange-500/10 text-[#FF5500]'
                             : 'bg-indigo-500/10 text-indigo-400'
                         }`}>
-                          {srv.type === 'it' ? 'Pixel Fix (IT)' : 'Pixel Frame (Photo)'}
+                          {srv.type === 'it' ? 'TechVanta (IT)' : 'Pixel Frame (Photo)'}
                         </span>
                         <span className="text-xs font-black text-[#FF5500]">{srv.price}</span>
                       </div>
@@ -8750,7 +8934,7 @@ export default function App() {
                         onClick={(ev) => {
                           ev.stopPropagation();
                           const message = srv.type === 'it'
-                            ? `Hi Murari, I want to book the Pixel Fix IT package: ${srv.title} (${srv.price})`
+                            ? `Hi Murari, I want to book the TechVanta IT package: ${srv.title} (${srv.price})`
                             : `Hi Murari, I want to inquire about the Pixel Frame Photography package: ${srv.title}`;
                           triggerQuickBooking(srv.type === 'it' ? 'it_fix' : 'photography', message);
                         }}
@@ -8827,7 +9011,7 @@ export default function App() {
                   </div>
                   <h3 className={`text-xl font-extrabold ${
                     currentTheme === 'light' ? 'text-slate-900' : 'text-white'
-                  }`}>Pixel Fix IT Support Hotline</h3>
+                  }`}>TechVanta IT Support Hotline</h3>
                   <p className={`text-xs leading-relaxed ${
                     currentTheme === 'light' ? 'text-slate-600' : 'text-slate-400'
                   }`}>
@@ -10426,7 +10610,7 @@ export default function App() {
               <div className="space-y-8">
                 <div className={`flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-4 border-b ${s.divider}`}>
                   <div>
-                    <span className="text-xs font-bold uppercase text-[#FF5500] block mb-1">PIXEL FIX &amp; PIXEL FRAME CONTROL DESK</span>
+                    <span className="text-xs font-bold uppercase text-[#FF5500] block mb-1">TECHVANTA &amp; PIXEL FRAME CONTROL DESK</span>
                     <h1 className={`text-2xl font-black ${currentTheme === 'light' ? 'text-slate-900' : 'text-white'}`}>STUDIO DYNAMIC ENGINE</h1>
                   </div>
 
@@ -10728,7 +10912,7 @@ export default function App() {
                           <option value="software">Software Licenses</option>
                           <option value="affiliate">Affiliate Gear</option>
                           <option value="testimonial">Customer Testimonials</option>
-                          <option value="review">PixelFix Reviews</option>
+                          <option value="review">TechVanta Reviews</option>
                           <option value="instagram">Instagram Posts</option>
                         </select>
                       </div>
@@ -10742,7 +10926,7 @@ export default function App() {
                           { id: 'software', label: 'Licenses' },
                           { id: 'affiliate', label: 'Affiliates' },
                           { id: 'testimonial', label: 'Testimonials' },
-                          { id: 'review', label: 'PixelFix' },
+                          { id: 'review', label: 'TechVanta' },
                           { id: 'instagram', label: 'Instagram' }
                         ].map((pill) => (
                           <button
@@ -11875,7 +12059,7 @@ export default function App() {
                             {[
                               { id: 'all', label: 'All Logs', count: totalCount },
                               { id: 'unread', label: 'Unread', count: unreadCount, isOrange: true },
-                              { id: 'it_fix', label: 'Pixel Fix Support', count: itCount },
+                              { id: 'it_fix', label: 'TechVanta Support', count: itCount },
                               { id: 'photography', label: 'Photography', count: photoCount }
                             ].map((tab) => {
                               const isActive = inquiryFilter === tab.id;
@@ -11977,7 +12161,7 @@ export default function App() {
                                                 ? 'bg-sky-500/10 text-sky-400 border border-sky-500/20'
                                                 : 'bg-[#FF5500]/10 text-[#FF5500] border border-[#FF5500]/20'
                                             }`}>
-                                              {msg.serviceType === 'it_fix' ? 'Pixel Fix' : 'Pixel Frame'}
+                                              {msg.serviceType === 'it_fix' ? 'TechVanta' : 'Pixel Frame'}
                                             </span>
                                           </div>
 
@@ -12532,7 +12716,7 @@ export default function App() {
                               required
                               value={logoSubtext}
                               onChange={(e) => setLogoSubtext(e.target.value)}
-                              placeholder="e.g. Pixel Fix & Pixel Frame"
+                              placeholder="e.g. TechVanta & Pixel Frame"
                               className={`w-full px-4 py-2.5 rounded-xl text-xs outline-none transition-all ${s.input}`}
                             />
                           </div>
@@ -12578,7 +12762,7 @@ export default function App() {
                       <div className="space-y-4">
                         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                           <div className="space-y-1">
-                            <label className={`text-xs font-extrabold block ${currentTheme === 'light' ? 'text-slate-650' : 'text-slate-400'}`}>Pixel Fix WhatsApp/Tel:</label>
+                            <label className={`text-xs font-extrabold block ${currentTheme === 'light' ? 'text-slate-650' : 'text-slate-400'}`}>TechVanta WhatsApp/Tel:</label>
                             <LagFreeInput
                               type="text"
                               required
@@ -13095,7 +13279,7 @@ export default function App() {
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
-            transition={{ duration: 0.25, ease: "easeOut" }}
+            transition={{ duration: 0.18, ease: 'easeOut' }}
             onTouchStart={handleTouchStart}
             onTouchMove={handleTouchMove}
             onTouchEnd={handleTouchEnd}
@@ -13105,152 +13289,181 @@ export default function App() {
                 setPreviewImage(null);
               }
             }}
-            className="fixed inset-0 z-50 bg-black/90 backdrop-blur-md flex items-center justify-center p-4"
+            role="dialog"
+            aria-modal="true"
+            aria-label={previewImage.title}
+            className="fixed inset-0 z-50 bg-black/90 backdrop-blur-md flex items-center justify-center p-3 sm:p-5"
           >
             <motion.div
-              initial={{ opacity: 0, scale: 0.93, y: 15 }}
+              initial={{ opacity: 0, scale: 0.96, y: 10 }}
               animate={{ opacity: 1, scale: 1, y: 0 }}
-              exit={{ opacity: 0, scale: 0.93, y: 10 }}
-              transition={{
-                type: "spring",
-                damping: 32,
-                stiffness: 380,
-                mass: 1
-              }}
+              exit={{ opacity: 0, scale: 0.96, y: 8 }}
+              transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
               onClick={(e) => e.stopPropagation()}
-              className={`border rounded-3xl p-4 md:p-6 max-w-3xl w-full text-left space-y-4 relative select-none ${
-                currentTheme === 'light' ? 'bg-white border-slate-200 shadow-2xl' : 'bg-[#18181F] border border-white/10'
+              className={`border rounded-2xl sm:rounded-3xl p-4 sm:p-6 max-w-4xl w-full max-h-[94dvh] overflow-y-auto text-left space-y-4 relative select-none ${
+                currentTheme === 'light'
+                  ? 'bg-white border-slate-200 shadow-2xl'
+                  : 'bg-[#141418] border-white/10 shadow-2xl'
               }`}
             >
-              <button
-                onClick={() => setPreviewImage(null)}
-                className={`absolute top-4 right-4 p-1.5 rounded-full cursor-pointer z-10 transition-colors ${
-                  currentTheme === 'light' ? 'text-slate-500 hover:text-slate-900 bg-slate-100' : 'text-slate-400 hover:text-white bg-black/60'
+              {/* Top Bar: Category, Counter, Close */}
+              <div className="flex items-center justify-between gap-3">
+                <div className="flex items-center gap-2 text-xs font-medium min-w-0">
+                  <span className="font-semibold text-[#FF5500] truncate">
+                    {getCategoryLabel(previewImage.category)}
+                  </span>
+                  {previewImageIndex !== -1 && (
+                    <>
+                      <span aria-hidden="true" className="text-slate-400">·</span>
+                      <span
+                        className={`tabular-nums font-mono text-xs whitespace-nowrap ${
+                          currentTheme === 'light' ? 'text-slate-500' : 'text-slate-400'
+                        }`}
+                      >
+                        {previewImageIndex + 1} / {filteredItems.length}
+                      </span>
+                    </>
+                  )}
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => setPreviewImage(null)}
+                  aria-label="Close photo preview"
+                  className={`min-w-[40px] min-h-[40px] flex items-center justify-center rounded-full cursor-pointer transition-colors ${
+                    currentTheme === 'light'
+                      ? 'text-slate-600 hover:text-slate-900 bg-slate-100 hover:bg-slate-200'
+                      : 'text-slate-300 hover:text-white bg-white/10 hover:bg-white/20'
+                  }`}
+                >
+                  <X size={18} />
+                </button>
+              </div>
+
+              {/* Stable High-Res Photographic Stage (No Layout Shift) */}
+              <div
+                className={`relative w-full h-[46vh] sm:h-[58vh] rounded-xl sm:rounded-2xl overflow-hidden border flex items-center justify-center ${
+                  currentTheme === 'light'
+                    ? 'bg-slate-950 border-slate-200'
+                    : 'bg-black border-white/10'
                 }`}
               >
-                <X size={18} />
-              </button>
+                <LazyImage
+                  key={previewImage.id}
+                  src={previewImage.imageUrl}
+                  alt={previewImage.altText || previewImage.title}
+                  isThumbnail={false}
+                  targetWidth={1400}
+                  priority={true}
+                  className="w-full h-full object-contain select-none"
+                  placeholderClassName="absolute inset-0 z-0 bg-black"
+                />
 
-              <div className="flex items-center justify-between pb-1 pt-4">
-                <span className="text-[10px] uppercase font-mono font-bold text-[#FF5500] tracking-wider px-2.5 py-0.5 bg-[#FF5500]/10 rounded border border-[#FF5500]/20 inline-block">
-                  {getCategoryLabel(previewImage.category).toUpperCase()}
-                </span>
-                {previewImageIndex !== -1 && (
-                  <span className={`text-[11px] font-mono font-bold px-2.5 py-0.5 rounded-full ${
-                    currentTheme === 'light' ? 'text-slate-500 bg-slate-100' : 'text-slate-400 bg-white/5'
-                  }`}>
-                    {previewImageIndex + 1} of {filteredItems.length}
-                  </span>
+                {/* Previous Photo Button */}
+                {hasPrevPreview && (
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      navigatePrevPreview();
+                    }}
+                    aria-label="Previous photo"
+                    className="absolute left-2.5 sm:left-4 top-1/2 -translate-y-1/2 min-w-[44px] min-h-[44px] rounded-full cursor-pointer transition-colors z-10 flex items-center justify-center bg-black/65 hover:bg-black/85 text-white border border-white/15 backdrop-blur-sm"
+                    title="Previous image (Left Arrow)"
+                  >
+                    <ChevronLeft size={20} />
+                  </button>
+                )}
+
+                {/* Next Photo Button */}
+                {hasNextPreview && (
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      navigateNextPreview();
+                    }}
+                    aria-label="Next photo"
+                    className="absolute right-2.5 sm:right-4 top-1/2 -translate-y-1/2 min-w-[44px] min-h-[44px] rounded-full cursor-pointer transition-colors z-10 flex items-center justify-center bg-black/65 hover:bg-black/85 text-white border border-white/15 backdrop-blur-sm"
+                    title="Next image (Right Arrow)"
+                  >
+                    <ChevronRight size={20} />
+                  </button>
                 )}
               </div>
 
-              <div className="w-full flex justify-center">
-                <div 
-                  className={`rounded-2xl overflow-hidden relative border transition-all duration-300 ${
-                    currentTheme === 'light' ? 'bg-slate-100 border-slate-200' : 'bg-black border-white/5'
-                  }`}
-                  style={{ 
-                    aspectRatio: modalImageAspectRatio ? `${modalImageAspectRatio}` : '16/9',
-                    width: modalImageAspectRatio 
-                      ? `min(100%, calc(55vh * ${modalImageAspectRatio}))` 
-                      : '100%',
-                    maxHeight: '55vh',
-                    maxWidth: '100%'
-                  }}
-                >
-                  <AnimatePresence initial={false} custom={navigationDirection} mode="popLayout">
-                    <motion.div
-                      key={previewImage.id}
-                      custom={navigationDirection}
-                      variants={slideVariants}
-                      initial="enter"
-                      animate="center"
-                      exit="exit"
-                      transition={slideTransition}
-                      className="absolute inset-0 w-full h-full"
-                    >
-                      <LazyImage
-                        src={previewImage.imageUrl}
-                        alt={previewImage.altText}
-                        className="w-full h-full object-contain select-none pointer-events-none"
-                        placeholderClassName="absolute inset-0 z-0"
-                      />
-                    </motion.div>
-                  </AnimatePresence>
-
-                  {/* Left overlay navigation arrow */}
-                  {hasPrevPreview && (
-                    <button
-                      onClick={(e) => { e.stopPropagation(); navigatePrevPreview(); }}
-                      className={`absolute left-3 top-1/2 -translate-y-1/2 p-2.5 rounded-full cursor-pointer transition-all duration-200 z-10 flex items-center justify-center border hover:scale-105 active:scale-95 ${
-                        currentTheme === 'light'
-                          ? 'bg-white/90 border-slate-200 text-slate-800 shadow-md hover:bg-slate-50'
-                          : 'bg-black/70 border-white/10 text-white shadow-lg hover:bg-black/90'
-                      }`}
-                      title="Previous image"
-                    >
-                      <ChevronLeft size={16} />
-                    </button>
-                  )}
-
-                  {/* Right overlay navigation arrow */}
-                  {hasNextPreview && (
-                    <button
-                      onClick={(e) => { e.stopPropagation(); navigateNextPreview(); }}
-                      className={`absolute right-3 top-1/2 -translate-y-1/2 p-2.5 rounded-full cursor-pointer transition-all duration-200 z-10 flex items-center justify-center border hover:scale-105 active:scale-95 ${
-                        currentTheme === 'light'
-                          ? 'bg-white/90 border-slate-200 text-slate-800 shadow-md hover:bg-slate-50'
-                          : 'bg-black/70 border-white/10 text-white shadow-lg hover:bg-black/90'
-                      }`}
-                      title="Next image"
-                    >
-                      <ChevronRight size={16} />
-                    </button>
-                  )}
-                </div>
-              </div>
-
+              {/* Photo Details */}
               <div className="space-y-2 text-left">
-                <div className="flex items-center justify-between">
-                  <h3 className={`text-lg md:text-xl font-black ${currentTheme === 'light' ? 'text-slate-900' : 'text-white'}`}>
-                    {previewImage.title}
-                  </h3>
-                </div>
-                
-                <div className={`flex flex-wrap items-center justify-between gap-4 text-xs font-mono pt-2 border-t ${
-                  currentTheme === 'light' ? 'text-slate-600 border-slate-200' : 'text-slate-500 border-white/5'
-                }`}>
-                  <div className="flex flex-wrap items-center gap-4">
-                    <span>🗓️ Shot Date: {previewImage.date}</span>
-                    <span>📷 Camera Parameters: <strong className={currentTheme === 'light' ? 'text-slate-900 font-bold' : 'text-white font-normal'}>{previewImage.cameraInfo || 'Nikon Z8 • High Definition Output'}</strong></span>
+                <h3
+                  className={`text-lg sm:text-xl font-bold leading-snug ${
+                    currentTheme === 'light' ? 'text-slate-900' : 'text-white'
+                  }`}
+                >
+                  {previewImage.title}
+                </h3>
+
+                <div
+                  className={`flex flex-wrap items-center justify-between gap-x-4 gap-y-1.5 text-xs pt-2 border-t ${
+                    currentTheme === 'light'
+                      ? 'text-slate-600 border-slate-200'
+                      : 'text-slate-400 border-white/10'
+                  }`}
+                >
+                  <div className="flex flex-wrap items-center gap-x-3 gap-y-1 font-mono tabular-nums">
+                    {previewImage.date && <span>Shot {previewImage.date}</span>}
+                    {previewImage.date && <span aria-hidden="true">·</span>}
+                    <span>
+                      <strong
+                        className={
+                          currentTheme === 'light'
+                            ? 'text-slate-900 font-semibold'
+                            : 'text-slate-200 font-medium'
+                        }
+                      >
+                        {previewImage.cameraInfo || 'Nikon Z8 · High Definition Output'}
+                      </strong>
+                    </span>
                   </div>
-                  <span className={`text-[10px] italic ${currentTheme === 'light' ? 'text-slate-400' : 'text-slate-600'}`}>
-                    Tip: Swipe or use Left/Right arrows
+                  <span
+                    className={`text-[11px] ${
+                      currentTheme === 'light' ? 'text-slate-400' : 'text-slate-500'
+                    }`}
+                  >
+                    Swipe or press Left / Right keys
                   </span>
                 </div>
               </div>
 
-              <div className={`pt-4 border-t flex flex-col sm:flex-row gap-3 ${
-                currentTheme === 'light' ? 'border-slate-200' : 'border-white/5'
-              }`}>
+              {/* Action Buttons */}
+              <div
+                className={`pt-3 border-t flex flex-col sm:flex-row gap-2.5 ${
+                  currentTheme === 'light' ? 'border-slate-200' : 'border-white/10'
+                }`}
+              >
                 <button
+                  type="button"
                   onClick={() => {
                     setPreviewImage(null);
-                    triggerQuickBooking('photography', `Hi Murari, I just saw your photo "${previewImage.title}" in your portfolio! I would like to inquire about similar event coverage details.`);
+                    triggerQuickBooking(
+                      'photography',
+                      `Hi Murari, I just saw your photo "${previewImage.title}" in your portfolio! I would like to inquire about similar event coverage details.`
+                    );
                   }}
-                  className="w-full sm:flex-1 bg-[#FF5500] hover:bg-[#FF4400] text-zinc-100 px-5 py-2.5 rounded-xl text-xs font-extrabold uppercase tracking-wide flex items-center justify-center gap-2 text-center cursor-pointer transition-all duration-200"
+                  className="w-full sm:flex-1 min-h-[44px] bg-[#FF5500] hover:bg-[#E04B00] text-white px-5 py-2.5 rounded-xl text-xs sm:text-sm font-semibold flex items-center justify-center gap-2 cursor-pointer transition-colors"
                 >
-                  <WhatsAppIcon size={14} /> <span className="text-center">Request Portfolio Similar Shoot</span>
+                  <WhatsAppIcon size={15} />
+                  <span>Book a Similar Shoot</span>
                 </button>
                 <button
+                  type="button"
                   onClick={() => setPreviewImage(null)}
-                  className={`w-full sm:w-auto px-5 py-2.5 rounded-xl text-xs font-extrabold uppercase tracking-wide cursor-pointer transition-colors ${
+                  className={`w-full sm:w-auto min-h-[44px] px-5 py-2.5 rounded-xl text-xs sm:text-sm font-semibold cursor-pointer transition-colors ${
                     currentTheme === 'light'
                       ? 'bg-slate-100 hover:bg-slate-200 text-slate-800'
-                      : 'bg-white/5 hover:bg-white/10 text-white'
+                      : 'bg-white/10 hover:bg-white/15 text-white'
                   }`}
                 >
-                  <span>Close Spec Preview</span>
+                  Close
                 </button>
               </div>
             </motion.div>
@@ -13626,7 +13839,7 @@ export default function App() {
             <p className={`max-w-sm leading-relaxed text-[11px] ${
               currentTheme === 'light' ? 'text-slate-600' : 'text-slate-400'
             }`}>
-              Discover expert doorstep IT hardware repairs and genuine operating system installations from Pixel Fix, alongside cinematic high-contrast wedding frames from Pixel Frame.
+              Discover expert doorstep IT hardware repairs and genuine operating system installations from TechVanta, alongside cinematic high-contrast wedding frames from Pixel Frame.
             </p>
           </div>
 
@@ -13652,7 +13865,7 @@ export default function App() {
               <div className={`flex items-center justify-between border-b pb-1 ${
                 currentTheme === 'light' ? 'border-slate-200' : 'border-white/5'
               }`}>
-                <span>Pixel Fix Support:</span>
+                <span>TechVanta Support:</span>
                 <a href={`tel:${contactPhoneIt}`} className="text-[#FF5500] font-bold hover:underline">
                   +91-{contactPhoneIt}
                 </a>
@@ -13706,7 +13919,7 @@ export default function App() {
                 >
                   <Lock size={12} className={vaultAccessState === 'APPROVED' ? 'text-emerald-500' : 'text-amber-500'} />
                   <span>
-                    {vaultAccessState === 'APPROVED' ? 'Pixel Fix Download Vault' : 'Payment Pending Approval'}
+                    {vaultAccessState === 'APPROVED' ? 'TechVanta Download Vault' : 'Payment Pending Approval'}
                   </span>
                 </button>
               </>
@@ -13763,7 +13976,7 @@ export default function App() {
                         ? 'bg-orange-500/10 text-[#FF5500] border border-[#FF5500]/20'
                         : 'bg-indigo-500/10 text-indigo-400 border border-indigo-400/20'
                     }`}>
-                      {activeDetailService.type === 'it' ? 'Pixel Fix IT Services' : 'Pixel Frame Photography'}
+                      {activeDetailService.type === 'it' ? 'TechVanta IT Services' : 'Pixel Frame Photography'}
                     </span>
                     <span className={`text-xs font-bold px-3 py-1 rounded-full ${
                       currentTheme === 'light' ? 'bg-slate-100 text-slate-700' : 'bg-white/5 text-slate-300'
@@ -13920,7 +14133,7 @@ export default function App() {
                       {editingItem.type === 'about' && 'Adjust Biography Narrative'}
                       {editingItem.type === 'gallery_item' && 'Configure Portfolio Showcase Item'}
                       {editingItem.type === 'testimonial' && 'Configure Customer Review'}
-                      {editingItem.type === 'pixelfix_review' && 'Configure Pixel Fix IT Review'}
+                      {editingItem.type === 'pixelfix_review' && 'Configure TechVanta IT Review'}
                       {editingItem.type === 'affiliate_link' && 'Configure Curated Affiliate Deal'}
                       {editingItem.type === 'social_link' && 'Configure Social Media Channel & Link'}
                     </h3>
@@ -15629,7 +15842,7 @@ export default function App() {
                   const phone = activeTab === 'pixelfix' ? contactPhoneIt : contactPhonePhotos;
                   const cleanPhone = getCleanWhatsAppNumber(phone);
                   const template = activeTab === 'pixelfix'
-                    ? "Hi Murari, I am visiting your Pixel Fix page and would like to inquire about doorstep IT diagnostic/support services."
+                    ? "Hi Murari, I am visiting your TechVanta page and would like to inquire about doorstep IT diagnostic/support services."
                     : "Hi Murari, I am visiting your Pixel Frame page and would like to inquire about your premium event photography/cinematography services.";
                   window.open(`https://wa.me/${cleanPhone}?text=${encodeURIComponent(template)}`, '_blank');
                 }}

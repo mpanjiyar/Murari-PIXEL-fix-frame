@@ -183,6 +183,17 @@ const FAQ_ITEMS = [
   },
 ];
 
+const MEGA_DOWNLOAD_DRIVE_URL = 'https://drive.google.com/drive/folders/1jkXdin8dyQ99mYKxC2JOczG8e7EHlF3C?usp=sharing';
+
+const resolveDirectMegaDriveUrl = (...candidates: Array<string | null | undefined>): string => {
+  for (const candidate of candidates) {
+    if (candidate && typeof candidate === 'string' && candidate.trim().startsWith('http') && !candidate.includes('vault-access')) {
+      return candidate.trim();
+    }
+  }
+  return MEGA_DOWNLOAD_DRIVE_URL;
+};
+
 export function StandaloneReelsOfferPage({
   currentTheme = 'normal',
   isAuthorized = false,
@@ -291,7 +302,7 @@ export function StandaloneReelsOfferPage({
               if (data.order.utrReference) setSubmittedUtr(data.order.utrReference);
               if (data.order.status === 'APPROVED' || data.order.status === 'approved') {
                 setOrderStatus('approved');
-                const vaultUrl = data.links?.masterGoogleDrive || data.order.masterDriveLink || config.masterDriveLink || (savedOrderId ? `/api/reels/vault-access/${savedOrderId.trim()}` : '');
+                const vaultUrl = resolveDirectMegaDriveUrl(data.links?.masterGoogleDrive, data.order.masterDriveLink, config.masterDriveLink);
                 setUnlockedDriveLink(vaultUrl);
                 setDownloadToken(data.order.downloadToken || ('TOKEN-' + Date.now().toString(36).toUpperCase()));
               } else if (data.order.status === 'REJECTED') {
@@ -310,7 +321,7 @@ export function StandaloneReelsOfferPage({
                   if (liveData.utrReference) setSubmittedUtr(liveData.utrReference);
                   if (liveData.status === 'APPROVED' || liveData.status === 'approved') {
                     setOrderStatus('approved');
-                    const vaultUrl = liveData.masterDriveLink || liveData.links?.masterGoogleDrive || config.masterDriveLink || (savedOrderId ? `/api/reels/vault-access/${savedOrderId.trim()}` : '');
+                    const vaultUrl = resolveDirectMegaDriveUrl(liveData.masterDriveLink, liveData.links?.masterGoogleDrive, config.masterDriveLink);
                     setUnlockedDriveLink(vaultUrl);
                     setDownloadToken(liveData.downloadToken || ('TOKEN-' + Date.now().toString(36).toUpperCase()));
                   } else if (liveData.status === 'PENDING_ADMIN_REVIEW' || liveData.status === 'PENDING_APPROVAL') {
@@ -328,7 +339,7 @@ export function StandaloneReelsOfferPage({
                   const liveData = snap.data();
                   if (liveData.status === 'APPROVED' || liveData.status === 'approved') {
                     setOrderStatus('approved');
-                    const vaultUrl = liveData.masterDriveLink || liveData.links?.masterGoogleDrive || config.masterDriveLink || (savedOrderId ? `/api/reels/vault-access/${savedOrderId.trim()}` : '');
+                    const vaultUrl = resolveDirectMegaDriveUrl(liveData.masterDriveLink, liveData.links?.masterGoogleDrive, config.masterDriveLink);
                     setUnlockedDriveLink(vaultUrl);
                     setDownloadToken(liveData.downloadToken || ('TOKEN-' + Date.now().toString(36).toUpperCase()));
                   }
@@ -398,7 +409,7 @@ export function StandaloneReelsOfferPage({
             if (liveData) {
               if (liveData.status === 'APPROVED' || liveData.status === 'approved') {
                 setOrderStatus('approved');
-                const vaultUrl = liveData.masterDriveLink || liveData.links?.masterGoogleDrive || config.masterDriveLink || (orderId ? `/api/reels/vault-access/${orderId}` : '');
+                const vaultUrl = resolveDirectMegaDriveUrl(liveData.masterDriveLink, liveData.links?.masterGoogleDrive, config.masterDriveLink);
                 setUnlockedDriveLink(vaultUrl);
                 setDownloadToken(liveData.downloadToken || ('TOKEN-' + Date.now().toString(36).toUpperCase()));
                 showToast('Your Payment Has Been Verified and Approved!', 'success');
@@ -438,7 +449,7 @@ export function StandaloneReelsOfferPage({
           if (payload.orderId === orderId || payload.id === orderId) {
             if (payload.eventType === 'ORDER_APPROVED' || payload.status === 'APPROVED') {
               setOrderStatus('approved');
-              const vaultUrl = payload.masterDriveLink || config.masterDriveLink || (orderId ? `/api/reels/vault-access/${orderId}` : '');
+              const vaultUrl = resolveDirectMegaDriveUrl(payload.masterDriveLink, config.masterDriveLink);
               setUnlockedDriveLink(vaultUrl);
               setDownloadToken(payload.downloadToken || ('TOKEN-' + Date.now().toString(36).toUpperCase()));
               showToast('Your Payment Has Been Verified and Approved!', 'success');
@@ -474,7 +485,7 @@ export function StandaloneReelsOfferPage({
           if (data.success && data.order) {
             if (data.order.status === 'APPROVED' || data.order.status === 'approved') {
               setOrderStatus('approved');
-              const vaultUrl = data.links?.masterGoogleDrive || data.order.masterDriveLink || config.masterDriveLink || (orderId ? `/api/reels/vault-access/${orderId}` : '');
+              const vaultUrl = resolveDirectMegaDriveUrl(data.links?.masterGoogleDrive, data.order.masterDriveLink, config.masterDriveLink);
               setUnlockedDriveLink(vaultUrl);
               setDownloadToken(data.order.downloadToken || ('TOKEN-' + Date.now().toString(36).toUpperCase()));
               showToast('Your Payment Has Been Verified and Approved!', 'success');
@@ -630,7 +641,7 @@ export function StandaloneReelsOfferPage({
 
         if (result.order?.status === 'APPROVED') {
           setOrderStatus('approved');
-          setUnlockedDriveLink(result.links?.masterGoogleDrive || (assignedId ? `/api/reels/vault-access/${assignedId}` : ''));
+          setUnlockedDriveLink(resolveDirectMegaDriveUrl(result.links?.masterGoogleDrive, result.order?.masterDriveLink, config.masterDriveLink));
           setDownloadToken(result.order.downloadToken || '');
           showToast('Your Payment Has Been Verified and Approved!', 'success');
         } else {
@@ -857,12 +868,12 @@ export function StandaloneReelsOfferPage({
       const normStatus = String(resolvedOrder.status || '').toUpperCase();
       if (normStatus === 'APPROVED') {
         setOrderStatus('approved');
-        const driveUrl =
-          resolvedOrder.masterDriveLink ||
-          resolvedOrder.links?.masterGoogleDrive ||
-          (resolvedOrder as any).links?.masterGoogleDrive ||
-          config.masterDriveLink ||
-          (resolvedOrder.id ? `/api/reels/vault-access/${resolvedOrder.id}` : '');
+        const driveUrl = resolveDirectMegaDriveUrl(
+          resolvedOrder.googleDriveLink,
+          resolvedOrder.masterDriveLink,
+          resolvedOrder.links?.masterGoogleDrive,
+          config.masterDriveLink
+        );
         setUnlockedDriveLink(driveUrl);
         setDownloadToken(resolvedOrder.downloadToken || ('TOKEN-' + Date.now().toString(36).toUpperCase()));
         showToast('Your Payment Has Been Verified and Approved!', 'success');
@@ -1625,40 +1636,49 @@ export function StandaloneReelsOfferPage({
                         </div>
                       </div>
 
-                      {/* Primary Redirect Button to Google Drive */}
-                      <div className="space-y-2 pt-1">
+                      {/* Primary Redirect Button to Mega Download Link (Google Drive) */}
+                      <div className="space-y-2.5 pt-1">
                         <a
-                          href={unlockedDriveLink || 'https://drive.google.com/drive/folders/1jkXdin8dyQ99mYKxC2JOczG8e7EHlF3C?usp=sharing'}
+                          href={resolveDirectMegaDriveUrl(unlockedDriveLink, config.masterDriveLink)}
                           target="_blank"
                           rel="noopener noreferrer"
                           onClick={() => {
-                            showToast('Opening Google Drive Master Folder in new tab...', 'success');
+                            showToast('Opening Mega Pack Google Drive Download Folder...', 'success');
                           }}
                           className="w-full py-3.5 px-5 rounded-xl font-mono font-black text-sm uppercase tracking-wider bg-gradient-to-r from-emerald-500 via-teal-500 to-emerald-600 hover:from-emerald-400 hover:to-teal-400 text-white flex items-center justify-center gap-2.5 shadow-xl shadow-emerald-500/25 hover:shadow-emerald-500/40 border border-emerald-400/50 transition-all cursor-pointer active:scale-[0.98] min-h-[50px]"
                         >
                           <ExternalLink size={18} />
-                          <span>Open Master Google Drive ↗</span>
+                          <span>Mega Download Link — Open Drive ↗</span>
                         </a>
 
                         <div className="flex gap-2">
                           <button
                             type="button"
                             onClick={() => {
-                              const driveLink = unlockedDriveLink || 'https://drive.google.com/drive/folders/1jkXdin8dyQ99mYKxC2JOczG8e7EHlF3C?usp=sharing';
+                              const driveLink = resolveDirectMegaDriveUrl(unlockedDriveLink, config.masterDriveLink);
                               navigator.clipboard.writeText(driveLink);
                               setCopiedLink('Drive Link');
-                              showToast('Google Drive link copied to clipboard!', 'success');
+                              showToast('Mega Download link copied to clipboard!', 'success');
                               setTimeout(() => setCopiedLink(null), 2500);
                             }}
-                            className={`flex-1 py-2 px-3 rounded-xl font-mono text-xs font-bold border flex items-center justify-center gap-1.5 transition-colors cursor-pointer ${
+                            className={`flex-1 py-2.5 px-3 rounded-xl font-mono text-xs font-bold border flex items-center justify-center gap-1.5 transition-colors cursor-pointer ${
                               isLight
                                 ? 'bg-white hover:bg-slate-100 text-slate-800 border-slate-300'
                                 : 'bg-white/10 hover:bg-white/20 text-white border-white/20'
                             }`}
                           >
                             {copiedLink === 'Drive Link' ? <Check size={14} className="text-emerald-500" /> : <Copy size={14} />}
-                            <span>{copiedLink === 'Drive Link' ? 'Copied to Clipboard!' : 'Copy Drive Link'}</span>
+                            <span>{copiedLink === 'Drive Link' ? 'Copied to Clipboard!' : 'Copy Mega Download Link'}</span>
                           </button>
+                        </div>
+
+                        <div className={`p-3 rounded-xl border text-[11px] font-mono space-y-1 ${
+                          isLight ? 'bg-white border-slate-200 text-slate-700' : 'bg-black/50 border-white/10 text-zinc-400'
+                        }`}>
+                          <span className={`text-[10px] uppercase font-bold block ${isLight ? 'text-slate-500' : 'text-zinc-500'}`}>Mega Download Google Drive URL:</span>
+                          <p className={`font-mono text-[11px] break-all select-all font-bold ${isLight ? 'text-emerald-950' : 'text-emerald-400'}`}>
+                            {resolveDirectMegaDriveUrl(unlockedDriveLink, config.masterDriveLink)}
+                          </p>
                         </div>
                       </div>
                     </div>
@@ -1757,7 +1777,7 @@ export function StandaloneReelsOfferPage({
                           const d = await res.json();
                           if (d.success && d.order?.status === 'APPROVED') {
                             setOrderStatus('approved');
-                            setUnlockedDriveLink(d.links?.masterGoogleDrive || (orderId ? `/api/reels/vault-access/${orderId}` : ''));
+                            setUnlockedDriveLink(resolveDirectMegaDriveUrl(d.links?.masterGoogleDrive, d.order?.masterDriveLink, config.masterDriveLink));
                             setDownloadToken(d.order?.downloadToken || '');
                             showToast('Your Payment Has Been Verified and Approved!', 'success');
                           } else {

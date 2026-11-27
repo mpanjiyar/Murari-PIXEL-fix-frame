@@ -49,7 +49,7 @@ app.use((req, res, next) => {
   next();
 });
 
-// Register Pixel Fix Secure Vault routes
+// Register TechVanta Secure Vault routes
 registerVaultRoutes(app);
 
 // Register 150K+ Reels Pack & Durga Puja Store routes

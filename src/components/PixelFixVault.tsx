@@ -1289,7 +1289,7 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
               <div className="min-w-0">
                 <div className="flex items-center gap-2">
                   <h1 className="text-xs sm:text-sm font-black uppercase tracking-wider text-white truncate font-mono">
-                    Pixel Fix Vault
+                    TechVanta Vault
                   </h1>
                   <span className="hidden md:inline-block px-2 py-0.5 rounded-full bg-[#FF5500]/10 text-[#FF5500] border border-[#FF5500]/25 text-[9px] font-mono font-bold uppercase">
                     Knowledge Base & Documents

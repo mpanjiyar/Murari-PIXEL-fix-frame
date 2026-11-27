@@ -834,7 +834,7 @@ export const INITIAL_MEGAPACK_RESOURCES: MegaPackResource[] = [
   // Page 9: COMMUNITY & SHARED CHANNELS (3 Items)
   {
     id: 'youtube-channel',
-    title: 'Pixel Fix Official YouTube Channel',
+    title: 'TechVanta Official YouTube Channel',
     category: 'bonuses',
     categoryLabel: 'YouTube',
     categoryColor: 'text-red-500 bg-red-500/10 border-red-500/30',

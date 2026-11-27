@@ -1050,6 +1050,9 @@ reelsRouter.get('/order-status/:orderId', async (req: Request, res: Response) =>
     }
 
     const authorizedProxyLink = `/api/reels/vault-access/${order.id}${order.downloadToken ? `?token=${encodeURIComponent(order.downloadToken)}` : ''}`;
+    const directMegaDriveUrl = (order.masterDriveLink && order.masterDriveLink.startsWith('http') && !order.masterDriveLink.includes('vault-access'))
+      ? order.masterDriveLink
+      : (storeConfig.masterDriveLink || 'https://drive.google.com/drive/folders/1jkXdin8dyQ99mYKxC2JOczG8e7EHlF3C?usp=sharing');
 
     return res.json({
       success: true,
@@ -1069,7 +1072,8 @@ reelsRouter.get('/order-status/:orderId', async (req: Request, res: Response) =>
         // Only reveal authorized download URL if explicitly APPROVED by admin Murari
         downloadToken: isApproved ? order.downloadToken : undefined,
         downloadExpiresAt: isApproved ? order.downloadExpiresAt : undefined,
-        masterDriveLink: isApproved ? authorizedProxyLink : undefined,
+        masterDriveLink: isApproved ? directMegaDriveUrl : undefined,
+        googleDriveLink: isApproved ? directMegaDriveUrl : undefined,
       },
       approvalNotice:
         order.status === 'APPROVED'
@@ -1078,7 +1082,8 @@ reelsRouter.get('/order-status/:orderId', async (req: Request, res: Response) =>
           ? 'Your request was not approved by the administrator.'
           : 'Your payment has been received and your order is waiting for admin approval.',
       links: isApproved ? {
-        masterGoogleDrive: authorizedProxyLink,
+        masterGoogleDrive: directMegaDriveUrl,
+        vaultAccessRoute: authorizedProxyLink,
         directTokenDownload: order.downloadToken ? `/api/reels/download/${order.downloadToken}?category=all` : undefined,
       } : undefined,
     });
@@ -1533,6 +1538,9 @@ reelsRouter.post('/submit-payment-reference', async (req: Request, res: Response
 
     // If order is already APPROVED, return approved state
     if (order.status === 'APPROVED' && order.downloadToken) {
+      const directMegaDriveUrl = (order.masterDriveLink && order.masterDriveLink.startsWith('http') && !order.masterDriveLink.includes('vault-access'))
+        ? order.masterDriveLink
+        : (storeConfig.masterDriveLink || 'https://drive.google.com/drive/folders/1jkXdin8dyQ99mYKxC2JOczG8e7EHlF3C?usp=sharing');
       return res.json({
         success: true,
         message: 'Your payment has been verified and your download access has been approved.',
@@ -1542,9 +1550,12 @@ reelsRouter.post('/submit-payment-reference', async (req: Request, res: Response
           downloadToken: order.downloadToken,
           downloadExpiresAt: order.downloadExpiresAt,
           utrReference: order.utrReference,
+          masterDriveLink: directMegaDriveUrl,
+          googleDriveLink: directMegaDriveUrl,
         },
         links: {
-          masterGoogleDrive: `/api/reels/vault-access/${order.downloadToken || order.id}?phone=${encodeURIComponent(order.customerPhone)}`,
+          masterGoogleDrive: directMegaDriveUrl,
+          vaultAccessRoute: `/api/reels/vault-access/${order.downloadToken || order.id}?phone=${encodeURIComponent(order.customerPhone)}`,
           directTokenDownload: `/api/reels/download/${order.downloadToken}?category=all`,
         },
       });
@@ -2952,6 +2963,8 @@ reelsRouter.post('/admin/config', (req: Request, res: Response) => {
     }
     if (typeof masterDriveLink === 'string' && masterDriveLink.trim()) {
       storeConfig.masterDriveLink = masterDriveLink.trim();
+      popupConfig.masterVaultLink = masterDriveLink.trim();
+      persistPopupConfig();
     }
     if (upiId && typeof upiId === 'string' && upiId.includes('@')) {
       storeConfig.upiId = upiId.trim();
@@ -3042,6 +3055,10 @@ reelsRouter.post('/admin/popup-config', (req: Request, res: Response) => {
     }
     if (typeof incoming.masterVaultLink === 'string') {
       popupConfig.masterVaultLink = incoming.masterVaultLink.trim();
+      if (popupConfig.masterVaultLink.startsWith('http')) {
+        storeConfig.masterDriveLink = popupConfig.masterVaultLink;
+        persistConfig();
+      }
     }
     if (typeof incoming.supportLink === 'string') {
       popupConfig.supportLink = incoming.supportLink.trim();

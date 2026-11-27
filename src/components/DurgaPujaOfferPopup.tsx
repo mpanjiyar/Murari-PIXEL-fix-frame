@@ -47,7 +47,6 @@ export const DurgaPujaOfferPopup: React.FC<DurgaPujaOfferPopupProps> = ({
   activeTab,
 }) => {
   const [isOpen, setIsOpen] = useState(false);
-  const [isDismissed, setIsDismissed] = useState(false);
   const [mounted, setMounted] = useState(false);
   const [isAdminModalOpen, setIsAdminModalOpen] = useState(false);
 
@@ -92,25 +91,11 @@ export const DurgaPujaOfferPopup: React.FC<DurgaPujaOfferPopupProps> = ({
     }
   }, []);
 
-  // Check session storage on mount and fetch config
+  // Mount and fetch latest config only — NEVER auto-open the Puja Offer modal
   useEffect(() => {
     setMounted(true);
     fetchConfig();
-
-    try {
-      const alreadyDismissed = sessionStorage.getItem('durga_puja_offer_dismissed');
-      if (!alreadyDismissed && !isCheckoutActive && config.enabled !== false) {
-        const timer = setTimeout(() => {
-          setIsOpen(true);
-        }, 1200);
-        return () => clearTimeout(timer);
-      } else if (alreadyDismissed) {
-        setIsDismissed(true);
-      }
-    } catch {
-      setIsOpen(true);
-    }
-  }, [isCheckoutActive, fetchConfig, config.enabled]);
+  }, [fetchConfig]);
 
   // Real-time updates via SSE listener
   useEffect(() => {
@@ -159,10 +144,6 @@ export const DurgaPujaOfferPopup: React.FC<DurgaPujaOfferPopupProps> = ({
   // Handle closing popup
   const handleClose = useCallback(() => {
     setIsOpen(false);
-    setIsDismissed(true);
-    try {
-      sessionStorage.setItem('durga_puja_offer_dismissed', 'true');
-    } catch {}
   }, []);
 
   // Keyboard Escape listener
@@ -177,7 +158,7 @@ export const DurgaPujaOfferPopup: React.FC<DurgaPujaOfferPopupProps> = ({
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [isOpen, handleClose, isAdminModalOpen]);
 
-  // Re-open from floating launcher - opens offer popup
+  // Explicit click handler from floating offer button — opens offer popup on demand
   const handleReopen = () => {
     setIsOpen(true);
   };

@@ -60,8 +60,18 @@ export const MegaPackBundleDirectory: React.FC<MegaPackBundleDirectoryProps> = (
     refreshResources,
   } = useMegaPackRegistry(propMasterDriveLink, { token: downloadToken, orderId, phone: customerPhone });
 
+  const DEFAULT_MEGA_DOWNLOAD_URL = 'https://drive.google.com/drive/folders/1jkXdin8dyQ99mYKxC2JOczG8e7EHlF3C?usp=sharing';
+  const resolveDirectMegaUrl = (...candidates: Array<string | null | undefined>) => {
+    for (const c of candidates) {
+      if (c && c.trim().startsWith('http') && !c.includes('vault-access')) {
+        return c.trim();
+      }
+    }
+    return DEFAULT_MEGA_DOWNLOAD_URL;
+  };
+
   const effectiveMasterDriveLink = isApprovedAccess
-    ? (propMasterDriveLink?.trim() || liveMasterDriveLink?.trim() || (orderId ? `/api/reels/vault-access/${orderId}` : ''))
+    ? resolveDirectMegaUrl(propMasterDriveLink, liveMasterDriveLink)
     : '';
 
   const [activeCategory, setActiveCategory] = useState<string>('all');
@@ -388,7 +398,7 @@ export const MegaPackBundleDirectory: React.FC<MegaPackBundleDirectoryProps> = (
               PAGE 9 • CREATOR COMMUNITY
             </span>
             <h4 className="text-lg sm:text-xl font-bold text-white">
-              Thank You! Welcome to the Pixel Fix Creator Community
+              Thank You! Welcome to the TechVanta Creator Community
             </h4>
           </div>
           <span className="px-3 py-1 rounded-full text-[10px] font-mono text-zinc-400 bg-black/60 border border-white/10">
