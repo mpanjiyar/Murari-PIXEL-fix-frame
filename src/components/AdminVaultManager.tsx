@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import {
   Lock,
   Unlock,
@@ -46,6 +46,31 @@ const VAULT_CATEGORIES = [
   'General'
 ];
 
+const ADMIN_VAULT_INACTIVITY_MS = 5 * 60 * 1000;
+
+function sanitizeAdminPasswordInput(raw: string): string {
+  return raw
+    .replace(/[\u200B-\u200D\uFEFF\u00AD]/g, '')
+    .replace(/\u00A0/g, ' ')
+    .normalize('NFC')
+    .trim();
+}
+
+function formatAdminCountdown(totalSeconds: number): string {
+  const safe = Math.max(0, Math.floor(totalSeconds));
+  const mins = Math.floor(safe / 60);
+  const secs = safe % 60;
+  return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+}
+
+function upsertAdminVaultItem(list: VaultItem[], incoming: VaultItem): VaultItem[] {
+  const idx = list.findIndex((it) => it.id === incoming.id);
+  if (idx === -1) return [incoming, ...list];
+  const next = [...list];
+  next[idx] = incoming;
+  return next;
+}
+
 export const AdminVaultManager: React.FC<AdminVaultManagerProps> = ({
   adminKey,
   currentTheme = 'normal'
@@ -82,9 +107,20 @@ export const AdminVaultManager: React.FC<AdminVaultManagerProps> = ({
 
   // Strict in-memory Vault Bearer token (never persisted in storage)
   const [vaultToken, setVaultToken] = useState<string | null>(null);
+  const vaultTokenRef = useRef<string | null>(null);
   const [vaultUnlockInput, setVaultUnlockInput] = useState('');
+  const [showAdminVaultPassword, setShowAdminVaultPassword] = useState(false);
   const [vaultUnlockError, setVaultUnlockError] = useState<string | null>(null);
   const [isUnlockingVault, setIsUnlockingVault] = useState(false);
+  const [liveSyncStatus, setLiveSyncStatus] = useState<'connected' | 'connecting' | 'offline'>('offline');
+  const [remainingSeconds, setRemainingSeconds] = useState<number>(Math.round(ADMIN_VAULT_INACTIVITY_MS / 1000));
+  const deadlineRef = useRef<number>(0);
+  const lastPingRef = useRef<number>(0);
+  const isPingingRef = useRef<boolean>(false);
+
+  useEffect(() => {
+    vaultTokenRef.current = vaultToken;
+  }, [vaultToken]);
 
   // Password change state
   const [currentVaultPassword, setCurrentVaultPassword] = useState('');
@@ -108,22 +144,116 @@ export const AdminVaultManager: React.FC<AdminVaultManagerProps> = ({
     return headers;
   }, [vaultToken]);
 
+  const handleLockAdminVault = useCallback((reason?: string) => {
+    const activeToken = vaultTokenRef.current;
+    vaultTokenRef.current = null;
+    deadlineRef.current = 0;
+    if (activeToken) {
+      fetch('/api/vault/lock', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${activeToken}`
+        },
+        body: JSON.stringify({ token: activeToken }),
+        keepalive: true
+      }).catch(() => {});
+    }
+    setVaultToken(null);
+    setItems([]);
+    setStats(null);
+    setLiveSyncStatus('offline');
+    setActiveModal('none');
+    setRemainingSeconds(Math.round(ADMIN_VAULT_INACTIVITY_MS / 1000));
+    if (reason) {
+      setVaultUnlockError(reason);
+    }
+  }, []);
+
+  const pingAdminSession = useCallback(async (force = false) => {
+    const activeToken = vaultTokenRef.current;
+    if (!activeToken || isPingingRef.current) return;
+    const now = Date.now();
+    if (!force && now - lastPingRef.current < 25000) return;
+
+    isPingingRef.current = true;
+    lastPingRef.current = now;
+    try {
+      const res = await fetch('/api/vault/session/ping', {
+        method: 'POST',
+        credentials: 'include',
+        cache: 'no-store',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${activeToken}`
+        }
+      });
+      if (res.status === 401 || res.status === 403) {
+        handleLockAdminVault('Vault session expired. Please enter the Vault password again.');
+        return;
+      }
+      const data = await res.json();
+      if (data.success && typeof data.expiresIn === 'number') {
+        const nextDeadline = Date.now() + data.expiresIn * 1000;
+        deadlineRef.current = nextDeadline;
+        setRemainingSeconds(Math.max(0, Math.ceil(data.expiresIn)));
+      }
+    } catch {
+      // Keep local countdown running smoothly on transient hiccups
+    } finally {
+      isPingingRef.current = false;
+    }
+  }, [handleLockAdminVault]);
+
   const handleUnlockAdminVault = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!vaultUnlockInput.trim()) return;
+    const cleanedPassword = sanitizeAdminPasswordInput(vaultUnlockInput);
+    if (!cleanedPassword) return;
     setIsUnlockingVault(true);
     setVaultUnlockError(null);
     try {
-      const res = await fetch('/api/vault/auth', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ password: vaultUnlockInput.trim() })
-      });
-      const data = await res.json();
+      const sendAuth = () =>
+        fetch('/api/vault/auth', {
+          method: 'POST',
+          credentials: 'include',
+          cache: 'no-store',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ password: cleanedPassword })
+        });
+      let res = await sendAuth();
+      let rawText = await res.text();
+      if ((res.status === 502 || res.status === 503 || res.status === 504) && !rawText.trim().startsWith('{')) {
+        await new Promise((resolve) => setTimeout(resolve, 800));
+        res = await sendAuth();
+        rawText = await res.text();
+      }
+      let data: any = null;
+      if (rawText.trim().startsWith('{')) {
+        try {
+          data = JSON.parse(rawText);
+        } catch {
+          data = null;
+        }
+      }
+      if (!data) {
+        if (res.status === 401 || res.status === 403) {
+          setVaultUnlockError('Incorrect Vault password.');
+          return;
+        }
+        setVaultUnlockError('Unable to reach the Vault server right now. Please refresh and try again.');
+        return;
+      }
       if (!res.ok || !data.success || !data.token) {
         setVaultUnlockError(data.error || 'Incorrect Vault password.');
         return;
       }
+      if (Array.isArray(data.items)) {
+        setItems(data.items);
+      }
+      const ttlSeconds = typeof data.expiresIn === 'number' ? data.expiresIn : Math.round(ADMIN_VAULT_INACTIVITY_MS / 1000);
+      deadlineRef.current = Date.now() + ttlSeconds * 1000;
+      lastPingRef.current = Date.now();
+      setRemainingSeconds(ttlSeconds);
       setVaultToken(data.token);
       setVaultUnlockInput('');
     } catch {
@@ -144,9 +274,9 @@ export const AdminVaultManager: React.FC<AdminVaultManagerProps> = ({
     setIsLoading(true);
     try {
       const [itemsRes, statsRes, recRes] = await Promise.all([
-        fetch('/api/vault/items', { headers: getHeaders() }).catch(() => null),
-        fetch('/api/vault/stats', { headers: getHeaders() }).catch(() => null),
-        fetch('/api/vault/recovery-info', { headers: getHeaders() }).catch(() => null)
+        fetch('/api/vault/items', { credentials: 'include', cache: 'no-store', headers: getHeaders() }).catch(() => null),
+        fetch('/api/vault/stats', { credentials: 'include', cache: 'no-store', headers: getHeaders() }).catch(() => null),
+        fetch('/api/vault/recovery-info', { credentials: 'include', cache: 'no-store', headers: getHeaders() }).catch(() => null)
       ]);
 
       if (itemsRes && (itemsRes.status === 401 || itemsRes.status === 403)) {
@@ -186,55 +316,187 @@ export const AdminVaultManager: React.FC<AdminVaultManagerProps> = ({
     fetchData();
   }, [fetchData]);
 
-  // Auto-lock Admin Vault Manager after 5 minutes of inactivity
+  // Wall-clock digital session countdown & server-synced keepalive (5 min inactivity auto-lock)
   useEffect(() => {
     if (!vaultToken) return;
-    const INACTIVITY_MS = 5 * 60 * 1000;
-    let lastActivity = Date.now();
     let locked = false;
+    if (!deadlineRef.current || deadlineRef.current <= Date.now()) {
+      deadlineRef.current = Date.now() + ADMIN_VAULT_INACTIVITY_MS;
+    }
+    setRemainingSeconds(Math.max(0, Math.ceil((deadlineRef.current - Date.now()) / 1000)));
 
-    const lockSession = () => {
+    const triggerTimeoutLock = () => {
       if (locked) return;
       locked = true;
-      fetch('/api/vault/lock', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${vaultToken}`
-        },
-        body: JSON.stringify({ token: vaultToken }),
-        keepalive: true
-      }).catch(() => {});
-      setVaultToken(null);
-      setItems([]);
-      setStats(null);
-      setActiveModal('none');
-      setVaultUnlockError('Vault locked automatically after 5 minutes of inactivity.');
+      handleLockAdminVault('Vault locked automatically after 5 minutes of inactivity.');
     };
 
     const onActivity = () => {
+      if (locked) return;
       const now = Date.now();
-      if (now - lastActivity >= INACTIVITY_MS) {
-        lockSession();
+      if (deadlineRef.current > 0 && now >= deadlineRef.current) {
+        triggerTimeoutLock();
         return;
       }
-      lastActivity = now;
+      deadlineRef.current = now + ADMIN_VAULT_INACTIVITY_MS;
+      setRemainingSeconds(Math.round(ADMIN_VAULT_INACTIVITY_MS / 1000));
+      void pingAdminSession(false);
     };
 
-    const interval = setInterval(() => {
-      if (Date.now() - lastActivity >= INACTIVITY_MS) {
-        lockSession();
+    const tick = setInterval(() => {
+      if (locked || !deadlineRef.current) return;
+      const diffMs = deadlineRef.current - Date.now();
+      if (diffMs <= 0) {
+        setRemainingSeconds(0);
+        triggerTimeoutLock();
+        return;
       }
-    }, 5000);
+      setRemainingSeconds(Math.ceil(diffMs / 1000));
+    }, 250);
 
     const events: Array<keyof WindowEventMap> = ['mousemove', 'mousedown', 'keydown', 'scroll', 'touchstart', 'click'];
     events.forEach((evt) => window.addEventListener(evt, onActivity, { passive: true }));
 
     return () => {
-      clearInterval(interval);
+      clearInterval(tick);
       events.forEach((evt) => window.removeEventListener(evt, onActivity));
     };
-  }, [vaultToken]);
+  }, [vaultToken, handleLockAdminVault, pingAdminSession]);
+
+  // Real-time Main Vault SSE synchronization (single-use ticket + auto-reconnect)
+  useEffect(() => {
+    if (!vaultToken) {
+      setLiveSyncStatus('offline');
+      return;
+    }
+
+    let cancelled = false;
+    let eventSource: EventSource | null = null;
+    let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+    let attempt = 0;
+
+    const cleanup = () => {
+      if (reconnectTimer) {
+        clearTimeout(reconnectTimer);
+        reconnectTimer = null;
+      }
+      if (eventSource) {
+        try {
+          eventSource.close();
+        } catch {}
+        eventSource = null;
+      }
+    };
+
+    const scheduleReconnect = () => {
+      if (cancelled || !vaultTokenRef.current) return;
+      setLiveSyncStatus('connecting');
+      const delay = Math.min(15000, 1000 * Math.pow(2, attempt));
+      attempt += 1;
+      reconnectTimer = setTimeout(() => {
+        void connect(true);
+      }, delay);
+    };
+
+    const connect = async (isReconnect: boolean) => {
+      if (cancelled || !vaultTokenRef.current) return;
+      cleanup();
+      setLiveSyncStatus('connecting');
+
+      try {
+        const ticketRes = await fetch('/api/vault/stream-ticket', {
+          method: 'POST',
+          credentials: 'include',
+          cache: 'no-store',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${vaultTokenRef.current}`
+          }
+        });
+        if (ticketRes.status === 401 || ticketRes.status === 403) {
+          handleLockAdminVault('Vault session expired. Please enter the Vault password again.');
+          return;
+        }
+        const ticketData = await ticketRes.json();
+        if (!ticketRes.ok || !ticketData.success || !ticketData.ticket) {
+          scheduleReconnect();
+          return;
+        }
+        if (cancelled) return;
+
+        const es = new EventSource(`/api/vault/events?ticket=${encodeURIComponent(ticketData.ticket)}`, {
+          withCredentials: true
+        });
+        eventSource = es;
+
+        es.addEventListener('connected', () => {
+          attempt = 0;
+          setLiveSyncStatus('connected');
+          if (isReconnect) {
+            void fetchData();
+          }
+        });
+
+        es.addEventListener('vault:item_upsert', (ev: MessageEvent) => {
+          try {
+            const payload = JSON.parse(ev.data);
+            if (payload?.item) {
+              setItems((prev) => upsertAdminVaultItem(prev, payload.item));
+            }
+          } catch {}
+        });
+
+        es.addEventListener('vault:item_delete', (ev: MessageEvent) => {
+          try {
+            const payload = JSON.parse(ev.data);
+            if (payload?.id) {
+              setItems((prev) => prev.filter((it) => it.id !== payload.id));
+            }
+          } catch {}
+        });
+
+        es.addEventListener('vault:items_sync', (ev: MessageEvent) => {
+          try {
+            const payload = JSON.parse(ev.data);
+            if (Array.isArray(payload?.items)) {
+              setItems(payload.items);
+            }
+          } catch {}
+        });
+
+        es.addEventListener('session_locked', () => {
+          cleanup();
+          handleLockAdminVault('Vault session was locked or expired.');
+        });
+
+        es.onerror = () => {
+          if (cancelled) return;
+          cleanup();
+          scheduleReconnect();
+        };
+      } catch {
+        scheduleReconnect();
+      }
+    };
+
+    void connect(false);
+
+    const onOnline = () => {
+      if (!cancelled && vaultTokenRef.current) {
+        attempt = 0;
+        void fetchData();
+        void connect(true);
+      }
+    };
+
+    window.addEventListener('online', onOnline);
+
+    return () => {
+      cancelled = true;
+      window.removeEventListener('online', onOnline);
+      cleanup();
+    };
+  }, [vaultToken, fetchData, handleLockAdminVault]);
 
   // Format bytes
   const formatBytes = (bytes: number): string => {
@@ -428,6 +690,8 @@ export const AdminVaultManager: React.FC<AdminVaultManagerProps> = ({
     try {
       const res = await fetch('/api/vault/change-password', {
         method: 'POST',
+        credentials: 'include',
+        cache: 'no-store',
         headers: getHeaders(),
         body: JSON.stringify({
           currentPassword: currentVaultPassword,
@@ -435,8 +699,16 @@ export const AdminVaultManager: React.FC<AdminVaultManagerProps> = ({
         })
       });
 
-      const data = await res.json();
-      if (res.ok && data.success) {
+      const rawText = await res.text();
+      let data: any = null;
+      if (rawText.trim().startsWith('{')) {
+        try {
+          data = JSON.parse(rawText);
+        } catch {
+          data = null;
+        }
+      }
+      if (res.ok && data?.success) {
         setFeedbackMsg({ type: 'success', text: 'Vault password updated! Locking session...' });
         setTimeout(() => {
           setActiveModal('none');
@@ -446,7 +718,10 @@ export const AdminVaultManager: React.FC<AdminVaultManagerProps> = ({
           setVaultToken(null);
         }, 1400);
       } else {
-        setFeedbackMsg({ type: 'error', text: data.error || 'Failed to change password.' });
+        setFeedbackMsg({
+          type: 'error',
+          text: data?.error || (res.status === 401 || res.status === 403 ? 'Current Vault password is incorrect.' : 'Failed to change password.')
+        });
       }
     } catch (e) {
       setFeedbackMsg({ type: 'error', text: 'Network error updating password.' });
@@ -514,20 +789,34 @@ export const AdminVaultManager: React.FC<AdminVaultManagerProps> = ({
         )}
 
         <form onSubmit={handleUnlockAdminVault} className="space-y-3">
-          <input
-            type="password"
-            value={vaultUnlockInput}
-            onChange={(e) => {
-              setVaultUnlockInput(e.target.value);
-              setVaultUnlockError(null);
-            }}
-            placeholder="Enter Vault password..."
-            required
-            className="w-full bg-[#0d0e17] border border-white/15 focus:border-[#FF5500] rounded-xl px-3.5 py-2.5 text-xs text-white outline-none font-mono"
-          />
+          <div className="relative">
+            <input
+              type={showAdminVaultPassword ? 'text' : 'password'}
+              value={vaultUnlockInput}
+              onChange={(e) => {
+                setVaultUnlockInput(e.target.value);
+                setVaultUnlockError(null);
+              }}
+              placeholder="Enter Vault password..."
+              autoComplete="current-password"
+              autoCapitalize="none"
+              autoCorrect="off"
+              spellCheck={false}
+              required
+              className="w-full bg-[#0d0e17] border border-white/15 focus:border-[#FF5500] rounded-xl pl-3.5 pr-10 py-2.5 text-xs text-white outline-none font-mono"
+            />
+            <button
+              type="button"
+              onClick={() => setShowAdminVaultPassword((prev) => !prev)}
+              aria-label={showAdminVaultPassword ? 'Hide password' : 'Show password'}
+              className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-white p-1 cursor-pointer"
+            >
+              <Eye size={15} />
+            </button>
+          </div>
           <button
             type="submit"
-            disabled={isUnlockingVault || !vaultUnlockInput.trim()}
+            disabled={isUnlockingVault || !sanitizeAdminPasswordInput(vaultUnlockInput)}
             className="w-full py-2.5 rounded-xl bg-[#FF5500] hover:bg-[#FF4400] text-white text-xs font-mono font-bold uppercase flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
           >
             <Unlock size={14} />
@@ -540,19 +829,71 @@ export const AdminVaultManager: React.FC<AdminVaultManagerProps> = ({
 
   return (
     <div className="space-y-6">
+      {/* Pre-logout warning banner when <= 60s remain */}
+      {remainingSeconds > 0 && remainingSeconds <= 60 && (
+        <div
+          role="status"
+          aria-live="polite"
+          className={`px-4 py-2.5 rounded-xl border flex items-center justify-between gap-3 text-xs font-mono ${
+            remainingSeconds <= 30
+              ? 'bg-rose-500/15 border-rose-500/40 text-rose-200'
+              : 'bg-amber-500/15 border-amber-500/35 text-amber-200'
+          }`}
+        >
+          <div className="flex items-center gap-2">
+            <AlertCircle size={14} className={remainingSeconds <= 30 ? 'text-rose-400 shrink-0' : 'text-amber-400 shrink-0'} />
+            <span>
+              Admin Vault session locks automatically in <strong className="tabular-nums">{formatAdminCountdown(remainingSeconds)}</strong>.
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={() => void pingAdminSession(true)}
+            className="px-3 py-1 rounded-lg bg-white/15 hover:bg-white/25 text-white font-bold text-[11px] uppercase cursor-pointer"
+          >
+            Stay Active
+          </button>
+        </div>
+      )}
+
       {/* Top Banner & Stats */}
       <div className="p-6 rounded-2xl bg-[#14141E] border border-white/10 flex flex-col md:flex-row md:items-center justify-between gap-4">
         <div className="space-y-1">
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2 flex-wrap">
             <span className="w-8 h-8 rounded-lg bg-[#FF5500]/10 border border-[#FF5500]/20 flex items-center justify-center text-[#FF5500]">
               <Lock size={16} />
             </span>
             <h2 className="text-lg font-black text-white uppercase tracking-wider font-mono">
               TechVanta Vault Master Control Desk
             </h2>
+            <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-white/5 border border-white/10 text-[10px] font-mono">
+              <span
+                className={`w-1.5 h-1.5 rounded-full ${
+                  liveSyncStatus === 'connected' ? 'bg-emerald-400 animate-pulse' : 'bg-amber-400'
+                }`}
+              />
+              <span className={liveSyncStatus === 'connected' ? 'text-emerald-400 font-bold' : 'text-amber-300 font-bold'}>
+                {liveSyncStatus === 'connected' ? 'LIVE SYNC' : 'RECONNECTING...'}
+              </span>
+            </span>
+            <button
+              type="button"
+              onClick={() => void pingAdminSession(true)}
+              title="Auto-logout inactivity countdown — click to extend"
+              className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-lg border text-[11px] font-mono font-bold tabular-nums cursor-pointer ${
+                remainingSeconds <= 30
+                  ? 'bg-rose-500/20 border-rose-500/50 text-rose-300 animate-pulse'
+                  : remainingSeconds <= 60
+                    ? 'bg-amber-500/15 border-amber-500/40 text-amber-300'
+                    : 'bg-[#0b0c14] border-emerald-500/30 text-emerald-300'
+              }`}
+            >
+              <Clock size={11} />
+              <span>{formatAdminCountdown(remainingSeconds)}</span>
+            </button>
           </div>
           <p className="text-xs text-slate-400">
-            Create, Edit, Upload, Rename, Move, Download, and Delete documents. Manage the master password and authorized access.
+            Create, Edit, Upload, Rename, Move, Download, and Delete documents with real-time synchronization.
           </p>
         </div>
 
@@ -604,6 +945,15 @@ export const AdminVaultManager: React.FC<AdminVaultManagerProps> = ({
           >
             <Mail size={14} />
             <span>Recovery Email</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => handleLockAdminVault()}
+            className="px-3.5 py-2 rounded-xl bg-rose-500/10 hover:bg-rose-500/20 border border-rose-500/25 text-rose-300 hover:text-white text-xs font-bold uppercase flex items-center gap-1.5 cursor-pointer"
+          >
+            <Lock size={14} />
+            <span>Lock Vault</span>
           </button>
         </div>
       </div>

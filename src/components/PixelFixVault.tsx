@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef, useMemo, useCallback } from 'react';
+import React, { useState, useEffect, useRef, useMemo, useCallback, useDeferredValue } from 'react';
 import {
   Lock,
   Unlock,
@@ -112,6 +112,57 @@ const isSafeExternalUrl = (url?: string): boolean => {
 const VAULT_INACTIVITY_TIMEOUT_MS = 5 * 60 * 1000; // 5 minutes
 const PRIVATE_FOLDER_KEY = '__PRIVATE_FOLDER__';
 const PRIVATE_FOLDER_LABEL = 'Private Folder';
+const DEFAULT_PRIVATE_SUBFOLDER = 'General Private';
+
+const sanitizePasswordInput = (raw: string): string =>
+  raw
+    .replace(/[\u200B-\u200D\uFEFF\u00AD]/g, '')
+    .replace(/\u00A0/g, ' ')
+    .normalize('NFC')
+    .trim();
+
+const formatCountdown = (totalSeconds: number): string => {
+  const safe = Math.max(0, Math.floor(totalSeconds));
+  const mins = Math.floor(safe / 60);
+  const secs = safe % 60;
+  return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+};
+
+const upsertItemList = (list: VaultItem[], incoming: VaultItem): VaultItem[] => {
+  const idx = list.findIndex((it) => it.id === incoming.id);
+  if (idx === -1) {
+    return [incoming, ...list];
+  }
+  const next = [...list];
+  next[idx] = incoming;
+  return next;
+};
+
+const parseVaultResponse = async (
+  res: Response
+): Promise<{ data: any | null; isHtml: boolean; isCookieRedirect: boolean; isWarmup: boolean }> => {
+  const rawText = await res.text();
+  const trimmed = rawText.trim();
+  if (trimmed.startsWith('{') || trimmed.startsWith('[')) {
+    try {
+      return { data: JSON.parse(trimmed), isHtml: false, isCookieRedirect: false, isWarmup: false };
+    } catch {
+      // Fall through to non-JSON classification
+    }
+  }
+  const lower = trimmed.toLowerCase();
+  const isCookieRedirect =
+    res.redirected ||
+    lower.includes('__cookie_check') ||
+    lower.includes('_aistudio-iframe');
+  const isWarmup =
+    res.status === 502 ||
+    res.status === 503 ||
+    res.status === 504 ||
+    lower.includes('warmup');
+  const isHtml = lower.startsWith('<!doctype') || lower.startsWith('<html');
+  return { data: null, isHtml, isCookieRedirect, isWarmup };
+};
 
 interface PixelFixVaultProps {
   isOpen: boolean;
@@ -134,9 +185,28 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
 }) => {
   // Strict In-Memory Session Token State (never persisted in localStorage/sessionStorage)
   const [token, setToken] = useState<string | null>(null);
+  // Stabilize parent callback references so parent re-renders never tear down active SSE streams or timers
+  const onCloseRef = useRef(onClose);
+  const onBackToWebsiteRef = useRef(onBackToWebsite);
+  const onSessionTimeoutRef = useRef(onSessionTimeout);
+  useEffect(() => {
+    onCloseRef.current = onClose;
+    onBackToWebsiteRef.current = onBackToWebsite;
+    onSessionTimeoutRef.current = onSessionTimeout;
+  }, [onClose, onBackToWebsite, onSessionTimeout]);
+
+  // Fast-path refs for zero-roundtrip hydration and immediate SSE stream ticket handoff on unlock
+  const initialVaultTicketRef = useRef<string | null>(null);
+  const initialPrivateTicketRef = useRef<string | null>(null);
+  const skipNextVaultFetchRef = useRef<boolean>(false);
+  const skipNextPrivateFetchRef = useRef<boolean>(false);
+
   const tokenRef = useRef<string | null>(null);
 
   const [passwordInput, setPasswordInput] = useState<string>('');
+  const [confirmSetupPasswordInput, setConfirmSetupPasswordInput] = useState<string>('');
+  const [authInitialized, setAuthInitialized] = useState<boolean>(true);
+  const [privateAuthInitialized, setPrivateAuthInitialized] = useState<boolean>(true);
   const [authError, setAuthError] = useState<string | null>(null);
   const [isAuthenticating, setIsAuthenticating] = useState<boolean>(false);
   const [showPassword, setShowPassword] = useState<boolean>(false);
@@ -146,13 +216,43 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
   const [privateToken, setPrivateToken] = useState<string | null>(null);
   const privateTokenRef = useRef<string | null>(null);
   const [privateItems, setPrivateItems] = useState<VaultItem[]>([]);
+  const [privateFolders, setPrivateFolders] = useState<VaultFolder[]>([
+    { id: 'pf_general', name: DEFAULT_PRIVATE_SUBFOLDER, color: '#F43F5E' }
+  ]);
+  const [selectedPrivateSubFolder, setSelectedPrivateSubFolder] = useState<string>('All');
+  const [privateSyncStatus, setPrivateSyncStatus] = useState<'connected' | 'reconnecting' | 'offline'>('offline');
   const [isLoadingPrivateItems, setIsLoadingPrivateItems] = useState<boolean>(false);
   const [privatePasswordInput, setPrivatePasswordInput] = useState<string>('');
+  const [confirmPrivateSetupInput, setConfirmPrivateSetupInput] = useState<string>('');
   const [privateAuthError, setPrivateAuthError] = useState<string | null>(null);
   const [isPrivateAuthenticating, setIsPrivateAuthenticating] = useState<boolean>(false);
   const [showPrivatePassword, setShowPrivatePassword] = useState<boolean>(false);
   const [privateSearchQuery, setPrivateSearchQuery] = useState<string>('');
   const [previewBlobUrl, setPreviewBlobUrl] = useState<string | null>(null);
+
+  // Live Digital Session Countdown Clock (wall-clock deadline synchronized with server)
+  const vaultDeadlineRef = useRef<number>(0);
+  const lastPingSentRef = useRef<number>(0);
+  const isPingingRef = useRef<boolean>(false);
+  const [remainingSeconds, setRemainingSeconds] = useState<number>(Math.round(VAULT_INACTIVITY_TIMEOUT_MS / 1000));
+
+  // Query non-sensitive Vault auth initialization status on mount (never exposes secrets)
+  useEffect(() => {
+    let active = true;
+    fetch('/api/vault/auth-status', { cache: 'no-store', credentials: 'include' })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data) => {
+        if (!active || !data?.success) return;
+        setAuthInitialized(Boolean(data.initialized));
+        setPrivateAuthInitialized(Boolean(data.privateInitialized));
+      })
+      .catch(() => {
+        // Default to standard unlock form on transient network errors
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   // Private Folder Change Password State (accessible ONLY inside authenticated Private Folder)
   const [currentPrivatePwInput, setCurrentPrivatePwInput] = useState('');
@@ -173,6 +273,7 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
         try {
           fetch('/api/vault/private-folder/lock', {
             method: 'POST',
+            credentials: 'include',
             headers: {
               'Content-Type': 'application/json',
               Authorization: `Bearer ${activeToken}`,
@@ -187,6 +288,7 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
         try {
           fetch('/api/vault/lock', {
             method: 'POST',
+            credentials: 'include',
             headers: {
               'Content-Type': 'application/json',
               Authorization: `Bearer ${activeToken}`
@@ -212,33 +314,9 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
 
   // Real-Time Data States (Strictly empty until password authenticated)
   const [items, setItems] = useState<VaultItem[]>([]);
-  const [folders, setFolders] = useState<VaultFolder[]>(() => {
-    const merged: VaultFolder[] = [...KNOWLEDGE_BASE_FOLDERS];
-    try {
-      const saved = localStorage.getItem('tv_vault_custom_folders');
-      if (saved) {
-        const parsed = JSON.parse(saved);
-        if (Array.isArray(parsed)) {
-          const existingNames = new Set(merged.map((f) => f.name));
-          for (const f of parsed) {
-            if (f && typeof f.name === 'string' && f.name.trim() && !existingNames.has(f.name.trim())) {
-              merged.push({
-                id: f.id || `folder_${existingNames.size}`,
-                name: f.name.trim(),
-                color: f.color || '#FF5500',
-                createdAt: f.createdAt,
-                updatedAt: f.updatedAt
-              });
-              existingNames.add(f.name.trim());
-            }
-          }
-        }
-      }
-    } catch {}
-    return merged;
-  });
+  const [folders, setFolders] = useState<VaultFolder[]>(() => [...KNOWLEDGE_BASE_FOLDERS]);
   const [technicalLinks, setTechnicalLinks] = useState<VaultLinkItem[]>([]);
-  const [syncStatus, setSyncStatus] = useState<'connected' | 'connecting' | 'offline' | 'syncing'>('connected');
+  const [syncStatus, setSyncStatus] = useState<'connected' | 'connecting' | 'offline' | 'syncing'>('offline');
   const [lastSyncTime, setLastSyncTime] = useState<string>('Just now');
 
   // Navigation & View Mode
@@ -348,6 +426,7 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
       try {
         fetch('/api/vault/private-folder/lock', {
           method: 'POST',
+          credentials: 'include',
           headers: {
             'Content-Type': 'application/json',
             Authorization: `Bearer ${activeVaultToken}`,
@@ -360,6 +439,9 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
     }
     setPrivateToken(null);
     setPrivateItems([]);
+    setPrivateFolders([{ id: 'pf_general', name: DEFAULT_PRIVATE_SUBFOLDER, color: '#F43F5E' }]);
+    setSelectedPrivateSubFolder('All');
+    setPrivateSyncStatus('offline');
     setPrivatePasswordInput('');
     setPrivateAuthError(null);
     setPrivateSearchQuery('');
@@ -383,7 +465,50 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
     setSelectedFolder(folderName);
   }, [lockPrivateFolder]);
 
-  // Fetch Private Folder items strictly when BOTH Vault & Private Folder are authenticated
+  // Fetch Private Folder items & sub-folders strictly when BOTH Vault & Private Folder are authenticated
+  const fetchPrivateState = useCallback(async (showSpinner = false) => {
+    const vTok = tokenRef.current;
+    const pTok = privateTokenRef.current;
+    if (!vTok || !pTok) return;
+    if (showSpinner) setIsLoadingPrivateItems(true);
+    try {
+      const res = await fetch('/api/vault/private-folder/items', {
+        credentials: 'include',
+        cache: 'no-store',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${vTok}`,
+          'x-private-folder-token': pTok
+        }
+      });
+
+      if (res.status === 401 || res.status === 403) {
+        lockPrivateFolder(true);
+        setPrivateAuthError('Private Folder session expired. Please enter the Private Folder password again.');
+        return;
+      }
+
+      const { data } = await parseVaultResponse(res);
+      if (!data) return;
+      if (data.success && Array.isArray(data.items)) {
+        setPrivateItems(data.items);
+        if (Array.isArray(data.folders) && data.folders.length > 0) {
+          setPrivateFolders(data.folders);
+        }
+        setSelectedItem((prev) => {
+          if (!prev || !prev.id.startsWith('private_')) return prev;
+          const updated = data.items.find((it: VaultItem) => it.id === prev.id);
+          return updated || null;
+        });
+        setLastSyncTime(new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }));
+      }
+    } catch (err) {
+      console.warn('Private Folder items load notice:', err);
+    } finally {
+      if (showSpinner) setIsLoadingPrivateItems(false);
+    }
+  }, [lockPrivateFolder]);
+
   useEffect(() => {
     if (!token || !privateToken || !isPrivateFolderSelected) {
       if (!privateToken) {
@@ -393,44 +518,14 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
       return;
     }
 
-    let cancelled = false;
-    const loadPrivateItems = async () => {
-      setIsLoadingPrivateItems(true);
-      try {
-        const res = await fetch('/api/vault/private-folder/items', {
-          headers: getPrivateAuthHeaders()
-        });
-        if (cancelled) return;
+    if (skipNextPrivateFetchRef.current) {
+      skipNextPrivateFetchRef.current = false;
+      setIsLoadingPrivateItems(false);
+      return;
+    }
 
-        if (res.status === 401 || res.status === 403) {
-          lockPrivateFolder(true);
-          setPrivateAuthError('Private Folder session expired. Please enter the Private Folder password again.');
-          return;
-        }
-
-        const data = await res.json();
-        if (data.success && Array.isArray(data.items)) {
-          setPrivateItems(data.items);
-          setLastSyncTime(new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }));
-        } else {
-          setPrivateItems([]);
-        }
-      } catch (err) {
-        if (!cancelled) {
-          console.warn('Private Folder items load notice:', err);
-        }
-      } finally {
-        if (!cancelled) {
-          setIsLoadingPrivateItems(false);
-        }
-      }
-    };
-
-    loadPrivateItems();
-    return () => {
-      cancelled = true;
-    };
-  }, [token, privateToken, isPrivateFolderSelected, getPrivateAuthHeaders, lockPrivateFolder]);
+    void fetchPrivateState(true);
+  }, [token, privateToken, isPrivateFolderSelected, fetchPrivateState]);
 
   // Load authenticated blob preview for uploaded image files inside view_item modal
   useEffect(() => {
@@ -463,7 +558,7 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
         if (isPrivateItem && privateToken) {
           headers['x-private-folder-token'] = privateToken;
         }
-        const res = await fetch(endpoint, { headers });
+        const res = await fetch(endpoint, { credentials: 'include', cache: 'no-store', headers });
         if (!res.ok || cancelled) return;
         const blob = await res.blob();
         if (cancelled) return;
@@ -484,41 +579,86 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
     };
   }, [activeModal, selectedItem, token, privateToken, isPrivateFolderSelected]);
 
-  // Authenticate Private Folder (Independent Server-Side Verification)
+  // Authenticate Private Folder (Independent Server-Side Verification + Zero-Latency Hydration)
   const handleUnlockPrivateFolder = async (e?: React.FormEvent) => {
     if (e) e.preventDefault();
     if (!token) {
       setPrivateAuthError('Please unlock the Vault first.');
       return;
     }
-    const effectivePassword = privatePasswordInput.trim();
+    const effectivePassword = sanitizePasswordInput(privatePasswordInput);
     if (!effectivePassword) {
       setPrivateAuthError('Please enter the Private Folder password.');
       return;
+    }
+    if (!privateAuthInitialized) {
+      if (effectivePassword.length < 8) {
+        setPrivateAuthError('Private Folder password must be at least 8 characters.');
+        return;
+      }
+      if (effectivePassword !== sanitizePasswordInput(confirmPrivateSetupInput)) {
+        setPrivateAuthError('Passwords do not match.');
+        return;
+      }
     }
 
     setIsPrivateAuthenticating(true);
     setPrivateAuthError(null);
 
     const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), 8000);
+    const timeoutId = setTimeout(() => controller.abort(), 20000);
 
     try {
-      const res = await fetch('/api/vault/private-folder/auth', {
-        method: 'POST',
-        headers: getAuthHeaders(),
-        body: JSON.stringify({ password: effectivePassword }),
-        signal: controller.signal
-      });
+      const endpoint = privateAuthInitialized
+        ? '/api/vault/private-folder/auth'
+        : '/api/vault/private-folder/setup-password';
+
+      const sendRequest = () =>
+        fetch(endpoint, {
+          method: 'POST',
+          credentials: 'include',
+          cache: 'no-store',
+          headers: getAuthHeaders(),
+          body: JSON.stringify({ password: effectivePassword }),
+          signal: controller.signal
+        });
+
+      let res = await sendRequest();
+      let parsed = await parseVaultResponse(res);
+
+      // Retry once automatically if server is briefly warming up
+      if (!parsed.data && parsed.isWarmup) {
+        await new Promise((resolve) => setTimeout(resolve, 800));
+        res = await sendRequest();
+        parsed = await parseVaultResponse(res);
+      }
+
       clearTimeout(timeoutId);
 
-      const contentType = res.headers.get('content-type') || '';
-      if (!contentType.includes('application/json')) {
+      if (!parsed.data) {
+        if (parsed.isCookieRedirect) {
+          setPrivateAuthError('Your preview session needs a quick refresh. Please reload the page and try unlocking again.');
+          return;
+        }
+        if (res.status === 403 || res.status === 401) {
+          setPrivateAuthError('Incorrect Private Folder password. Access denied.');
+          return;
+        }
+        if (parsed.isWarmup) {
+          setPrivateAuthError('The Vault server is waking up. Please click Unlock again in a moment.');
+          return;
+        }
         throw new Error('Unexpected server response');
       }
 
-      const data = await res.json();
-      if (res.status === 401) {
+      const data = parsed.data;
+      if ((res.status === 428 || res.status === 503) && data.code === 'PRIVATE_FOLDER_UNINITIALIZED') {
+        setPrivateAuthInitialized(false);
+        setPrivateAuthError('Private Folder password is not initialized yet. Please set a new password below.');
+        return;
+      }
+
+      if (res.status === 401 && data.code === 'VAULT_AUTH_REQUIRED') {
         setToken(null);
         setItems([]);
         setPrivateToken(null);
@@ -532,15 +672,38 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
         return;
       }
 
+      setPrivateAuthInitialized(true);
+      privateTokenRef.current = data.privateToken;
+      if (typeof data.streamTicket === 'string' && data.streamTicket) {
+        initialPrivateTicketRef.current = data.streamTicket;
+      }
+      if (Array.isArray(data.items)) {
+        setPrivateItems(data.items);
+        if (Array.isArray(data.folders) && data.folders.length > 0) {
+          setPrivateFolders(data.folders);
+        }
+        skipNextPrivateFetchRef.current = true;
+        setLastSyncTime(new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }));
+      }
+
       setPrivateToken(data.privateToken);
       setPrivatePasswordInput('');
+      setConfirmPrivateSetupInput('');
       setPrivateAuthError(null);
       setShowPrivatePassword(false);
-      showToast('Private Folder unlocked.');
+      setSelectedPrivateSubFolder('All');
+      const ttlMs = typeof data.expiresIn === 'number' && data.expiresIn > 0 ? data.expiresIn * 1000 : VAULT_INACTIVITY_TIMEOUT_MS;
+      vaultDeadlineRef.current = Date.now() + ttlMs;
+      setRemainingSeconds(Math.ceil(ttlMs / 1000));
+      showToast('Private Folder unlocked — Live Sync active.');
     } catch (err: any) {
       clearTimeout(timeoutId);
       console.warn('[Private Folder Auth] Verification error:', err);
-      setPrivateAuthError('Authentication failed. Please verify the Private Folder password and try again.');
+      if (err?.name === 'AbortError') {
+        setPrivateAuthError('Server took too long to respond. Please try unlocking again.');
+      } else {
+        setPrivateAuthError('Connection issue while verifying Private Folder password. Please try again.');
+      }
     } finally {
       setIsPrivateAuthenticating(false);
     }
@@ -572,6 +735,8 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
     try {
       const res = await fetch('/api/vault/private-folder/change-password', {
         method: 'POST',
+        credentials: 'include',
+        cache: 'no-store',
         headers: getPrivateAuthHeaders(),
         body: JSON.stringify({
           currentPassword: currentPrivatePwInput,
@@ -579,7 +744,16 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
         })
       });
 
-      const data = await res.json();
+      const { data } = await parseVaultResponse(res);
+      if (!data) {
+        setPrivatePwChangeStatus({
+          type: 'error',
+          text: res.status === 401 || res.status === 403
+            ? 'Current Private Folder password is incorrect.'
+            : 'Unexpected response while updating password. Please try again.'
+        });
+        return;
+      }
       if (!res.ok || !data.success) {
         setPrivatePwChangeStatus({ type: 'error', text: data.error || 'Failed to update Private Folder password.' });
         return;
@@ -598,7 +772,56 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
     }
   };
 
-  // Fetch Vault Items strictly when authenticated with a valid server session token
+  // Fetch Main Vault items & server-persisted folders strictly when authenticated
+  const fetchVaultState = useCallback(async (showSpinner = false) => {
+    const activeToken = tokenRef.current;
+    if (!activeToken) return;
+    if (showSpinner) {
+      setIsLoadingItems(true);
+      setSyncStatus('connecting');
+    }
+    try {
+      const res = await fetch('/api/vault/items', {
+        credentials: 'include',
+        cache: 'no-store',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${activeToken}`
+        }
+      });
+
+      if (res.status === 401 || res.status === 403) {
+        setToken(null);
+        setItems([]);
+        setTechnicalLinks([]);
+        setAuthError('Your Vault session expired. Please enter the password again.');
+        return;
+      }
+
+      const { data } = await parseVaultResponse(res);
+      if (!data) return;
+      if (data.success && Array.isArray(data.items)) {
+        setItems(data.items);
+        if (Array.isArray(data.folders) && data.folders.length > 0) {
+          setFolders(data.folders);
+        }
+        setSelectedItem((prev) => {
+          if (!prev || prev.id.startsWith('private_')) return prev;
+          const updated = data.items.find((it: VaultItem) => it.id === prev.id);
+          return updated || null;
+        });
+        setTechnicalLinks(INITIAL_TECHNICAL_LINKS);
+        setSyncStatus('connected');
+        setLastSyncTime(new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }));
+      }
+    } catch (err) {
+      console.warn('Authorized vault items load notice:', err);
+      setSyncStatus('offline');
+    } finally {
+      if (showSpinner) setIsLoadingItems(false);
+    }
+  }, []);
+
   useEffect(() => {
     if (!token) {
       setItems([]);
@@ -606,111 +829,145 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
       setIsLoadingItems(false);
       return;
     }
+    if (skipNextVaultFetchRef.current) {
+      skipNextVaultFetchRef.current = false;
+      setIsLoadingItems(false);
+      return;
+    }
+    void fetchVaultState(true);
+  }, [token, fetchVaultState]);
 
-    let cancelled = false;
-    const loadAuthorizedItems = async () => {
-      setIsLoadingItems(true);
-      setSyncStatus('connecting');
-      try {
-        const res = await fetch('/api/vault/items', {
-          headers: getAuthHeaders()
-        });
-        if (cancelled) return;
-
-        if (res.status === 401 || res.status === 403) {
-          setToken(null);
-          setItems([]);
-          setTechnicalLinks([]);
-          setAuthError('Your Vault session expired. Please enter the password again.');
-          return;
-        }
-
-        const data = await res.json();
-        if (data.success && Array.isArray(data.items)) {
-          setItems(data.items);
-          setTechnicalLinks(INITIAL_TECHNICAL_LINKS);
-          setSyncStatus('connected');
-          setLastSyncTime(new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }));
-        } else {
-          setItems([]);
-        }
-      } catch (err) {
-        if (!cancelled) {
-          console.warn('Authorized vault items load notice:', err);
-          setSyncStatus('offline');
-        }
-      } finally {
-        if (!cancelled) {
-          setIsLoadingItems(false);
-        }
-      }
-    };
-
-    loadAuthorizedItems();
-    return () => {
-      cancelled = true;
-    };
-  }, [token, getAuthHeaders]);
-
-  // Strict Server-Side Password Authentication
+  // Strict Server-Side Password Authentication (with instant payload hydration & first-run setup support)
   const handleAuthenticate = async (e?: React.FormEvent) => {
     if (e) e.preventDefault();
-    const effectivePassword = passwordInput.trim();
+    const effectivePassword = sanitizePasswordInput(passwordInput);
     if (!effectivePassword) {
       setAuthError('Please enter your Vault password.');
       return;
+    }
+    if (!authInitialized) {
+      if (effectivePassword.length < 8) {
+        setAuthError('Password must be at least 8 characters long.');
+        return;
+      }
+      if (effectivePassword !== sanitizePasswordInput(confirmSetupPasswordInput)) {
+        setAuthError('Passwords do not match.');
+        return;
+      }
     }
 
     setIsAuthenticating(true);
     setAuthError(null);
 
     const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), 8000);
+    const timeoutId = setTimeout(() => controller.abort(), 20000);
 
     try {
-      const res = await fetch('/api/vault/auth', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ password: effectivePassword }),
-        signal: controller.signal
-      });
+      const endpoint = authInitialized ? '/api/vault/auth' : '/api/vault/setup-password';
+
+      const sendRequest = () =>
+        fetch(endpoint, {
+          method: 'POST',
+          credentials: 'include',
+          cache: 'no-store',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ password: effectivePassword }),
+          signal: controller.signal
+        });
+
+      let res = await sendRequest();
+      let parsed = await parseVaultResponse(res);
+
+      // Retry once automatically if server is briefly warming up
+      if (!parsed.data && parsed.isWarmup) {
+        await new Promise((resolve) => setTimeout(resolve, 800));
+        res = await sendRequest();
+        parsed = await parseVaultResponse(res);
+      }
+
       clearTimeout(timeoutId);
 
-      const contentType = res.headers.get('content-type') || '';
-      if (!contentType.includes('application/json')) {
+      if (!parsed.data) {
+        if (parsed.isCookieRedirect) {
+          setAuthError('Your browser session needs a quick refresh. Please reload the page and unlock again.');
+          return;
+        }
+        if (res.status === 403 || res.status === 401) {
+          setAuthError('Incorrect Vault password. Access denied.');
+          return;
+        }
+        if (parsed.isWarmup) {
+          setAuthError('The Vault server is warming up. Please click Unlock again in a moment.');
+          return;
+        }
         throw new Error('Unexpected server response');
       }
 
-      const data = await res.json();
+      const data = parsed.data;
+      if ((res.status === 428 || res.status === 503) && data.code === 'VAULT_UNINITIALIZED') {
+        setAuthInitialized(false);
+        setAuthError('Vault password is not initialized yet. Please create a Vault password below.');
+        return;
+      }
+
       if (!res.ok || !data.success || !data.token) {
         setAuthError(data.error || 'Incorrect Vault password. Access denied.');
         return;
       }
 
+      setAuthInitialized(true);
+      tokenRef.current = data.token;
+      if (typeof data.streamTicket === 'string' && data.streamTicket) {
+        initialVaultTicketRef.current = data.streamTicket;
+      }
+      if (Array.isArray(data.items)) {
+        setItems(data.items);
+        if (Array.isArray(data.folders) && data.folders.length > 0) {
+          setFolders(data.folders);
+        }
+        setTechnicalLinks(INITIAL_TECHNICAL_LINKS);
+        skipNextVaultFetchRef.current = true;
+        setSyncStatus('connected');
+        setLastSyncTime(new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }));
+      }
+
+      const ttlMs = typeof data.expiresIn === 'number' && data.expiresIn > 0 ? data.expiresIn * 1000 : VAULT_INACTIVITY_TIMEOUT_MS;
+      vaultDeadlineRef.current = Date.now() + ttlMs;
+      lastPingSentRef.current = Date.now();
+      setRemainingSeconds(Math.ceil(ttlMs / 1000));
       setToken(data.token);
       setPasswordInput('');
+      setConfirmSetupPasswordInput('');
       setAuthError(null);
       setActiveModal('none');
       showToast('Vault unlocked securely.');
     } catch (err: any) {
       clearTimeout(timeoutId);
       console.warn('[Vault Auth] Verification error:', err);
-      setAuthError('Authentication failed. Please verify your password and try again.');
+      if (err?.name === 'AbortError') {
+        setAuthError('The server took too long to respond. Please try unlocking again.');
+      } else {
+        setAuthError('Unable to reach the Vault authentication server. Please check your connection and try again.');
+      }
     } finally {
       setIsAuthenticating(false);
     }
   };
 
-  // Lock Vault and revoke both Vault and Private Folder server session tokens
+  // Lock Vault and revoke both Vault and Private Folder server session tokens (stable identity via refs)
   const handleLockVault = useCallback(async (redirectHome = false) => {
     const activeToken = tokenRef.current;
     const activePrivateToken = privateTokenRef.current;
     tokenRef.current = null;
     privateTokenRef.current = null;
+    initialVaultTicketRef.current = null;
+    initialPrivateTicketRef.current = null;
+    vaultDeadlineRef.current = 0;
     try {
       if (activeToken && activePrivateToken) {
         await fetch('/api/vault/private-folder/lock', {
           method: 'POST',
+          credentials: 'include',
           headers: {
             'Content-Type': 'application/json',
             Authorization: `Bearer ${activeToken}`,
@@ -723,6 +980,7 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
       if (activeToken) {
         await fetch('/api/vault/lock', {
           method: 'POST',
+          credentials: 'include',
           headers: {
             'Content-Type': 'application/json',
             Authorization: `Bearer ${activeToken}`
@@ -741,37 +999,99 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
     setPrivateToken(null);
     setItems([]);
     setPrivateItems([]);
+    setPrivateFolders([{ id: 'pf_general', name: DEFAULT_PRIVATE_SUBFOLDER, color: '#F43F5E' }]);
+    setSelectedPrivateSubFolder('All');
+    setPrivateSyncStatus('offline');
+    setSyncStatus('offline');
     setTechnicalLinks([]);
     setSelectedFolder('All');
     setActiveModal('none');
     setSelectedItem(null);
     setPasswordInput('');
+    setConfirmSetupPasswordInput('');
     setAuthError(null);
     setPrivatePasswordInput('');
+    setConfirmPrivateSetupInput('');
     setPrivateAuthError(null);
     setPrivateSearchQuery('');
+    setRemainingSeconds(Math.round(VAULT_INACTIVITY_TIMEOUT_MS / 1000));
 
     if (redirectHome) {
-      if (onSessionTimeout) {
-        onSessionTimeout();
-      } else if (onBackToWebsite) {
-        onBackToWebsite();
+      if (onSessionTimeoutRef.current) {
+        onSessionTimeoutRef.current();
+      } else if (onBackToWebsiteRef.current) {
+        onBackToWebsiteRef.current();
       } else {
-        onClose();
+        onCloseRef.current();
       }
     } else {
       showToast('Vault locked securely.');
     }
-  }, [onSessionTimeout, onBackToWebsite, onClose, showToast]);
+  }, [showToast]);
 
-  // Auto-logout timer: lock Vault and redirect to home page after 5 minutes of inactivity
-  const lastActivityRef = useRef<number>(Date.now());
+  // Server-Synchronized Session Keepalive Ping (prevents client/server timer desync)
+  const pingSessionKeepAlive = useCallback(async (force = false) => {
+    const activeToken = tokenRef.current;
+    if (!activeToken || isPingingRef.current) return;
+    const now = Date.now();
+    if (!force && now - lastPingSentRef.current < 25000) return;
 
+    isPingingRef.current = true;
+    lastPingSentRef.current = now;
+
+    try {
+      const headers: Record<string, string> = {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${activeToken}`
+      };
+      const activePriv = privateTokenRef.current;
+      if (activePriv) {
+        headers['x-private-folder-token'] = activePriv;
+      }
+
+      const res = await fetch('/api/vault/session/ping', {
+        method: 'POST',
+        credentials: 'include',
+        cache: 'no-store',
+        headers
+      });
+
+      if (res.status === 401) {
+        void handleLockVault(true);
+        return;
+      }
+
+      if (res.ok) {
+        const data = await res.json();
+        if (data.success && typeof data.expiresIn === 'number') {
+          const ttlMs = Math.max(0, data.expiresIn * 1000);
+          vaultDeadlineRef.current = Date.now() + ttlMs;
+          setRemainingSeconds(Math.ceil(ttlMs / 1000));
+          if (activePriv && data.privateActive === false) {
+            lockPrivateFolder(true);
+            setPrivateAuthError('Private Folder session expired. Please enter the Private Folder password again.');
+          }
+          if (force) {
+            showToast('Session extended to 05:00.');
+          }
+        }
+      }
+    } catch {
+      // Keep running locally until next ping/reconnect
+    } finally {
+      isPingingRef.current = false;
+    }
+  }, [handleLockVault, lockPrivateFolder, showToast]);
+
+  // Live Digital Session Countdown Clock & Activity-Synchronized Auto-Logout Timer (5 minutes)
   useEffect(() => {
     if (!token) return;
 
     let hasLoggedOut = false;
-    lastActivityRef.current = Date.now();
+    if (vaultDeadlineRef.current <= Date.now()) {
+      vaultDeadlineRef.current = Date.now() + VAULT_INACTIVITY_TIMEOUT_MS;
+    }
+    setRemainingSeconds(Math.max(0, Math.ceil((vaultDeadlineRef.current - Date.now()) / 1000)));
 
     const triggerInactivityLogout = () => {
       if (hasLoggedOut) return;
@@ -779,56 +1099,40 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
       void handleLockVault(true);
     };
 
-    let timeoutId: ReturnType<typeof setTimeout> | null = null;
-
-    const scheduleLogoutTimer = () => {
-      if (timeoutId) clearTimeout(timeoutId);
-      const elapsed = Date.now() - lastActivityRef.current;
-      const remaining = VAULT_INACTIVITY_TIMEOUT_MS - elapsed;
-      if (remaining <= 0) {
+    const tickClock = () => {
+      const remainingMs = vaultDeadlineRef.current - Date.now();
+      const secs = Math.max(0, Math.ceil(remainingMs / 1000));
+      setRemainingSeconds(secs);
+      if (remainingMs <= 0) {
         triggerInactivityLogout();
-        return;
       }
-      timeoutId = setTimeout(() => {
-        const nowElapsed = Date.now() - lastActivityRef.current;
-        if (nowElapsed >= VAULT_INACTIVITY_TIMEOUT_MS) {
-          triggerInactivityLogout();
-        } else {
-          scheduleLogoutTimer();
-        }
-      }, remaining);
     };
 
+    // High-accuracy 250ms wall-clock tick so MM:SS never drifts or freezes
+    const clockInterval = setInterval(tickClock, 250);
+
+    let lastActivityReset = Date.now();
     const handleUserActivity = () => {
       const now = Date.now();
-      // Throttle timer resets to once per second for smooth performance
-      if (now - lastActivityRef.current < 1000) return;
-      if (now - lastActivityRef.current >= VAULT_INACTIVITY_TIMEOUT_MS) {
+      if (now >= vaultDeadlineRef.current) {
         triggerInactivityLogout();
         return;
       }
-      lastActivityRef.current = now;
-      scheduleLogoutTimer();
+      if (now - lastActivityReset < 1000) return;
+      lastActivityReset = now;
+      vaultDeadlineRef.current = now + VAULT_INACTIVITY_TIMEOUT_MS;
+      setRemainingSeconds(Math.round(VAULT_INACTIVITY_TIMEOUT_MS / 1000));
+      void pingSessionKeepAlive(false);
     };
 
     const handleVisibilityChange = () => {
       if (document.visibilityState === 'visible') {
-        if (Date.now() - lastActivityRef.current >= VAULT_INACTIVITY_TIMEOUT_MS) {
-          triggerInactivityLogout();
-        } else {
-          scheduleLogoutTimer();
+        tickClock();
+        if (Date.now() < vaultDeadlineRef.current) {
+          void pingSessionKeepAlive(false);
         }
       }
     };
-
-    scheduleLogoutTimer();
-
-    // Backup interval check in case timers are throttled while tab is backgrounded
-    const guardInterval = setInterval(() => {
-      if (Date.now() - lastActivityRef.current >= VAULT_INACTIVITY_TIMEOUT_MS) {
-        triggerInactivityLogout();
-      }
-    }, 5000);
 
     const activityEvents: Array<keyof WindowEventMap> = [
       'mousemove',
@@ -846,60 +1150,399 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
     document.addEventListener('visibilitychange', handleVisibilityChange);
 
     return () => {
-      if (timeoutId) clearTimeout(timeoutId);
-      clearInterval(guardInterval);
+      clearInterval(clockInterval);
       activityEvents.forEach((evt) => {
         window.removeEventListener(evt, handleUserActivity);
       });
       document.removeEventListener('visibilitychange', handleVisibilityChange);
     };
-  }, [token, handleLockVault]);
+  }, [token, handleLockVault, pingSessionKeepAlive]);
 
-  // REAL-TIME SYNCHRONIZATION (Active strictly while authenticated)
+  // REAL-TIME SYNCHRONIZATION — MAIN VAULT (Single-use stream ticket + delta updates + auto-reconnect + catch-up)
   useEffect(() => {
     if (!token) {
       setSyncStatus('offline');
       return;
     }
 
-    setSyncStatus('connected');
+    let disposed = false;
     let eventSource: EventSource | null = null;
-    try {
-      const params = new URLSearchParams();
-      params.set('token', token);
+    let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+    let reconnectDelay = 1000;
 
-      eventSource = new EventSource(`/api/vault/events?${params.toString()}`);
-      eventSource.addEventListener('vault_update', () => {
-        fetch('/api/vault/items', { headers: getAuthHeaders() })
-          .then((r) => {
-            if (r.status === 401) {
-              setToken(null);
-              return null;
-            }
-            return r.json();
-          })
-          .then((data) => {
-            if (data && data.success && Array.isArray(data.items)) {
-              setItems(data.items);
-              setLastSyncTime(new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }));
-            }
-          })
-          .catch(() => {});
-      });
-      eventSource.onerror = () => {
-        setSyncStatus('offline');
-      };
-      eventSource.onopen = () => {
-        setSyncStatus('connected');
-      };
-    } catch {}
-
-    return () => {
+    const cleanupStream = () => {
+      if (reconnectTimer) {
+        clearTimeout(reconnectTimer);
+        reconnectTimer = null;
+      }
       if (eventSource) {
         eventSource.close();
+        eventSource = null;
       }
     };
-  }, [token, getAuthHeaders]);
+
+    const scheduleReconnect = () => {
+      if (disposed || !tokenRef.current) return;
+      setSyncStatus('connecting');
+      if (reconnectTimer) clearTimeout(reconnectTimer);
+      const delay = reconnectDelay;
+      reconnectDelay = Math.min(reconnectDelay * 2, 15000);
+      reconnectTimer = setTimeout(() => {
+        void connectStream(true);
+      }, delay);
+    };
+
+    const connectStream = async (isReconnect: boolean) => {
+      const currentToken = tokenRef.current;
+      if (disposed || !currentToken) return;
+
+      if (eventSource) {
+        eventSource.close();
+        eventSource = null;
+      }
+
+      try {
+        let ticket = !isReconnect ? initialVaultTicketRef.current : null;
+        initialVaultTicketRef.current = null;
+
+        if (!ticket) {
+          const ticketRes = await fetch('/api/vault/stream-ticket', {
+            method: 'POST',
+            credentials: 'include',
+            cache: 'no-store',
+            headers: {
+              'Content-Type': 'application/json',
+              Authorization: `Bearer ${currentToken}`
+            }
+          });
+
+          if (disposed) return;
+
+          if (ticketRes.status === 401) {
+            void handleLockVault(true);
+            return;
+          }
+
+          const { data: ticketData } = await parseVaultResponse(ticketRes);
+          if (!ticketRes.ok || !ticketData?.success || !ticketData?.ticket) {
+            scheduleReconnect();
+            return;
+          }
+          ticket = ticketData.ticket;
+        }
+
+        const es = new EventSource(`/api/vault/events?ticket=${encodeURIComponent(ticket)}`, {
+          withCredentials: true
+        });
+        eventSource = es;
+
+        es.addEventListener('connected', (evt) => {
+          if (disposed) return;
+          reconnectDelay = 1000;
+          setSyncStatus('connected');
+          setLastSyncTime(new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }));
+          try {
+            const payload = JSON.parse((evt as MessageEvent).data || '{}');
+            if (typeof payload.expiresIn === 'number' && payload.expiresIn > 0) {
+              vaultDeadlineRef.current = Date.now() + payload.expiresIn * 1000;
+            }
+          } catch {}
+          if (isReconnect) {
+            void fetchVaultState(false);
+          }
+        });
+
+        es.addEventListener('vault:item_upsert', (evt) => {
+          if (disposed) return;
+          try {
+            const payload = JSON.parse((evt as MessageEvent).data || '{}');
+            if (payload.item && payload.item.id) {
+              const incoming: VaultItem = payload.item;
+              setItems((prev) => upsertItemList(prev, incoming));
+              setSelectedItem((prev) => (prev && prev.id === incoming.id ? incoming : prev));
+              setLastSyncTime(new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }));
+            }
+          } catch {}
+        });
+
+        es.addEventListener('vault:item_delete', (evt) => {
+          if (disposed) return;
+          try {
+            const payload = JSON.parse((evt as MessageEvent).data || '{}');
+            if (payload.id) {
+              setItems((prev) => prev.filter((it) => it.id !== payload.id));
+              setSelectedItem((prev) => {
+                if (prev && prev.id === payload.id) {
+                  setActiveModal((m) => (m === 'view_item' ? 'none' : m));
+                  return null;
+                }
+                return prev;
+              });
+              setLastSyncTime(new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }));
+            }
+          } catch {}
+        });
+
+        es.addEventListener('vault:folders_sync', (evt) => {
+          if (disposed) return;
+          try {
+            const payload = JSON.parse((evt as MessageEvent).data || '{}');
+            if (Array.isArray(payload.folders)) {
+              setFolders(payload.folders);
+              setLastSyncTime(new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }));
+            }
+          } catch {}
+        });
+
+        es.addEventListener('vault:items_sync', (evt) => {
+          if (disposed) return;
+          try {
+            const payload = JSON.parse((evt as MessageEvent).data || '{}');
+            if (Array.isArray(payload.items)) {
+              setItems(payload.items);
+              setLastSyncTime(new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }));
+            }
+          } catch {}
+        });
+
+        es.addEventListener('session_locked', () => {
+          if (disposed) return;
+          cleanupStream();
+          void handleLockVault(true);
+        });
+
+        es.onerror = () => {
+          if (disposed) return;
+          es.close();
+          eventSource = null;
+          scheduleReconnect();
+        };
+      } catch {
+        scheduleReconnect();
+      }
+    };
+
+    const handleOnline = () => {
+      if (!disposed && tokenRef.current) {
+        reconnectDelay = 1000;
+        void fetchVaultState(false);
+        void connectStream(true);
+      }
+    };
+
+    const handleVisible = () => {
+      if (!disposed && document.visibilityState === 'visible' && tokenRef.current) {
+        void fetchVaultState(false);
+        if (!eventSource || eventSource.readyState === EventSource.CLOSED) {
+          reconnectDelay = 1000;
+          void connectStream(true);
+        }
+      }
+    };
+
+    void connectStream(false);
+    window.addEventListener('online', handleOnline);
+    document.addEventListener('visibilitychange', handleVisible);
+
+    return () => {
+      disposed = true;
+      cleanupStream();
+      window.removeEventListener('online', handleOnline);
+      document.removeEventListener('visibilitychange', handleVisible);
+    };
+  }, [token, fetchVaultState, handleLockVault]);
+
+  // REAL-TIME SYNCHRONIZATION — PRIVATE VAULT (Strictly isolated dual-authenticated stream)
+  useEffect(() => {
+    if (!token || !privateToken) {
+      setPrivateSyncStatus('offline');
+      return;
+    }
+
+    let disposed = false;
+    let eventSource: EventSource | null = null;
+    let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+    let reconnectDelay = 1000;
+
+    const cleanupStream = () => {
+      if (reconnectTimer) {
+        clearTimeout(reconnectTimer);
+        reconnectTimer = null;
+      }
+      if (eventSource) {
+        eventSource.close();
+        eventSource = null;
+      }
+    };
+
+    const scheduleReconnect = () => {
+      if (disposed || !tokenRef.current || !privateTokenRef.current) return;
+      setPrivateSyncStatus('reconnecting');
+      if (reconnectTimer) clearTimeout(reconnectTimer);
+      const delay = reconnectDelay;
+      reconnectDelay = Math.min(reconnectDelay * 2, 15000);
+      reconnectTimer = setTimeout(() => {
+        void connectPrivateStream(true);
+      }, delay);
+    };
+
+    const connectPrivateStream = async (isReconnect: boolean) => {
+      const vTok = tokenRef.current;
+      const pTok = privateTokenRef.current;
+      if (disposed || !vTok || !pTok) return;
+
+      if (eventSource) {
+        eventSource.close();
+        eventSource = null;
+      }
+
+      try {
+        let ticket = !isReconnect ? initialPrivateTicketRef.current : null;
+        initialPrivateTicketRef.current = null;
+
+        if (!ticket) {
+          const ticketRes = await fetch('/api/vault/private-folder/stream-ticket', {
+            method: 'POST',
+            credentials: 'include',
+            cache: 'no-store',
+            headers: {
+              'Content-Type': 'application/json',
+              Authorization: `Bearer ${vTok}`,
+              'x-private-folder-token': pTok
+            }
+          });
+
+          if (disposed) return;
+
+          if (ticketRes.status === 401 || ticketRes.status === 403) {
+            lockPrivateFolder(true);
+            setPrivateAuthError('Private Folder session expired. Please unlock again.');
+            return;
+          }
+
+          const { data: ticketData } = await parseVaultResponse(ticketRes);
+          if (!ticketRes.ok || !ticketData?.success || !ticketData?.ticket) {
+            scheduleReconnect();
+            return;
+          }
+          ticket = ticketData.ticket;
+        }
+
+        const es = new EventSource(`/api/vault/private-folder/events?ticket=${encodeURIComponent(ticket)}`, {
+          withCredentials: true
+        });
+        eventSource = es;
+
+        es.addEventListener('connected', () => {
+          if (disposed) return;
+          reconnectDelay = 1000;
+          setPrivateSyncStatus('connected');
+          setLastSyncTime(new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }));
+          if (isReconnect) {
+            void fetchPrivateState(false);
+          }
+        });
+
+        es.addEventListener('private:item_upsert', (evt) => {
+          if (disposed) return;
+          try {
+            const payload = JSON.parse((evt as MessageEvent).data || '{}');
+            if (payload.item && payload.item.id) {
+              const incoming: VaultItem = payload.item;
+              setPrivateItems((prev) => upsertItemList(prev, incoming));
+              setSelectedItem((prev) => (prev && prev.id === incoming.id ? incoming : prev));
+              setLastSyncTime(new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }));
+            }
+          } catch {}
+        });
+
+        es.addEventListener('private:item_delete', (evt) => {
+          if (disposed) return;
+          try {
+            const payload = JSON.parse((evt as MessageEvent).data || '{}');
+            if (payload.id) {
+              setPrivateItems((prev) => prev.filter((it) => it.id !== payload.id));
+              setSelectedItem((prev) => {
+                if (prev && prev.id === payload.id) {
+                  setActiveModal((m) => (m === 'view_item' ? 'none' : m));
+                  return null;
+                }
+                return prev;
+              });
+              setLastSyncTime(new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }));
+            }
+          } catch {}
+        });
+
+        es.addEventListener('private:folders_sync', (evt) => {
+          if (disposed) return;
+          try {
+            const payload = JSON.parse((evt as MessageEvent).data || '{}');
+            if (Array.isArray(payload.folders)) {
+              setPrivateFolders(payload.folders);
+              setLastSyncTime(new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }));
+            }
+          } catch {}
+        });
+
+        es.addEventListener('private:items_sync', (evt) => {
+          if (disposed) return;
+          try {
+            const payload = JSON.parse((evt as MessageEvent).data || '{}');
+            if (Array.isArray(payload.items)) {
+              setPrivateItems(payload.items);
+              setLastSyncTime(new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }));
+            }
+          } catch {}
+        });
+
+        es.addEventListener('private_locked', () => {
+          if (disposed) return;
+          cleanupStream();
+          lockPrivateFolder(true);
+          setPrivateAuthError('Private Folder was locked. Please enter your password to unlock.');
+        });
+
+        es.onerror = () => {
+          if (disposed) return;
+          es.close();
+          eventSource = null;
+          scheduleReconnect();
+        };
+      } catch {
+        scheduleReconnect();
+      }
+    };
+
+    const handleOnline = () => {
+      if (!disposed && tokenRef.current && privateTokenRef.current) {
+        reconnectDelay = 1000;
+        void fetchPrivateState(false);
+        void connectPrivateStream(true);
+      }
+    };
+
+    const handleVisible = () => {
+      if (!disposed && document.visibilityState === 'visible' && tokenRef.current && privateTokenRef.current) {
+        void fetchPrivateState(false);
+        if (!eventSource || eventSource.readyState === EventSource.CLOSED) {
+          reconnectDelay = 1000;
+          void connectPrivateStream(true);
+        }
+      }
+    };
+
+    void connectPrivateStream(false);
+    window.addEventListener('online', handleOnline);
+    document.addEventListener('visibilitychange', handleVisible);
+
+    return () => {
+      disposed = true;
+      cleanupStream();
+      window.removeEventListener('online', handleOnline);
+      document.removeEventListener('visibilitychange', handleVisible);
+    };
+  }, [token, privateToken, fetchPrivateState, lockPrivateFolder]);
 
   // Keep refs of editor fields so 10-second draft auto-save never interrupts typing or triggers false recovery prompts
   const editorFieldsRef = useRef({ docName, docContent, docFolder, docCategory });
@@ -1028,16 +1671,21 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
     try {
       const endpoint = isPrivateSave ? '/api/vault/private-folder/document' : '/api/vault/document';
       const headers = isPrivateSave ? getPrivateAuthHeaders() : getAuthHeaders();
+      const targetFolder = isPrivateSave
+        ? (docFolder && docFolder !== PRIVATE_FOLDER_LABEL ? docFolder : DEFAULT_PRIVATE_SUBFOLDER)
+        : docFolder;
 
       const res = await fetch(endpoint, {
         method: 'POST',
+        credentials: 'include',
+        cache: 'no-store',
         headers,
         body: JSON.stringify({
           id: existingId,
           name: docName.trim(),
           description: docDescription.trim(),
           category: isPrivateSave ? 'Private' : docCategory,
-          folder: isPrivateSave ? PRIVATE_FOLDER_LABEL : docFolder,
+          folder: targetFolder,
           isProtected: isPrivateSave ? true : docIsProtected,
           content: docContent,
           links: docLinks
@@ -1056,9 +1704,12 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
 
       const savedItem: VaultItem = data.item;
       if (isPrivateSave) {
-        setPrivateItems((prev) => [savedItem, ...prev.filter((p) => p.id !== savedItem.id)]);
+        setPrivateItems((prev) => upsertItemList(prev, savedItem));
+        if (selectedPrivateSubFolder !== 'All' && savedItem.folder && selectedPrivateSubFolder !== savedItem.folder) {
+          setSelectedPrivateSubFolder(savedItem.folder);
+        }
       } else {
-        setItems((prev) => [savedItem, ...prev.filter((p) => p.id !== savedItem.id)]);
+        setItems((prev) => upsertItemList(prev, savedItem));
         if (selectedFolder !== 'All' && savedItem.folder && selectedFolder !== savedItem.folder) {
           setSelectedFolder(savedItem.folder);
         }
@@ -1068,12 +1719,12 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
       }
 
       setRecoverableDraft(null);
-      setLastSyncTime(new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }));
+      setLastSyncTime(new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }));
       showToast(
         isPrivateSave
           ? activeModal === 'edit_text'
-            ? 'Private document updated securely.'
-            : 'Private document saved securely.'
+            ? 'Private document updated & synchronized.'
+            : 'Private document saved & synchronized.'
           : activeModal === 'edit_text'
             ? 'Document updated & synchronized.'
             : 'New document created & synchronized.'
@@ -1131,16 +1782,21 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
 
           const endpoint = isPrivateUpload ? '/api/vault/private-folder/upload' : '/api/vault/upload';
           const headers = isPrivateUpload ? getPrivateAuthHeaders() : getAuthHeaders();
+          const targetUploadFolder = isPrivateUpload
+            ? (uploadFolder && uploadFolder !== PRIVATE_FOLDER_LABEL ? uploadFolder : DEFAULT_PRIVATE_SUBFOLDER)
+            : uploadFolder;
 
           const res = await fetch(endpoint, {
             method: 'POST',
+            credentials: 'include',
+            cache: 'no-store',
             headers,
             body: JSON.stringify({
               name: uploadName.trim() || uploadFile.name,
               fileName: uploadFile.name,
               description: uploadDescription.trim(),
               category: isPrivateUpload ? 'Private' : uploadCategory,
-              folder: isPrivateUpload ? PRIVATE_FOLDER_LABEL : uploadFolder,
+              folder: targetUploadFolder,
               mimeType: uploadFile.type || 'application/octet-stream',
               base64Data: dataUrl
             })
@@ -1158,9 +1814,12 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
 
           const savedItem: VaultItem = data.item;
           if (isPrivateUpload) {
-            setPrivateItems((prev) => [savedItem, ...prev.filter((p) => p.id !== savedItem.id)]);
+            setPrivateItems((prev) => upsertItemList(prev, savedItem));
+            if (selectedPrivateSubFolder !== 'All' && savedItem.folder && selectedPrivateSubFolder !== savedItem.folder) {
+              setSelectedPrivateSubFolder(savedItem.folder);
+            }
           } else {
-            setItems((prev) => [savedItem, ...prev.filter((p) => p.id !== savedItem.id)]);
+            setItems((prev) => upsertItemList(prev, savedItem));
             if (selectedFolder !== 'All' && savedItem.folder && selectedFolder !== savedItem.folder) {
               setSelectedFolder(savedItem.folder);
             }
@@ -1168,10 +1827,10 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
           setUploadProgress(100);
           setUploadStage('success');
           setUploadStatusText(
-            isPrivateUpload ? 'File saved securely in Private Folder' : 'File saved & synchronized successfully'
+            isPrivateUpload ? 'File saved & synchronized in Private Folder' : 'File saved & synchronized successfully'
           );
           setLastUploadedItem(savedItem);
-          setLastSyncTime(new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }));
+          setLastSyncTime(new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }));
           showToast(`File "${savedItem.name}" uploaded successfully.`);
         } catch (err: any) {
           setUploadStage('select');
@@ -1218,6 +1877,8 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
 
       const res = await fetch(endpoint, {
         method: 'DELETE',
+        credentials: 'include',
+        cache: 'no-store',
         headers
       });
       if (res.status === 401 && isPrivateItem) {
@@ -1275,6 +1936,8 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
 
       const res = await fetch(endpoint, {
         method: 'PATCH',
+        credentials: 'include',
+        cache: 'no-store',
         headers,
         body: JSON.stringify({ name: newName })
       });
@@ -1291,10 +1954,14 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
       }
       const updated = data.item;
       if (isPrivateItem) {
-        setPrivateItems((prev) => prev.map((it) => (it.id === itemToRename.id ? updated : it)));
+        setPrivateItems((prev) => upsertItemList(prev, updated));
       } else {
-        setItems((prev) => prev.map((it) => (it.id === itemToRename.id ? updated : it)));
+        setItems((prev) => upsertItemList(prev, updated));
       }
+      if (selectedItem?.id === updated.id) {
+        setSelectedItem(updated);
+      }
+      setLastSyncTime(new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }));
       showToast(`Renamed to "${newName}" & synchronized.`);
       setActiveModal('none');
       setItemToRename(null);
@@ -1305,57 +1972,94 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
     }
   };
 
-  // Persist custom folders locally
-  const persistFolders = useCallback((nextFolders: VaultFolder[]) => {
-    setFolders(nextFolders);
-    try {
-      localStorage.setItem('tv_vault_custom_folders', JSON.stringify(nextFolders));
-    } catch {}
-  }, []);
-
-  // CREATE FOLDER
+  // CREATE FOLDER (Server-persisted & real-time synced for both Main Vault & Private Folder)
   const handleCreateFolder = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!newFolderName.trim()) {
+    const trimmed = newFolderName.trim();
+    if (!trimmed) {
       showToast('Please enter a folder name.');
       return;
     }
 
-    const folderId = 'folder_' + Date.now();
-    const now = new Date().toISOString();
-    const newFolder: VaultFolder = {
-      id: folderId,
-      name: newFolderName.trim(),
-      color: newFolderColor,
-      createdAt: now,
-      updatedAt: now
-    };
-
-    persistFolders([...folders, newFolder]);
-    showToast(`Folder "${newFolder.name}" created.`);
-    setNewFolderName('');
-    setActiveModal('none');
-    setSelectedFolder(newFolder.name);
-  };
-
-  // DELETE FOLDER
-  const handleDeleteFolder = async (folderName: string) => {
-    if (folderName === 'All') return;
-    persistFolders(folders.filter((f) => f.name !== folderName));
-    const itemsInFolder = items.filter((it) => it.folder === folderName);
-    for (const it of itemsInFolder) {
-      fetch(`/api/vault/items/${encodeURIComponent(it.id)}`, {
-        method: 'PATCH',
-        headers: getAuthHeaders(),
-        body: JSON.stringify({ folder: '01 – Windows' })
-      }).catch(() => {});
+    const isPrivateCtx = isPrivateFolderSelected && isPrivateFolderUnlocked;
+    setSyncStatus('syncing');
+    try {
+      const endpoint = isPrivateCtx ? '/api/vault/private-folder/folders' : '/api/vault/folders';
+      const headers = isPrivateCtx ? getPrivateAuthHeaders() : getAuthHeaders();
+      const res = await fetch(endpoint, {
+        method: 'POST',
+        credentials: 'include',
+        cache: 'no-store',
+        headers,
+        body: JSON.stringify({ name: trimmed, color: isPrivateCtx ? '#F43F5E' : newFolderColor })
+      });
+      if (res.status === 401 && isPrivateCtx) {
+        lockPrivateFolder(true);
+        setActiveModal('none');
+        showToast('Private Folder session expired. Please unlock again.');
+        return;
+      }
+      const data = await res.json();
+      if (!res.ok || !data.success) {
+        throw new Error(data.error || 'Failed to create folder.');
+      }
+      if (isPrivateCtx) {
+        if (Array.isArray(data.folders)) setPrivateFolders(data.folders);
+        setSelectedPrivateSubFolder(data.folder?.name || trimmed);
+      } else {
+        if (Array.isArray(data.folders)) setFolders(data.folders);
+        setSelectedFolder(data.folder?.name || trimmed);
+      }
+      setLastSyncTime(new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }));
+      showToast(`Folder "${data.folder?.name || trimmed}" created & synchronized.`);
+      setNewFolderName('');
+      setActiveModal('none');
+    } catch (err: any) {
+      showToast(err?.message || 'Failed to create folder.');
+    } finally {
+      setSyncStatus('connected');
     }
-    setItems((prev) => prev.map((it) => (it.folder === folderName ? { ...it, folder: '01 – Windows' } : it)));
-    showToast(`Folder "${folderName}" removed.`);
-    setSelectedFolder('All');
   };
 
-  // RENAME FOLDER
+  // DELETE FOLDER (Server-persisted & real-time synced)
+  const handleDeleteFolder = async (folder: VaultFolder, isPrivateCtx = false) => {
+    if (folder.name === 'All') return;
+    if (isPrivateCtx && folder.name === DEFAULT_PRIVATE_SUBFOLDER) return;
+    setSyncStatus('syncing');
+    try {
+      const endpoint = isPrivateCtx
+        ? `/api/vault/private-folder/folders/${encodeURIComponent(folder.id)}`
+        : `/api/vault/folders/${encodeURIComponent(folder.id)}`;
+      const headers = isPrivateCtx ? getPrivateAuthHeaders() : getAuthHeaders();
+      const res = await fetch(endpoint, { method: 'DELETE', credentials: 'include', cache: 'no-store', headers });
+      if (res.status === 401 && isPrivateCtx) {
+        lockPrivateFolder(true);
+        showToast('Private Folder session expired. Please unlock again.');
+        return;
+      }
+      const data = await res.json();
+      if (!res.ok || !data.success) {
+        throw new Error(data.error || 'Could not remove folder.');
+      }
+      if (isPrivateCtx) {
+        if (Array.isArray(data.folders)) setPrivateFolders(data.folders);
+        if (Array.isArray(data.items)) setPrivateItems(data.items);
+        if (selectedPrivateSubFolder === folder.name) setSelectedPrivateSubFolder('All');
+      } else {
+        if (Array.isArray(data.folders)) setFolders(data.folders);
+        if (Array.isArray(data.items)) setItems(data.items);
+        if (selectedFolder === folder.name) setSelectedFolder('All');
+      }
+      setLastSyncTime(new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }));
+      showToast(`Folder "${folder.name}" removed & synchronized.`);
+    } catch (err: any) {
+      showToast(err?.message || 'Could not remove folder.');
+    } finally {
+      setSyncStatus('connected');
+    }
+  };
+
+  // RENAME FOLDER (Server-persisted & real-time synced)
   const handleRenameFolderSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!folderToRename || !renameFolderName.trim()) return;
@@ -1368,36 +2072,89 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
       return;
     }
 
-    persistFolders(folders.map((f) => (f.id === folderToRename.id ? { ...f, name: newName, updatedAt: new Date().toISOString() } : f)));
-    const itemsInFolder = items.filter((it) => it.folder === oldName);
-    for (const it of itemsInFolder) {
-      fetch(`/api/vault/items/${encodeURIComponent(it.id)}`, {
+    const isPrivateCtx = isPrivateFolderSelected && isPrivateFolderUnlocked;
+    setSyncStatus('syncing');
+    try {
+      const endpoint = isPrivateCtx
+        ? `/api/vault/private-folder/folders/${encodeURIComponent(folderToRename.id)}`
+        : `/api/vault/folders/${encodeURIComponent(folderToRename.id)}`;
+      const headers = isPrivateCtx ? getPrivateAuthHeaders() : getAuthHeaders();
+      const res = await fetch(endpoint, {
         method: 'PATCH',
-        headers: getAuthHeaders(),
-        body: JSON.stringify({ folder: newName })
-      }).catch(() => {});
+        credentials: 'include',
+        cache: 'no-store',
+        headers,
+        body: JSON.stringify({ name: newName })
+      });
+      if (res.status === 401 && isPrivateCtx) {
+        lockPrivateFolder(true);
+        setActiveModal('none');
+        setFolderToRename(null);
+        showToast('Private Folder session expired. Please unlock again.');
+        return;
+      }
+      const data = await res.json();
+      if (!res.ok || !data.success) {
+        throw new Error(data.error || 'Could not rename folder.');
+      }
+      if (isPrivateCtx) {
+        if (Array.isArray(data.folders)) setPrivateFolders(data.folders);
+        if (Array.isArray(data.items)) setPrivateItems(data.items);
+        if (selectedPrivateSubFolder === oldName) setSelectedPrivateSubFolder(newName);
+      } else {
+        if (Array.isArray(data.folders)) setFolders(data.folders);
+        if (Array.isArray(data.items)) setItems(data.items);
+        if (selectedFolder === oldName) setSelectedFolder(newName);
+      }
+      setLastSyncTime(new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }));
+      showToast(`Folder renamed to "${newName}" & synchronized.`);
+      setActiveModal('none');
+      setFolderToRename(null);
+    } catch (err: any) {
+      showToast(err?.message || 'Could not rename folder.');
+    } finally {
+      setSyncStatus('connected');
     }
-    setItems((prev) => prev.map((it) => (it.folder === oldName ? { ...it, folder: newName } : it)));
-    showToast(`Folder renamed to "${newName}".`);
-    if (selectedFolder === oldName) setSelectedFolder(newName);
-    setActiveModal('none');
-    setFolderToRename(null);
   };
 
-  // MOVE ITEM TO FOLDER (Server-Mediated)
+  // MOVE ITEM TO FOLDER (Server-Mediated, strictly isolated between Main Vault and Private Folder)
   const handleMoveItemFolder = async (item: VaultItem, targetFolder: string) => {
+    const isPrivateItem = isPrivateFolderSelected || item.id.startsWith('private_');
+    if (isPrivateItem && !privateToken) {
+      showToast('Private Folder is locked.');
+      return;
+    }
+    setSyncStatus('syncing');
     try {
-      const res = await fetch(`/api/vault/items/${encodeURIComponent(item.id)}`, {
+      const endpoint = isPrivateItem
+        ? `/api/vault/private-folder/items/${encodeURIComponent(item.id)}`
+        : `/api/vault/items/${encodeURIComponent(item.id)}`;
+      const headers = isPrivateItem ? getPrivateAuthHeaders() : getAuthHeaders();
+      const res = await fetch(endpoint, {
         method: 'PATCH',
-        headers: getAuthHeaders(),
+        credentials: 'include',
+        cache: 'no-store',
+        headers,
         body: JSON.stringify({ folder: targetFolder })
       });
+      if (res.status === 401 && isPrivateItem) {
+        lockPrivateFolder(true);
+        showToast('Private Folder session expired. Please unlock again.');
+        return;
+      }
       const data = await res.json();
       if (!res.ok || !data.success) throw new Error(data.error || 'Could not move item.');
-      setItems((prev) => prev.map((it) => (it.id === item.id ? data.item : it)));
+      if (isPrivateItem) {
+        setPrivateItems((prev) => upsertItemList(prev, data.item));
+      } else {
+        setItems((prev) => upsertItemList(prev, data.item));
+      }
+      setLastSyncTime(new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }));
       showToast(`Moved "${item.name}" to ${targetFolder}.`);
-    } catch {
-      showToast('Could not move item.');
+    } catch (err: any) {
+      showToast(err?.message || 'Could not move item.');
+    } finally {
+      setSyncStatus('connected');
     }
   };
 
@@ -1419,6 +2176,8 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
     try {
       const res = await fetch('/api/vault/change-password', {
         method: 'POST',
+        credentials: 'include',
+        cache: 'no-store',
         headers: getAuthHeaders(),
         body: JSON.stringify({
           currentPassword: currentPwInput,
@@ -1426,7 +2185,16 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
         })
       });
 
-      const data = await res.json();
+      const { data } = await parseVaultResponse(res);
+      if (!data) {
+        setPwChangeStatus({
+          type: 'error',
+          text: res.status === 401 || res.status === 403
+            ? 'Current Vault password is incorrect.'
+            : 'Unexpected server response during password update.'
+        });
+        return;
+      }
       if (!res.ok || !data.success) {
         setPwChangeStatus({ type: 'error', text: data.error || 'Failed to update password.' });
         return;
@@ -1501,7 +2269,7 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
         headers['x-private-folder-token'] = privateToken;
       }
 
-      const res = await fetch(endpoint, { headers });
+      const res = await fetch(endpoint, { credentials: 'include', cache: 'no-store', headers });
       if (res.status === 401) {
         if (isPrivateItem) {
           lockPrivateFolder(true);
@@ -1637,15 +2405,19 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
     return elements;
   };
 
+  // Deferred search queries keep typing at 60fps even with large document libraries
+  const deferredSearchQuery = useDeferredValue(searchQuery);
+  const deferredPrivateSearchQuery = useDeferredValue(privateSearchQuery);
+
   // Filtered Regular Vault Items (Strictly excludes Private Folder items)
   const filteredItems = useMemo(() => {
     if (isPrivateFolderSelected) return [];
+    const q = deferredSearchQuery.toLowerCase().trim();
     return items.filter((item) => {
       if (selectedFolder !== 'All') {
         const itemFolder = item.folder || '01 – Windows';
         if (itemFolder !== selectedFolder) return false;
       }
-      const q = searchQuery.toLowerCase().trim();
       if (!q) return true;
       return (
         item.name.toLowerCase().includes(q) ||
@@ -1656,21 +2428,57 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
         (item.category && item.category.toLowerCase().includes(q))
       );
     });
-  }, [items, selectedFolder, searchQuery, isPrivateFolderSelected]);
+  }, [items, selectedFolder, deferredSearchQuery, isPrivateFolderSelected]);
 
   // Filtered Private Folder Items (Strictly populated only while Private Folder is unlocked)
   const filteredPrivateItems = useMemo(() => {
     if (!isPrivateFolderUnlocked) return [];
-    const q = privateSearchQuery.toLowerCase().trim();
-    if (!q) return privateItems;
-    return privateItems.filter(
-      (item) =>
+    const q = deferredPrivateSearchQuery.toLowerCase().trim();
+    return privateItems.filter((item) => {
+      const normalizedFolder =
+        item.folder && item.folder !== PRIVATE_FOLDER_LABEL ? item.folder : DEFAULT_PRIVATE_SUBFOLDER;
+      const matchesSubFolder =
+        selectedPrivateSubFolder === 'All' || normalizedFolder === selectedPrivateSubFolder;
+      if (!matchesSubFolder) return false;
+      if (!q) return true;
+      return (
         item.name.toLowerCase().includes(q) ||
+        normalizedFolder.toLowerCase().includes(q) ||
         (item.description && item.description.toLowerCase().includes(q)) ||
         (item.content && item.content.toLowerCase().includes(q)) ||
         (item.fileType && item.fileType.toLowerCase().includes(q))
-    );
-  }, [privateItems, privateSearchQuery, isPrivateFolderUnlocked]);
+      );
+    });
+  }, [privateItems, deferredPrivateSearchQuery, selectedPrivateSubFolder, isPrivateFolderUnlocked]);
+
+  // Private Sub-Folder Count Map & Display List (Never leaks when locked)
+  const privateFolderCounts = useMemo(() => {
+    const counts: Record<string, number> = {};
+    if (!isPrivateFolderUnlocked) return counts;
+    privateItems.forEach((it) => {
+      const f = it.folder && it.folder !== PRIVATE_FOLDER_LABEL ? it.folder : DEFAULT_PRIVATE_SUBFOLDER;
+      counts[f] = (counts[f] || 0) + 1;
+    });
+    return counts;
+  }, [privateItems, isPrivateFolderUnlocked]);
+
+  const displayPrivateFolders = useMemo(() => {
+    if (!isPrivateFolderUnlocked) return [];
+    const list = [...privateFolders];
+    const known = new Set(list.map((f) => f.name));
+    if (!known.has(DEFAULT_PRIVATE_SUBFOLDER)) {
+      known.add(DEFAULT_PRIVATE_SUBFOLDER);
+      list.unshift({ id: 'pf_general', name: DEFAULT_PRIVATE_SUBFOLDER, color: '#F43F5E' });
+    }
+    privateItems.forEach((it) => {
+      const fName = (it.folder && it.folder !== PRIVATE_FOLDER_LABEL ? it.folder : DEFAULT_PRIVATE_SUBFOLDER).trim();
+      if (fName && !known.has(fName)) {
+        known.add(fName);
+        list.push({ id: `auto_pf_${known.size}`, name: fName, color: '#F43F5E' });
+      }
+    });
+    return list;
+  }, [privateFolders, privateItems, isPrivateFolderUnlocked]);
 
   const activeDisplayedItems = isPrivateFolderSelected ? filteredPrivateItems : filteredItems;
 
@@ -1780,26 +2588,40 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
             </div>
           </div>
 
-          {/* Sync & Action Header Controls */}
-          <div className="flex items-center gap-2 sm:gap-3 shrink-0">
-            <div className="hidden sm:flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-white/5 border border-white/10 text-[10px] font-mono">
-              {syncStatus === 'connected' ? (
-                <>
-                  <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
-                  <span className="text-emerald-400 font-bold">LIVE SYNC ACTIVE</span>
-                </>
-              ) : syncStatus === 'syncing' ? (
-                <>
-                  <RefreshCw size={11} className="text-[#FF5500] animate-spin" />
-                  <span className="text-[#FF5500] font-bold">SYNCING CHANGES...</span>
-                </>
-              ) : (
-                <>
-                  <span className="w-2 h-2 rounded-full bg-blue-400" />
-                  <span className="text-blue-400 font-bold">KNOWLEDGE BASE</span>
-                </>
-              )}
-            </div>
+          {/* Sync, Digital Session Clock & Action Header Controls */}
+          <div className="flex items-center gap-2 sm:gap-2.5 shrink-0">
+            {isUnlocked && (
+              <div className="hidden sm:flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-white/5 border border-white/10 text-[10px] font-mono">
+                {syncStatus === 'syncing' ? (
+                  <>
+                    <RefreshCw size={11} className="text-[#FF5500] animate-spin" />
+                    <span className="text-[#FF5500] font-bold">SYNCING...</span>
+                  </>
+                ) : isPrivateFolderSelected && isPrivateFolderUnlocked ? (
+                  privateSyncStatus === 'connected' ? (
+                    <>
+                      <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
+                      <span className="text-emerald-400 font-bold">PRIVATE LIVE SYNC</span>
+                    </>
+                  ) : (
+                    <>
+                      <RefreshCw size={11} className="text-amber-400 animate-spin" />
+                      <span className="text-amber-400 font-bold">RECONNECTING...</span>
+                    </>
+                  )
+                ) : syncStatus === 'connected' ? (
+                  <>
+                    <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
+                    <span className="text-emerald-400 font-bold">LIVE SYNC</span>
+                  </>
+                ) : (
+                  <>
+                    <RefreshCw size={11} className="text-amber-400 animate-spin" />
+                    <span className="text-amber-400 font-bold">RECONNECTING...</span>
+                  </>
+                )}
+              </div>
+            )}
 
             {!isUnlocked ? (
               <div className="flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-xl bg-amber-500/10 border border-amber-500/25 text-[10px] font-mono text-amber-400 font-bold whitespace-nowrap">
@@ -1807,11 +2629,28 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
                 <span>LOCKED</span>
               </div>
             ) : (
-              <div className="flex items-center gap-2">
-                <span className="hidden md:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 text-[10px] font-mono font-bold uppercase whitespace-nowrap">
-                  <ShieldCheck size={12} className="text-emerald-400 shrink-0" />
-                  Unlocked
-                </span>
+              <div className="flex items-center gap-1.5 sm:gap-2">
+                {/* Digital Session Auto-Logout Countdown Clock */}
+                <button
+                  type="button"
+                  onClick={() => {
+                    void pingSessionKeepAlive(true);
+                    showToast('Session timer extended to 05:00.');
+                  }}
+                  title="Auto-logout inactivity countdown — click to extend session"
+                  aria-label={`Session expires in ${formatCountdown(remainingSeconds)}. Click to extend session.`}
+                  className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border text-[11px] sm:text-xs font-mono font-bold tabular-nums transition-colors cursor-pointer whitespace-nowrap ${
+                    remainingSeconds <= 30
+                      ? 'bg-rose-500/20 border-rose-500/50 text-rose-300 animate-pulse'
+                      : remainingSeconds <= 60
+                        ? 'bg-amber-500/15 border-amber-500/40 text-amber-300'
+                        : 'bg-[#090a12] border-emerald-500/30 text-emerald-300 hover:border-emerald-400/60'
+                  }`}
+                >
+                  <Clock size={12} className="shrink-0" />
+                  <span className="tracking-wider">{formatCountdown(remainingSeconds)}</span>
+                </button>
+
                 <button
                   type="button"
                   onClick={() => handleLockVault(false)}
@@ -1842,6 +2681,37 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
           </div>
         </header>
 
+        {/* PRE-LOGOUT WARNING BANNER (Visible when <= 60 seconds remain before inactivity auto-lock) */}
+        {isUnlocked && remainingSeconds > 0 && remainingSeconds <= 60 && (
+          <div
+            role="status"
+            aria-live="polite"
+            className={`px-4 py-2 border-b flex items-center justify-between gap-3 text-xs font-mono shrink-0 ${
+              remainingSeconds <= 30
+                ? 'bg-rose-500/15 border-rose-500/35 text-rose-200'
+                : 'bg-amber-500/15 border-amber-500/30 text-amber-200'
+            }`}
+          >
+            <div className="flex items-center gap-2 min-w-0">
+              <AlertCircle size={14} className={remainingSeconds <= 30 ? 'text-rose-400 shrink-0' : 'text-amber-400 shrink-0'} />
+              <span className="truncate">
+                Vault &amp; Private Folder will lock automatically in{' '}
+                <strong className="tabular-nums">{formatCountdown(remainingSeconds)}</strong> due to inactivity.
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                void pingSessionKeepAlive(true);
+                showToast('Session extended to 05:00.');
+              }}
+              className="px-3 py-1 rounded-lg bg-white/15 hover:bg-white/25 text-white font-bold text-[11px] uppercase tracking-wider shrink-0 cursor-pointer transition-colors"
+            >
+              Stay Active
+            </button>
+          </div>
+        )}
+
         {/* WORKSPACE BODY OR PASSWORD-PROTECTED LOCK SCREEN */}
         {!isUnlocked ? (
           <div className="flex-1 flex items-center justify-center p-4 sm:p-6 md:p-10 bg-[#090a12]/95 overflow-y-auto min-h-[500px]">
@@ -1856,10 +2726,12 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
 
                 <div className="space-y-1.5">
                   <h2 className="text-lg sm:text-xl font-black uppercase tracking-tight text-white font-mono">
-                    Private Vault Locked
+                    {authInitialized ? 'Private Vault Locked' : 'Set Vault Master Password'}
                   </h2>
                   <p className="text-xs text-slate-400 font-mono leading-relaxed max-w-sm mx-auto">
-                    Enter your Vault password to unlock private text files, technical documentation, and stored resources.
+                    {authInitialized
+                      ? 'Enter your Vault password to unlock private text files, technical documentation, and stored resources.'
+                      : 'Create a strong master password (minimum 8 characters) to initialize and protect your Vault.'}
                   </p>
                 </div>
               </div>
@@ -1874,7 +2746,7 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
               <form onSubmit={(e) => handleAuthenticate(e)} className="space-y-4">
                 <div className="space-y-1.5">
                   <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-300 font-mono">
-                    Vault Password
+                    {authInitialized ? 'Vault Password' : 'New Vault Password (min 8 chars)'}
                   </label>
                   <div className="relative">
                     <input
@@ -1884,9 +2756,12 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
                         setPasswordInput(e.target.value);
                         setAuthError(null);
                       }}
-                      placeholder="Enter Vault password..."
+                      placeholder={authInitialized ? 'Enter Vault password...' : 'Create Vault password...'}
                       autoFocus
-                      autoComplete="current-password"
+                      autoComplete={authInitialized ? 'current-password' : 'new-password'}
+                      autoCapitalize="none"
+                      autoCorrect="off"
+                      spellCheck={false}
                       disabled={isAuthenticating}
                       className="w-full bg-[#08090f] border border-white/15 focus:border-[#FF5500] rounded-xl pl-4 pr-10 py-3 text-xs text-white placeholder-slate-500 outline-none transition-all font-mono"
                     />
@@ -1902,20 +2777,47 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
                   </div>
                 </div>
 
+                {!authInitialized && (
+                  <div className="space-y-1.5">
+                    <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-300 font-mono">
+                      Confirm Vault Password
+                    </label>
+                    <input
+                      type={showPassword ? 'text' : 'password'}
+                      value={confirmSetupPasswordInput}
+                      onChange={(e) => {
+                        setConfirmSetupPasswordInput(e.target.value);
+                        setAuthError(null);
+                      }}
+                      placeholder="Re-enter Vault password..."
+                      autoComplete="new-password"
+                      autoCapitalize="none"
+                      autoCorrect="off"
+                      spellCheck={false}
+                      disabled={isAuthenticating}
+                      className="w-full bg-[#08090f] border border-white/15 focus:border-[#FF5500] rounded-xl px-4 py-3 text-xs text-white placeholder-slate-500 outline-none transition-all font-mono"
+                    />
+                  </div>
+                )}
+
                 <button
                   type="submit"
-                  disabled={isAuthenticating || !passwordInput.trim()}
+                  disabled={
+                    isAuthenticating ||
+                    !sanitizePasswordInput(passwordInput) ||
+                    (!authInitialized && !sanitizePasswordInput(confirmSetupPasswordInput))
+                  }
                   className="w-full py-3 rounded-xl bg-[#FF5500] hover:bg-[#FF4400] text-white text-xs font-mono font-bold uppercase tracking-wider flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50 min-h-[44px] shadow-[0_4px_20px_rgba(255,85,0,0.3)] transition-all"
                 >
                   {isAuthenticating ? (
                     <>
                       <RefreshCw size={14} className="animate-spin" />
-                      <span>Verifying...</span>
+                      <span>{authInitialized ? 'Verifying...' : 'Setting Up...'}</span>
                     </>
                   ) : (
                     <>
                       <Unlock size={14} />
-                      <span>Unlock Vault</span>
+                      <span>{authInitialized ? 'Unlock Vault' : 'Save & Unlock Vault'}</span>
                     </>
                   )}
                 </button>
@@ -2037,17 +2939,32 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
                           {exactCount}
                         </span>
                         {canEditAndUpload && folder.name !== '01 – Windows' && folder.name !== '00 – Private & Confidential' && (
-                          <button
-                            type="button"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              handleDeleteFolder(folder.name);
-                            }}
-                            title="Delete Folder"
-                            className="opacity-0 group-hover:opacity-100 hover:text-rose-400 p-0.5"
-                          >
-                            <Trash2 size={11} />
-                          </button>
+                          <>
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setFolderToRename(folder);
+                                setRenameFolderName(folder.name);
+                                setActiveModal('rename_folder');
+                              }}
+                              title="Rename Folder"
+                              className="opacity-0 group-hover:opacity-100 hover:text-white p-0.5"
+                            >
+                              <Edit size={11} />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                handleDeleteFolder(folder, false);
+                              }}
+                              title="Delete Folder"
+                              className="opacity-0 group-hover:opacity-100 hover:text-rose-400 p-0.5"
+                            >
+                              <Trash2 size={11} />
+                            </button>
+                          </>
                         )}
                       </div>
                     </div>
@@ -2160,7 +3077,9 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
                             setDocCategory(isPrivateFolderSelected ? 'Private' : 'Operating Systems');
                             setDocFolder(
                               isPrivateFolderSelected
-                                ? PRIVATE_FOLDER_LABEL
+                                ? selectedPrivateSubFolder !== 'All'
+                                  ? selectedPrivateSubFolder
+                                  : DEFAULT_PRIVATE_SUBFOLDER
                                 : selectedFolder !== 'All'
                                   ? selectedFolder
                                   : '01 – Windows'
@@ -2186,7 +3105,9 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
                             setLastUploadedItem(null);
                             setUploadFolder(
                               isPrivateFolderSelected
-                                ? PRIVATE_FOLDER_LABEL
+                                ? selectedPrivateSubFolder !== 'All'
+                                  ? selectedPrivateSubFolder
+                                  : DEFAULT_PRIVATE_SUBFOLDER
                                 : selectedFolder !== 'All'
                                   ? selectedFolder
                                   : '03 – Drivers'
@@ -2302,9 +3223,73 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
                   )}
                 </div>
                 <div className="text-[11px] text-slate-500 hidden sm:block">
-                  Real-Time Cloud Sync: <span className="text-emerald-400 font-bold">{lastSyncTime}</span>
+                  Real-Time Sync: <span className="text-emerald-400 font-bold">{lastSyncTime}</span>
                 </div>
               </div>
+
+              {/* PRIVATE SUB-FOLDER BAR (Visible ONLY when Private Folder is unlocked) */}
+              {activeTab === 'files' && isPrivateFolderSelected && isPrivateFolderUnlocked && (
+                <div className="px-4 py-2 border-b border-rose-500/15 bg-[#0c0d17] flex items-center gap-2 overflow-x-auto scrollbar-none shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => setSelectedPrivateSubFolder('All')}
+                    className={`shrink-0 px-2.5 py-1 rounded-lg text-[11px] font-mono flex items-center gap-1.5 transition-colors cursor-pointer ${
+                      selectedPrivateSubFolder === 'All'
+                        ? 'bg-rose-500/20 text-rose-200 border border-rose-500/40 font-bold'
+                        : 'bg-white/5 text-slate-400 hover:text-white border border-white/5'
+                    }`}
+                  >
+                    <FolderOpen size={12} className="text-rose-400" />
+                    <span>All Private</span>
+                    <span className="text-[10px] opacity-75 tabular-nums">({privateItems.length})</span>
+                  </button>
+
+                  {displayPrivateFolders.map((pf) => {
+                    const pfCount = privateFolderCounts[pf.name] || 0;
+                    const isActivePf = selectedPrivateSubFolder === pf.name;
+                    return (
+                      <div
+                        key={pf.id}
+                        onClick={() => setSelectedPrivateSubFolder(pf.name)}
+                        className={`group shrink-0 px-2.5 py-1 rounded-lg text-[11px] font-mono flex items-center gap-1.5 transition-colors cursor-pointer ${
+                          isActivePf
+                            ? 'bg-rose-500/20 text-rose-200 border border-rose-500/40 font-bold'
+                            : 'bg-white/5 text-slate-400 hover:text-white border border-white/5'
+                        }`}
+                      >
+                        <Folder size={12} className="text-rose-400 shrink-0" />
+                        <span>{pf.name}</span>
+                        <span className="text-[10px] opacity-75 tabular-nums">({pfCount})</span>
+                        {pf.name !== DEFAULT_PRIVATE_SUBFOLDER && (
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              handleDeleteFolder(pf, true);
+                            }}
+                            title="Delete Private Sub-Folder"
+                            className="opacity-0 group-hover:opacity-100 hover:text-rose-300 ml-0.5 cursor-pointer"
+                          >
+                            <Trash2 size={10} />
+                          </button>
+                        )}
+                      </div>
+                    );
+                  })}
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setNewFolderName('');
+                      setActiveModal('create_folder');
+                    }}
+                    className="shrink-0 ml-auto px-2.5 py-1 rounded-lg bg-rose-500/10 hover:bg-rose-500/20 text-rose-300 border border-rose-500/25 text-[11px] font-mono font-bold flex items-center gap-1 cursor-pointer transition-colors"
+                  >
+                    <FolderPlus size={12} />
+                    <span>New Private Folder</span>
+                  </button>
+                </div>
+              )}
 
               {/* CONTENT RENDERER */}
               <div className="flex-1 overflow-y-auto p-4 sm:p-6">
@@ -2376,10 +3361,12 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
 
                         <div className="space-y-1.5">
                           <h2 className="text-lg sm:text-xl font-black uppercase tracking-tight text-white font-mono">
-                            {PRIVATE_FOLDER_LABEL}
+                            {privateAuthInitialized ? PRIVATE_FOLDER_LABEL : 'Set Private Folder Password'}
                           </h2>
                           <p className="text-xs text-slate-400 font-mono leading-relaxed max-w-sm mx-auto">
-                            This folder is protected by an independent password. Enter your Private Folder password to access its files.
+                            {privateAuthInitialized
+                              ? 'This folder is protected by an independent password. Enter your Private Folder password to access its files.'
+                              : 'Set an independent password (minimum 8 characters) to initialize and protect your Private Folder.'}
                           </p>
                         </div>
                       </div>
@@ -2394,7 +3381,7 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
                       <form onSubmit={handleUnlockPrivateFolder} className="space-y-4">
                         <div className="space-y-1.5">
                           <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-300 font-mono">
-                            Private Folder Password
+                            {privateAuthInitialized ? 'Private Folder Password' : 'New Private Folder Password (min 8 chars)'}
                           </label>
                           <div className="relative">
                             <input
@@ -2404,9 +3391,12 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
                                 setPrivatePasswordInput(e.target.value);
                                 setPrivateAuthError(null);
                               }}
-                              placeholder="Enter Private Folder password..."
+                              placeholder={privateAuthInitialized ? 'Enter Private Folder password...' : 'Create Private Folder password...'}
                               autoFocus
                               autoComplete="off"
+                              autoCapitalize="none"
+                              autoCorrect="off"
+                              spellCheck={false}
                               disabled={isPrivateAuthenticating}
                               className="w-full bg-[#08090f] border border-white/15 focus:border-rose-500 rounded-xl pl-4 pr-10 py-3 text-xs text-white placeholder-slate-500 outline-none transition-all font-mono"
                             />
@@ -2422,20 +3412,47 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
                           </div>
                         </div>
 
+                        {!privateAuthInitialized && (
+                          <div className="space-y-1.5">
+                            <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-300 font-mono">
+                              Confirm Private Folder Password
+                            </label>
+                            <input
+                              type={showPrivatePassword ? 'text' : 'password'}
+                              value={confirmPrivateSetupInput}
+                              onChange={(e) => {
+                                setConfirmPrivateSetupInput(e.target.value);
+                                setPrivateAuthError(null);
+                              }}
+                              placeholder="Re-enter Private Folder password..."
+                              autoComplete="new-password"
+                              autoCapitalize="none"
+                              autoCorrect="off"
+                              spellCheck={false}
+                              disabled={isPrivateAuthenticating}
+                              className="w-full bg-[#08090f] border border-white/15 focus:border-rose-500 rounded-xl px-4 py-3 text-xs text-white placeholder-slate-500 outline-none transition-all font-mono"
+                            />
+                          </div>
+                        )}
+
                         <button
                           type="submit"
-                          disabled={isPrivateAuthenticating || !privatePasswordInput.trim()}
+                          disabled={
+                            isPrivateAuthenticating ||
+                            !sanitizePasswordInput(privatePasswordInput) ||
+                            (!privateAuthInitialized && !sanitizePasswordInput(confirmPrivateSetupInput))
+                          }
                           className="w-full py-3 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-xs font-mono font-bold uppercase tracking-wider flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50 min-h-[44px] shadow-[0_4px_20px_rgba(244,63,94,0.3)] transition-all"
                         >
                           {isPrivateAuthenticating ? (
                             <>
                               <RefreshCw size={14} className="animate-spin" />
-                              <span>Verifying...</span>
+                              <span>{privateAuthInitialized ? 'Verifying...' : 'Setting Up...'}</span>
                             </>
                           ) : (
                             <>
                               <Unlock size={14} />
-                              <span>Unlock Private Folder</span>
+                              <span>{privateAuthInitialized ? 'Unlock Private Folder' : 'Save & Unlock Private Folder'}</span>
                             </>
                           )}
                         </button>
@@ -2484,18 +3501,16 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
                     </div>
                   </div>
                 ) : viewMode === 'grid' ? (
-                  /* GRID VIEW */
+                  /* GRID VIEW (Lightweight GPU-friendly cards for zero-lag scrolling & instant folder switches) */
                   <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5 sm:gap-4">
                     {activeDisplayedItems.map((item) => (
-                      <motion.div
+                      <div
                         key={item.id}
-                        initial={{ opacity: 0, y: 6 }}
-                        animate={{ opacity: 1, y: 0 }}
                         onClick={() => {
                           setSelectedItem(item);
                           setActiveModal('view_item');
                         }}
-                        className="group relative bg-[#131422]/95 hover:bg-[#18192a] border border-white/10 hover:border-[#FF5500]/50 rounded-2xl p-4 transition-all duration-200 flex flex-col justify-between shadow-sm hover:shadow-[0_8px_25px_rgba(255,85,0,0.15)] text-left cursor-pointer"
+                        className="group relative bg-[#131422]/95 hover:bg-[#18192a] border border-white/10 hover:border-[#FF5500]/50 rounded-2xl p-4 transition-colors duration-150 flex flex-col justify-between shadow-sm hover:shadow-[0_8px_25px_rgba(255,85,0,0.15)] text-left cursor-pointer"
                       >
                         <div className="space-y-3">
                           <div className="flex items-center justify-between gap-2">
@@ -2510,7 +3525,11 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
                                 </span>
                               )}
                               <span className="text-[10px] font-mono px-2 py-0.5 rounded-full bg-white/5 text-slate-400 border border-white/5 truncate max-w-[130px]">
-                                {isPrivateFolderSelected ? PRIVATE_FOLDER_LABEL : item.folder || '01 – Windows'}
+                                {isPrivateFolderSelected
+                                  ? item.folder && item.folder !== PRIVATE_FOLDER_LABEL
+                                    ? item.folder
+                                    : DEFAULT_PRIVATE_SUBFOLDER
+                                  : item.folder || '01 – Windows'}
                               </span>
                             </div>
                           </div>
@@ -2588,7 +3607,7 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
                             )}
                           </div>
                         </div>
-                      </motion.div>
+                      </div>
                     ))}
                   </div>
                 ) : (
@@ -2638,7 +3657,11 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
                         {/* Folder (col-span-2) */}
                         <div className="col-span-1 md:col-span-2 flex items-center">
                           <span className="text-[11px] font-mono px-2 py-0.5 rounded-full bg-white/5 text-slate-300 border border-white/5 truncate max-w-full">
-                            {isPrivateFolderSelected ? PRIVATE_FOLDER_LABEL : item.folder || '01 – Windows'}
+                            {isPrivateFolderSelected
+                              ? item.folder && item.folder !== PRIVATE_FOLDER_LABEL
+                                ? item.folder
+                                : DEFAULT_PRIVATE_SUBFOLDER
+                              : item.folder || '01 – Windows'}
                           </span>
                         </div>
 
@@ -2791,15 +3814,33 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
                   </div>
                 )}
 
-                {/* Quick Move to Folder (Disabled for Private Folder items to preserve strict isolation) */}
+                {/* Quick Move to Folder (Private items strictly move only among Private Sub-Folders) */}
                 {canEditAndUpload &&
                   (isPrivateFolderSelected || selectedItem.id.startsWith('private_') ? (
                     <div className="flex items-center justify-between gap-3 text-xs font-mono bg-rose-500/10 p-3 rounded-xl border border-rose-500/20">
-                      <span className="text-slate-300">Location:</span>
-                      <span className="inline-flex items-center gap-1.5 text-rose-300 font-bold">
-                        <Lock size={12} />
-                        {PRIVATE_FOLDER_LABEL} (Isolated)
+                      <span className="text-rose-200 flex items-center gap-1.5">
+                        <Lock size={12} className="text-rose-400" />
+                        Private Sub-Folder:
                       </span>
+                      <select
+                        value={
+                          selectedItem.folder && selectedItem.folder !== PRIVATE_FOLDER_LABEL
+                            ? selectedItem.folder
+                            : DEFAULT_PRIVATE_SUBFOLDER
+                        }
+                        onChange={(e) => {
+                          const newF = e.target.value;
+                          handleMoveItemFolder(selectedItem, newF);
+                          setSelectedItem({ ...selectedItem, folder: newF });
+                        }}
+                        className="bg-[#0a0b12] border border-rose-500/30 rounded-lg px-2.5 py-1 text-xs text-rose-100 outline-none cursor-pointer"
+                      >
+                        {displayPrivateFolders.map((f) => (
+                          <option key={f.id} value={f.name}>
+                            {f.name}
+                          </option>
+                        ))}
+                      </select>
                     </div>
                   ) : (
                     <div className="flex items-center justify-between gap-3 text-xs font-mono bg-white/5 p-3 rounded-xl border border-white/5">
@@ -2871,7 +3912,13 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
                         setDocName(selectedItem.name);
                         setDocDescription(selectedItem.description);
                         setDocCategory(selectedItem.category);
-                        setDocFolder(selectedItem.folder || '01 – Windows');
+                        setDocFolder(
+                          isPrivateFolderSelected || selectedItem.id.startsWith('private_')
+                            ? selectedItem.folder && selectedItem.folder !== PRIVATE_FOLDER_LABEL
+                              ? selectedItem.folder
+                              : DEFAULT_PRIVATE_SUBFOLDER
+                            : selectedItem.folder || '01 – Windows'
+                        );
                         setDocContent(selectedItem.content || '');
                         setDocIsProtected(Boolean(selectedItem.isProtected));
                         setDocLinks(selectedItem.links || []);
@@ -2993,13 +4040,24 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
                   </div>
                   <div className="space-y-1">
                     <label className="text-[11px] font-bold uppercase text-slate-300 font-mono">
-                      {isPrivateFolderSelected ? 'Protected Folder' : 'Knowledge Folder'}
+                      {isPrivateFolderSelected ? 'Private Sub-Folder (Isolated)' : 'Knowledge Folder'}
                     </label>
                     {isPrivateFolderSelected ? (
-                      <div className="w-full bg-rose-500/10 border border-rose-500/30 rounded-xl px-3 py-2 text-xs text-rose-300 font-mono font-bold flex items-center gap-1.5">
-                        <Lock size={12} />
-                        <span>{PRIVATE_FOLDER_LABEL}</span>
-                      </div>
+                      <select
+                        value={
+                          docFolder && docFolder !== PRIVATE_FOLDER_LABEL
+                            ? docFolder
+                            : DEFAULT_PRIVATE_SUBFOLDER
+                        }
+                        onChange={(e) => setDocFolder(e.target.value)}
+                        className="w-full bg-rose-500/10 border border-rose-500/30 focus:border-rose-400 rounded-xl px-3 py-2 text-xs text-rose-100 outline-none font-mono"
+                      >
+                        {displayPrivateFolders.map((f) => (
+                          <option key={f.id} value={f.name} className="bg-[#0a0b12] text-white">
+                            {f.name}
+                          </option>
+                        ))}
+                      </select>
                     ) : (
                       <select
                         value={docFolder}
@@ -3433,12 +4491,25 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
                       />
                     </div>
                     <div className="space-y-1">
-                      <label className="text-[11px] font-bold uppercase text-slate-300 font-mono">Target Folder</label>
+                      <label className="text-[11px] font-bold uppercase text-slate-300 font-mono">
+                        {isPrivateFolderSelected ? 'Private Sub-Folder' : 'Target Folder'}
+                      </label>
                       {isPrivateFolderSelected ? (
-                        <div className="w-full bg-rose-500/10 border border-rose-500/30 rounded-xl px-3 py-2 text-xs text-rose-300 font-mono font-bold flex items-center gap-1.5">
-                          <Lock size={12} />
-                          <span>{PRIVATE_FOLDER_LABEL}</span>
-                        </div>
+                        <select
+                          value={
+                            uploadFolder && uploadFolder !== PRIVATE_FOLDER_LABEL
+                              ? uploadFolder
+                              : DEFAULT_PRIVATE_SUBFOLDER
+                          }
+                          onChange={(e) => setUploadFolder(e.target.value)}
+                          className="w-full bg-rose-500/10 border border-rose-500/30 focus:border-rose-400 rounded-xl px-3 py-2 text-xs text-rose-100 outline-none font-mono"
+                        >
+                          {displayPrivateFolders.map((f) => (
+                            <option key={f.id} value={f.name} className="bg-[#0a0b12] text-white">
+                              {f.name}
+                            </option>
+                          ))}
+                        </select>
                       ) : (
                         <select
                           value={uploadFolder}
@@ -3558,7 +4629,11 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
         {activeModal === 'create_folder' && (
           <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-6 bg-black/85 backdrop-blur-md overflow-y-auto">
             <div className="w-full max-w-md bg-[#141524] border border-white/10 rounded-2xl md:rounded-3xl p-5 sm:p-6 space-y-4 shadow-2xl relative text-left">
-              <h3 className="text-sm font-bold text-white font-mono uppercase">Create Knowledge Folder</h3>
+              <h3 className="text-sm font-bold text-white font-mono uppercase">
+                {isPrivateFolderSelected && isPrivateFolderUnlocked
+                  ? 'Create Private Sub-Folder'
+                  : 'Create Knowledge Folder'}
+              </h3>
               <form onSubmit={handleCreateFolder} className="space-y-3">
                 <div className="space-y-1">
                   <label className="text-[11px] font-bold uppercase text-slate-300 font-mono">Folder Name</label>
@@ -3566,7 +4641,11 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
                     type="text"
                     value={newFolderName}
                     onChange={(e) => setNewFolderName(e.target.value)}
-                    placeholder="e.g. 10 – Printers & Scanners..."
+                    placeholder={
+                      isPrivateFolderSelected && isPrivateFolderUnlocked
+                        ? 'e.g. Banking, Personal IDs, Confidential Notes...'
+                        : 'e.g. 10 – Printers & Scanners...'
+                    }
                     autoFocus
                     required
                     className="w-full bg-[#0a0b12] border border-white/10 focus:border-[#FF5500] rounded-xl px-3.5 py-2.5 text-xs text-white outline-none font-mono"
@@ -3596,7 +4675,11 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
         {activeModal === 'rename_folder' && folderToRename && (
           <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-6 bg-black/85 backdrop-blur-md overflow-y-auto">
             <div className="w-full max-w-md bg-[#141524] border border-white/10 rounded-2xl md:rounded-3xl p-5 sm:p-6 space-y-4 shadow-2xl relative text-left">
-              <h3 className="text-sm font-bold text-white font-mono uppercase">Rename Knowledge Folder</h3>
+              <h3 className="text-sm font-bold text-white font-mono uppercase">
+                {isPrivateFolderSelected && isPrivateFolderUnlocked
+                  ? 'Rename Private Sub-Folder'
+                  : 'Rename Knowledge Folder'}
+              </h3>
               <form onSubmit={handleRenameFolderSubmit} className="space-y-3">
                 <div className="space-y-1">
                   <label className="text-[11px] font-bold uppercase text-slate-300 font-mono">Folder Name</label>
@@ -3668,6 +4751,9 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
                     value={currentPwInput}
                     onChange={(e) => setCurrentPwInput(e.target.value)}
                     required
+                    autoCapitalize="none"
+                    autoCorrect="off"
+                    spellCheck={false}
                     className="w-full bg-[#0a0b12] border border-white/10 focus:border-[#FF5500] rounded-xl px-3 py-2 text-xs text-white outline-none font-mono"
                   />
                 </div>
@@ -3679,6 +4765,9 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
                     onChange={(e) => setNewPwInput(e.target.value)}
                     required
                     minLength={8}
+                    autoCapitalize="none"
+                    autoCorrect="off"
+                    spellCheck={false}
                     className="w-full bg-[#0a0b12] border border-white/10 focus:border-[#FF5500] rounded-xl px-3 py-2 text-xs text-white outline-none font-mono"
                   />
                 </div>
@@ -3690,6 +4779,9 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
                     onChange={(e) => setConfirmPwInput(e.target.value)}
                     required
                     minLength={8}
+                    autoCapitalize="none"
+                    autoCorrect="off"
+                    spellCheck={false}
                     className="w-full bg-[#0a0b12] border border-white/10 focus:border-[#FF5500] rounded-xl px-3 py-2 text-xs text-white outline-none font-mono"
                   />
                 </div>
@@ -3760,6 +4852,9 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
                     onChange={(e) => setCurrentPrivatePwInput(e.target.value)}
                     required
                     autoComplete="off"
+                    autoCapitalize="none"
+                    autoCorrect="off"
+                    spellCheck={false}
                     className="w-full bg-[#0a0b12] border border-white/10 focus:border-emerald-500 rounded-xl px-3 py-2 text-xs text-white outline-none font-mono"
                   />
                 </div>
@@ -3774,6 +4869,9 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
                     required
                     minLength={8}
                     autoComplete="new-password"
+                    autoCapitalize="none"
+                    autoCorrect="off"
+                    spellCheck={false}
                     className="w-full bg-[#0a0b12] border border-white/10 focus:border-emerald-500 rounded-xl px-3 py-2 text-xs text-white outline-none font-mono"
                   />
                 </div>
@@ -3788,6 +4886,9 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
                     required
                     minLength={8}
                     autoComplete="new-password"
+                    autoCapitalize="none"
+                    autoCorrect="off"
+                    spellCheck={false}
                     className="w-full bg-[#0a0b12] border border-white/10 focus:border-emerald-500 rounded-xl px-3 py-2 text-xs text-white outline-none font-mono"
                   />
                 </div>

@@ -27,9 +27,9 @@
     display: none;
   }
 
-  /* Safe containment for gallery cards without breaking IntersectionObserver or image decoding */
+  /* Isolated paint & layout containment for 60fps gallery scrolling without breaking observers */
   .gallery-card-opt {
-    contain: layout style;
+    contain: layout style paint;
   }
 }
 

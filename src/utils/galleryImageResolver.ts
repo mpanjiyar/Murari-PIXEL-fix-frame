@@ -1,6 +1,6 @@
-import sacredWeddingRitualsImg from '../assets/images/gallery_sacred_wedding_rituals_1795795124168.jpg';
-import guwahatiPreweddingImg from '../assets/images/gallery_guwahati_prewedding_1795795122548.jpg';
-import bridalChadarEntryImg from '../assets/images/gallery_bridal_chadar_entry_1795795125673.jpg';
+import sacredWeddingRitualsImg from '../assets/images/gallery_sacred_wedding_rituals_1795795124168.webp';
+import guwahatiPreweddingImg from '../assets/images/gallery_guwahati_prewedding_1795795122548.webp';
+import bridalChadarEntryImg from '../assets/images/gallery_bridal_chadar_entry_1795795125673.webp';
 import { GalleryItem } from '../types';
 
 export const LOCAL_GALLERY_ASSETS = {
@@ -11,13 +11,24 @@ export const LOCAL_GALLERY_ASSETS = {
 
 /**
  * Known Google Drive file IDs that are restricted/private and return an HTML login
- * page instead of an image. Mapping them directly to bundled high-res assets guarantees
+ * page instead of an image. Mapping them directly to bundled WebP assets guarantees
  * zero broken photos even when older records are hydrated from Firestore or localStorage.
  */
 const BROKEN_DRIVE_ID_REPLACEMENTS: Record<string, string> = {
   '10-HoXkMa_X3axop53ogpiPEyDv_w3Nbn': sacredWeddingRitualsImg,
   '1NDzHguseCZyHVR57bnsOwtdu8kuZTa9n': guwahatiPreweddingImg,
   '1NZ5KZgS7OnNAlh-2LK73Z5vFxQEXqHBF': bridalChadarEntryImg,
+};
+
+/**
+ * Canonical width tiers matching server-side cache keys (480 / 800 / 1400).
+ * Quantizing prevents cache fragmentation across varying device pixel ratios.
+ */
+export const quantizeImageWidth = (width: number): 480 | 800 | 1400 => {
+  if (!Number.isFinite(width) || width <= 0) return 800;
+  if (width <= 560) return 480;
+  if (width <= 1040) return 800;
+  return 1400;
 };
 
 /**
@@ -36,20 +47,31 @@ export const getDriveFileId = (url: string): string | null => {
   if (match && match[1]) return match[1];
 
   // Match drive.google.com/file/d/{id}
-  match = url.match(/drive\.google\.com\/file\/d\/([^/&#?=]+)/);
+  match = url.match(/drive\.google\.com\/(?:u\/\d+\/)?file\/d\/([^/&#?=]+)/);
   if (match && match[1]) return match[1];
 
   return null;
 };
 
 /**
- * Resolves known broken Google Drive URLs to bundled local assets, and normalizes
- * standard Drive share links to clean direct image URLs.
+ * Resolves known broken Google Drive URLs to bundled local WebP assets,
+ * repairs protocol-relative or Dropbox share links, and normalizes Drive URLs.
  */
 export const resolveGalleryImageUrl = (url: string): string => {
   if (!url || typeof url !== 'string') return url;
-  const trimmed = url.trim();
+  let trimmed = url.trim();
   if (!trimmed) return trimmed;
+
+  // Normalize protocol-relative URLs
+  if (trimmed.startsWith('//')) {
+    trimmed = `https:${trimmed}`;
+  }
+
+  // Normalize Dropbox share links to direct raw media links
+  if (trimmed.includes('dropbox.com/') && trimmed.includes('dl=0')) {
+    trimmed = trimmed.replace('dl=0', 'raw=1');
+  }
+
   const fileId = getDriveFileId(trimmed);
   if (fileId) {
     if (BROKEN_DRIVE_ID_REPLACEMENTS[fileId]) {
@@ -57,21 +79,17 @@ export const resolveGalleryImageUrl = (url: string): string => {
     }
     return `https://lh3.googleusercontent.com/d/${fileId}`;
   }
-  return trimmed;
-};
 
-const clampWidth = (width: number): number => {
-  if (!Number.isFinite(width)) return 720;
-  return Math.min(Math.max(Math.round(width), 320), 1600);
+  return trimmed;
 };
 
 /**
  * Generates an ordered list of fast, resilient image URLs for a given source.
- * Uses the same-origin caching `/api/image-proxy` endpoint first for Google Drive
- * and external third-party hosts (eliminating browser 429 rate-limits, hotlink/Referer
- * blocks, and CORS issues), with automatic direct CDN fallbacks.
+ * Routes Google Drive and external third-party hosts through the caching/WebP-optimizing
+ * `/api/image-proxy` endpoint first (with canonical width tiers), with automatic direct
+ * CDN fallbacks if ever needed.
  */
-export const getImageFallbackChain = (rawUrl: string, width = 720): string[] => {
+export const getImageFallbackChain = (rawUrl: string, width = 800): string[] => {
   if (!rawUrl || typeof rawUrl !== 'string') return [];
   const resolved = resolveGalleryImageUrl(rawUrl);
   if (!resolved) return [];
@@ -86,7 +104,7 @@ export const getImageFallbackChain = (rawUrl: string, width = 720): string[] => 
     return [resolved];
   }
 
-  const w = clampWidth(width);
+  const w = quantizeImageWidth(width);
   const fileId = getDriveFileId(resolved);
   if (fileId) {
     if (BROKEN_DRIVE_ID_REPLACEMENTS[fileId]) {
@@ -100,17 +118,17 @@ export const getImageFallbackChain = (rawUrl: string, width = 720): string[] => 
     ];
   }
 
-  // YouTube thumbnails: direct CDN first with hqdefault fallback
+  // YouTube thumbnails: direct CDN first with hqdefault + proxy fallback
   if (resolved.includes('img.youtube.com/vi/')) {
     const chain = [resolved];
     if (resolved.includes('maxresdefault.jpg')) {
       chain.push(resolved.replace('maxresdefault.jpg', 'hqdefault.jpg'));
     }
-    chain.push(`/api/image-proxy?url=${encodeURIComponent(resolved)}`);
+    chain.push(`/api/image-proxy?url=${encodeURIComponent(resolved)}&w=${w}`);
     return chain;
   }
 
-  // Unsplash optimization with proxy fallback
+  // Unsplash CDN: optimized WebP directly with proxy fallback
   if (resolved.includes('images.unsplash.com')) {
     try {
       const urlObj = new URL(resolved);
@@ -120,36 +138,93 @@ export const getImageFallbackChain = (rawUrl: string, width = 720): string[] => 
       const optimized = urlObj.toString();
       return [
         optimized,
-        `/api/image-proxy?url=${encodeURIComponent(optimized)}`,
+        `/api/image-proxy?url=${encodeURIComponent(optimized)}&w=${w}`,
         resolved,
       ];
     } catch {
-      return [resolved, `/api/image-proxy?url=${encodeURIComponent(resolved)}`];
+      return [resolved, `/api/image-proxy?url=${encodeURIComponent(resolved)}&w=${w}`];
     }
   }
 
-  // External third-party image hosts (Pinterest, WordPress blogs, Google thumbnails, etc.)
-  // Serve via same-origin caching proxy first to avoid hotlink/Referer blocks, falling back to direct URL
+  // External third-party image hosts (Pinterest, WordPress, Google thumbnails, etc.)
+  // Serve via same-origin caching + WebP-optimizing proxy first to avoid hotlink blocks & huge raw files
   return [
-    `/api/image-proxy?url=${encodeURIComponent(resolved)}`,
+    `/api/image-proxy?url=${encodeURIComponent(resolved)}&w=${w}`,
     resolved,
   ];
 };
 
 /**
- * Builds a responsive srcSet string for primary proxied Drive URLs only (attempt === 0).
+ * Builds a cache-aligned responsive srcSet string using canonical server widths (480 / 800 / 1400).
  */
-export const getResponsiveSrcSet = (rawUrl: string, maxWidth = 960): string | undefined => {
+export const getResponsiveSrcSet = (rawUrl: string, maxWidth = 800): string | undefined => {
   const resolved = resolveGalleryImageUrl(rawUrl);
+  if (!resolved || !resolved.startsWith('http')) return undefined;
+
   const fileId = getDriveFileId(resolved);
   if (fileId && !BROKEN_DRIVE_ID_REPLACEMENTS[fileId]) {
     const encodedId = encodeURIComponent(fileId);
-    if (maxWidth <= 720) {
-      return `/api/image-proxy?driveId=${encodedId}&w=440 440w, /api/image-proxy?driveId=${encodedId}&w=720 720w, /api/image-proxy?driveId=${encodedId}&w=960 960w`;
+    if (maxWidth <= 800) {
+      return `/api/image-proxy?driveId=${encodedId}&w=480 480w, /api/image-proxy?driveId=${encodedId}&w=800 800w`;
     }
-    return `/api/image-proxy?driveId=${encodedId}&w=800 800w, /api/image-proxy?driveId=${encodedId}&w=1200 1200w, /api/image-proxy?driveId=${encodedId}&w=1600 1600w`;
+    return `/api/image-proxy?driveId=${encodedId}&w=800 800w, /api/image-proxy?driveId=${encodedId}&w=1400 1400w`;
   }
+
+  // External URLs proxied through server optimizer also benefit from 480w / 800w responsive tiers
+  if (!resolved.includes('img.youtube.com') && !resolved.includes('images.unsplash.com')) {
+    const encodedUrl = encodeURIComponent(resolved);
+    if (maxWidth <= 800) {
+      return `/api/image-proxy?url=${encodedUrl}&w=480 480w, /api/image-proxy?url=${encodedUrl}&w=800 800w`;
+    }
+    return `/api/image-proxy?url=${encodedUrl}&w=800 800w, /api/image-proxy?url=${encodedUrl}&w=1400 1400w`;
+  }
+
   return undefined;
+};
+
+// Track already-prewarmed URL keys per session so we never issue duplicate prewarm calls
+const prewarmedSessionKeys = new Set<string>();
+
+/**
+ * Sends a lightweight background prewarm request to the server so gallery images
+ * are already fetched, WebP-optimized, and cached in RAM/disk before the user scrolls to them.
+ */
+export const prewarmGalleryImages = (items: Array<{ imageUrl?: string }>, width: 480 | 800 | 1400 = 800): void => {
+  if (typeof window === 'undefined' || !Array.isArray(items) || items.length === 0) return;
+
+  const payload: Array<{ driveId?: string; url?: string; w: number }> = [];
+  for (const item of items) {
+    if (!item?.imageUrl) continue;
+    const resolved = resolveGalleryImageUrl(item.imageUrl);
+    if (!resolved || !resolved.startsWith('http')) continue;
+
+    const fileId = getDriveFileId(resolved);
+    if (fileId && !BROKEN_DRIVE_ID_REPLACEMENTS[fileId]) {
+      const key = `d:${fileId}:${width}`;
+      if (!prewarmedSessionKeys.has(key)) {
+        prewarmedSessionKeys.add(key);
+        payload.push({ driveId: fileId, w: width });
+      }
+    } else if (!resolved.includes('img.youtube.com')) {
+      const key = `u:${resolved}:${width}`;
+      if (!prewarmedSessionKeys.has(key)) {
+        prewarmedSessionKeys.add(key);
+        payload.push({ url: resolved, w: width });
+      }
+    }
+    if (payload.length >= 60) break;
+  }
+
+  if (payload.length === 0) return;
+
+  fetch('/api/image-proxy/prewarm', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ items: payload }),
+    keepalive: true,
+  }).catch(() => {
+    // Silent background optimization — never interrupts UI
+  });
 };
 
 /**

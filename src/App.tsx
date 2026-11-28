@@ -110,13 +110,14 @@ import {
 } from './data';
 import { GalleryItem, ContactMessage, NotificationLog, AffiliateLink, SocialLink, SoftwareLicense } from './types';
 import { LicenseProductCardVisual } from './components/LicenseProductCardVisual';
-import { GalleryItemCard } from './components/GalleryItemCard';
+import { GallerySection } from './components/GallerySection';
 import {
   LOCAL_GALLERY_ASSETS,
   normalizeGalleryItems,
   normalizeInstagramPosts,
   resolveGalleryImageUrl,
   getImageFallbackChain,
+  prewarmGalleryImages,
 } from './utils/galleryImageResolver';
 import { SoftwareLicenseCard } from './components/SoftwareLicenseCard';
 import { VirtualPartnerDealsGrid, PartnerDealItem } from './components/VirtualPartnerDealsGrid';
@@ -582,8 +583,7 @@ export default function App() {
     document.documentElement.style.colorScheme = isDark ? 'dark' : 'light';
   }, [currentTheme]);
 
-  // Progressive rendering limit so galleries with 50-500+ photos stay instantaneous
-  const [galleryVisibleCount, setGalleryVisibleCount] = useState<number>(24);
+
 
   const [isVaultOpen, setIsVaultOpen] = useState(false);
   const [isReelsModalOpen, setIsReelsModalOpen] = useState(false);
@@ -605,6 +605,20 @@ export default function App() {
       window.history.pushState(null, '', '/');
     }
     window.scrollTo({ top: 0, behavior: 'smooth' });
+  }, []);
+
+  const closeVaultModal = useCallback(() => {
+    setIsVaultOpen(false);
+  }, []);
+
+  const handleVaultSessionTimeout = useCallback(() => {
+    setIsVaultOpen(false);
+    setActiveTab('home');
+    if (window.location.pathname === '/vault' || window.location.hash === '#vault') {
+      window.history.pushState(null, '', '/');
+    }
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+    triggerToast('Vault locked after 5 minutes of inactivity.');
   }, []);
 
   const [selectedChartProduct, setSelectedChartProduct] = useState<string>('all');
@@ -715,13 +729,19 @@ export default function App() {
         if (!Array.isArray(parsed) || parsed.length === 0) {
           return INITIAL_GALLERY_ITEMS;
         }
-        const hasUnsplash = parsed.some((p: any) => p.imageUrl && p.imageUrl.includes('unsplash.com'));
-        const hasOldCategories = parsed.some((p: any) => (p.id === 'g11' && p.category !== 'bridal_portraits') || (p.id === 'g5' && p.category !== 'corporate') || (p.id === 'g6' && p.category === 'wedding'));
-        if (hasUnsplash || hasOldCategories) {
+        const hasOldCategories = parsed.some(
+          (p: any) =>
+            (p.id === 'g11' && p.category !== 'bridal_portraits') ||
+            (p.id === 'g5' && p.category !== 'corporate') ||
+            (p.id === 'g6' && p.category === 'wedding')
+        );
+        if (hasOldCategories) {
           return INITIAL_GALLERY_ITEMS;
         }
         return normalizeGalleryItems(parsed);
-      } catch (e) { return INITIAL_GALLERY_ITEMS; }
+      } catch {
+        return INITIAL_GALLERY_ITEMS;
+      }
     }
     return INITIAL_GALLERY_ITEMS;
   });
@@ -937,15 +957,15 @@ export default function App() {
     return digits;
   };
 
-  // Helper to compress Base64 images to web-optimized JPEGs
-  const compressBase64Image = (base64Str: string, maxDim = 800, quality = 0.7): Promise<string> => {
+  // Helper to compress Base64 images to modern web-optimized WebP (with JPEG fallback)
+  const compressBase64Image = (base64Str: string, maxDim = 1024, quality = 0.8): Promise<string> => {
     return new Promise((resolve) => {
       if (!base64Str || !base64Str.startsWith('data:image/')) {
         resolve(base64Str);
         return;
       }
-      // If already small (< 135KB), keep as-is to save CPU/quality
-      if (base64Str.length < 135000) {
+      // If already compact WebP/JPEG (< 95KB), keep as-is to preserve quality & save CPU
+      if (base64Str.length < 95000 && !base64Str.startsWith('data:image/png')) {
         resolve(base64Str);
         return;
       }
@@ -972,7 +992,11 @@ export default function App() {
         const ctx = canvas.getContext('2d');
         if (ctx) {
           ctx.drawImage(img, 0, 0, width, height);
-          resolve(canvas.toDataURL('image/jpeg', quality));
+          const webpData = canvas.toDataURL('image/webp', quality);
+          const compressed = webpData.startsWith('data:image/webp')
+            ? webpData
+            : canvas.toDataURL('image/jpeg', Math.max(0.75, quality - 0.04));
+          resolve(compressed.length < base64Str.length ? compressed : base64Str);
         } else {
           resolve(base64Str);
         }
@@ -3102,29 +3126,25 @@ export default function App() {
 
   useEffect(() => {
     try {
-      // Avoid blocking main thread or overflowing localStorage quota with huge base64 data URIs
-      const cacheSafeItems = galleryItems.filter(
-        (item) => !(item.imageUrl && item.imageUrl.startsWith('data:') && item.imageUrl.length > 120000)
-      );
-      if (cacheSafeItems.length === galleryItems.length) {
-        localStorage.setItem('mp_gallery_items', JSON.stringify(galleryItems));
-      } else {
-        // Store lightweight cache without oversized inline blobs (Firestore hydrates full items cleanly)
-        const lightweight = galleryItems.map((item) => {
-          if (item.imageUrl && item.imageUrl.startsWith('data:') && item.imageUrl.length > 120000) {
-            const fallbackUrl =
-              INITIAL_GALLERY_ITEMS.find((init) => init.id === item.id)?.imageUrl ||
-              LOCAL_GALLERY_ASSETS.sacredWeddingRituals;
-            return { ...item, imageUrl: fallbackUrl };
-          }
-          return item;
-        });
-        localStorage.setItem('mp_gallery_items', JSON.stringify(lightweight));
+      const serialized = JSON.stringify(galleryItems);
+      // Persist exact user gallery (including uploaded data URIs) when safely under localStorage quota
+      if (serialized.length < 3_500_000) {
+        localStorage.setItem('mp_gallery_items', serialized);
       }
     } catch {
-      // Ignore QuotaExceededError / private browsing storage restrictions gracefully
+      // Ignore QuotaExceededError / private browsing storage restrictions without replacing real photos
     }
   }, [galleryItems]);
+
+  // Silently warm server disk + RAM image cache in background so Gallery opens instantaneously
+  useEffect(() => {
+    if (galleryItems.length === 0) return;
+    const delay = activeTab === 'gallery' ? 0 : 900;
+    const timer = window.setTimeout(() => {
+      prewarmGalleryImages(galleryItems.slice(0, 48), 800);
+    }, delay);
+    return () => window.clearTimeout(timer);
+  }, [galleryItems, activeTab]);
 
   useEffect(() => {
     try {
@@ -4209,17 +4229,13 @@ export default function App() {
     return items;
   }, [galleryItems, galleryTagsMap, activeGalleryFilter, activeGalleryTagFilter, gallerySearchQuery]);
 
-  // Reset progressive batch window whenever gallery filter/search changes
+  // Keep a ref to latest galleryItems so memoized card callbacks stay 100% referentially stable
+  const galleryItemsRef = useRef<GalleryItem[]>(galleryItems);
   useEffect(() => {
-    setGalleryVisibleCount(24);
-  }, [activeGalleryFilter, activeGalleryTagFilter, gallerySearchQuery]);
+    galleryItemsRef.current = galleryItems;
+  }, [galleryItems]);
 
-  const visibleGalleryItems = useMemo(
-    () => filteredItems.slice(0, galleryVisibleCount),
-    [filteredItems, galleryVisibleCount]
-  );
-
-  // Stable memoized callbacks for GalleryItemCard so React.memo prevents wasted re-renders
+  // Stable memoized callbacks for GallerySection & GalleryItemCard (prevents wasted re-renders)
   const handlePreviewGalleryItem = useCallback((previewTarget: GalleryItem) => {
     setPreviewImage(previewTarget);
   }, []);
@@ -4232,21 +4248,33 @@ export default function App() {
     });
   }, []);
 
-  const handleDeleteGalleryCardItem = useCallback(
-    async (deleteTarget: GalleryItem) => {
-      if (confirm('Delete this gallery item?')) {
-        const updated = galleryItems.filter((g) => g.id !== deleteTarget.id);
-        setGalleryItems(updated);
-        try {
-          await updateSiteConfig({ galleryItems: updated });
-          triggerToast('Portfolio image successfully deleted.', 'info');
-        } catch (err) {
-          console.error('Failed to delete gallery item:', err);
-        }
+  const handleDeleteGalleryCardItem = useCallback(async (deleteTarget: GalleryItem) => {
+    if (confirm('Delete this gallery item?')) {
+      const updated = galleryItemsRef.current.filter((g) => g.id !== deleteTarget.id);
+      setGalleryItems(updated);
+      try {
+        await updateSiteConfig({ galleryItems: updated });
+        triggerToast('Portfolio image successfully deleted.', 'info');
+      } catch (err) {
+        console.error('Failed to delete gallery item:', err);
       }
-    },
-    [galleryItems]
-  );
+    }
+  }, []);
+
+  const handleAddNewGalleryItem = useCallback((defaultCategory: string, defaultImage: string) => {
+    setEditingItem({
+      type: 'gallery_item',
+      data: {
+        id: 'g_' + Date.now(),
+        title: 'New Showcase Portfolio by Murari Panjiyar',
+        category: defaultCategory,
+        imageUrl: defaultImage,
+        altText: 'Stunning Indian portfolio shoot by Murari Panjiyar',
+        date: new Date().toISOString().split('T')[0],
+        cameraInfo: 'Nikon Z8 • NIKKOR Z 85mm f/1.2 S',
+      },
+    });
+  }, []);
 
   // Swipe & keyboard navigation helpers for the image preview modal
   const [navigationDirection, setNavigationDirection] = useState<number>(0);
@@ -7259,353 +7287,30 @@ export default function App() {
           </motion.div>
         )}
 
-        {/* FULL CLIENT PORTFOLIO GALLERY */}
+        {/* FULL CLIENT PORTFOLIO GALLERY (Isolated memoized component for 60fps performance) */}
         {activeTab === 'gallery' && (
-          <section
-            key="gallery"
-            aria-label="Curated Client Portfolio Gallery"
-            className="space-y-6 sm:space-y-8 text-left"
-          >
-            {/* Editorial Header + Quick Search */}
-            <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-4 pb-5 border-b border-slate-200/70 dark:border-white/10">
-              <div className="space-y-1.5 max-w-2xl">
-                <p className={`text-xs font-semibold tracking-wide ${s.tagline}`}>
-                  Pixel Frame · Curated Photography Archive
-                </p>
-                <h1
-                  className={`text-2xl sm:text-3xl md:text-4xl font-black tracking-tight text-balance ${
-                    currentTheme === 'light' ? 'text-slate-900' : 'text-white'
-                  }`}
-                >
-                  Curated Client Portfolios
-                </h1>
-                <p
-                  className={`text-sm leading-relaxed ${
-                    currentTheme === 'light' ? 'text-slate-600' : 'text-slate-400'
-                  }`}
-                >
-                  Explore wedding rituals, bridal portraits, pre-wedding sessions, and corporate highlights captured across Guwahati and Assam. Select any frame to inspect full details.
-                </p>
-              </div>
-
-              {/* Search + Live Count */}
-              <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5 w-full lg:w-auto">
-                <div className="relative flex-1 sm:w-64">
-                  <Search
-                    size={15}
-                    className={`pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 ${
-                      currentTheme === 'light' ? 'text-slate-400' : 'text-zinc-500'
-                    }`}
-                  />
-                  <input
-                    type="search"
-                    value={gallerySearchQuery}
-                    onChange={(e) => setGallerySearchQuery(e.target.value)}
-                    placeholder="Search events, titles, lens..."
-                    aria-label="Search gallery photos"
-                    className={`w-full min-h-[42px] pl-10 pr-9 py-2 rounded-xl text-sm border outline-none transition-colors ${
-                      currentTheme === 'light'
-                        ? 'bg-white border-slate-200 text-slate-900 placeholder:text-slate-400 focus:border-[#FF5500]'
-                        : 'bg-zinc-900/80 border-white/10 text-white placeholder:text-zinc-500 focus:border-[#FF5500]'
-                    }`}
-                  />
-                  {gallerySearchQuery && (
-                    <button
-                      type="button"
-                      onClick={() => setGallerySearchQuery('')}
-                      aria-label="Clear search"
-                      className={`absolute right-2.5 top-1/2 -translate-y-1/2 p-1 rounded-md cursor-pointer ${
-                        currentTheme === 'light'
-                          ? 'text-slate-400 hover:text-slate-700'
-                          : 'text-zinc-400 hover:text-white'
-                      }`}
-                    >
-                      <X size={14} />
-                    </button>
-                  )}
-                </div>
-
-                <div
-                  className={`flex items-center justify-between sm:justify-center gap-2 px-3.5 min-h-[42px] rounded-xl border text-xs font-medium whitespace-nowrap tabular-nums ${
-                    currentTheme === 'light'
-                      ? 'bg-slate-50 border-slate-200 text-slate-600'
-                      : 'bg-white/5 border-white/10 text-slate-300'
-                  }`}
-                >
-                  <span>
-                    Showing <strong className={currentTheme === 'light' ? 'text-slate-900' : 'text-white'}>{filteredItems.length}</strong> of {galleryItems.length}
-                  </span>
-                </div>
-              </div>
-            </div>
-
-            {/* Responsive Category Filter Ribbon (smooth horizontal scroll on mobile, clean wrap on desktop) */}
-            <div className="space-y-3">
-              <div
-                role="tablist"
-                aria-label="Filter gallery by category"
-                className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-1 sm:flex-wrap sm:overflow-visible -mx-1 px-1"
-              >
-                {[
-                  { id: 'all', label: 'All Projects' },
-                  { id: 'wedding', label: 'Wedding' },
-                  { id: 'bridal_portraits', label: 'Bridal' },
-                  { id: 'pre_wedding', label: 'Pre-Wedding' },
-                  { id: 'haldi', label: 'Haldi' },
-                  { id: 'mehendi', label: 'Mehendi' },
-                  { id: 'reception', label: 'Reception' },
-                  { id: 'engagement', label: 'Engagement' },
-                  { id: 'groom_portraits', label: 'Groom' },
-                  { id: 'couple_portraits', label: 'Couple' },
-                  { id: 'candid_moments', label: 'Candid' },
-                  { id: 'family_photos', label: 'Family' },
-                  { id: 'corporate', label: 'Corporate' },
-                  { id: 'party', label: 'Events' },
-                  { id: 'custom', label: 'Outdoor' }
-                ]
-                  .filter(
-                    (f) =>
-                      f.id === 'all' ||
-                      (galleryCategoryCounts[f.id] || 0) > 0 ||
-                      activeGalleryFilter === f.id ||
-                      isAuthorized
-                  )
-                  .map((filter) => {
-                    const count = galleryCategoryCounts[filter.id] || 0;
-                    const isActive = activeGalleryFilter === filter.id;
-                    return (
-                      <button
-                        key={filter.id}
-                        type="button"
-                        role="tab"
-                        aria-selected={isActive}
-                        onClick={() => setActiveGalleryFilter(filter.id)}
-                        className={`min-h-[40px] px-3.5 py-2 rounded-xl text-xs font-semibold whitespace-nowrap shrink-0 flex items-center gap-1.5 border transition-colors duration-150 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF5500] ${
-                          isActive
-                            ? 'bg-[#FF5500] text-white border-[#FF5500] shadow-sm'
-                            : currentTheme === 'light'
-                              ? 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50 hover:border-slate-300'
-                              : 'bg-zinc-900/60 text-slate-300 border-white/10 hover:bg-zinc-800 hover:text-white'
-                        }`}
-                      >
-                        <span>{filter.label}</span>
-                        <span
-                          className={`text-[11px] tabular-nums ${
-                            isActive
-                              ? 'text-white/85'
-                              : currentTheme === 'light'
-                                ? 'text-slate-400'
-                                : 'text-zinc-500'
-                          }`}
-                        >
-                          {count}
-                        </span>
-                      </button>
-                    );
-                  })}
-              </div>
-
-              {/* Collection Segmented Control + Active Reset */}
-              <div className="flex flex-wrap items-center justify-between gap-3">
-                <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar max-w-full">
-                  <span
-                    className={`text-xs font-medium mr-1 whitespace-nowrap shrink-0 ${
-                      currentTheme === 'light' ? 'text-slate-500' : 'text-zinc-400'
-                    }`}
-                  >
-                    Collection:
-                  </span>
-                  <div
-                    className={`inline-flex items-center gap-1 p-1 rounded-xl border ${
-                      currentTheme === 'light'
-                        ? 'bg-slate-100/90 border-slate-200'
-                        : 'bg-zinc-900/80 border-white/10'
-                    }`}
-                  >
-                    {[
-                      { id: 'all', label: 'All' },
-                      { id: 'Recent', label: 'Recent' },
-                      { id: 'Featured', label: 'Featured' },
-                      { id: 'Client Favorites', label: 'Favorites' }
-                    ].map((tagFilter) => {
-                      const isActive = activeGalleryTagFilter === tagFilter.id;
-                      return (
-                        <button
-                          key={tagFilter.id}
-                          type="button"
-                          onClick={() => setActiveGalleryTagFilter(tagFilter.id as any)}
-                          className={`min-h-[34px] px-3 py-1 rounded-lg text-xs font-semibold whitespace-nowrap shrink-0 transition-colors duration-150 cursor-pointer ${
-                            isActive
-                              ? currentTheme === 'light'
-                                ? 'bg-white text-slate-900 shadow-xs'
-                                : 'bg-[#FF5500] text-white shadow-xs'
-                              : currentTheme === 'light'
-                                ? 'text-slate-600 hover:text-slate-900'
-                                : 'text-slate-400 hover:text-white'
-                          }`}
-                        >
-                          {tagFilter.label}
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-
-                {(activeGalleryFilter !== 'all' ||
-                  activeGalleryTagFilter !== 'all' ||
-                  gallerySearchQuery.trim() !== '') && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setActiveGalleryFilter('all');
-                      setActiveGalleryTagFilter('all');
-                      setGallerySearchQuery('');
-                    }}
-                    className="text-xs font-semibold text-[#FF5500] hover:underline whitespace-nowrap shrink-0 cursor-pointer"
-                  >
-                    Reset filters
-                  </button>
-                )}
-              </div>
-            </div>
-
-            {/* Responsive Photo Grid (Zero JS stagger lag, GPU-smooth scrolling) */}
-            {isGalleryLoading && galleryItems.length === 0 ? (
-              <div className="grid grid-cols-1 xs:grid-cols-2 md:grid-cols-3 xl:grid-cols-4 gap-4 sm:gap-5 lg:gap-6">
-                {[...Array(8)].map((_, i) => (
-                  <div
-                    key={`gallery-sk-${i}`}
-                    className={`rounded-2xl border overflow-hidden ${
-                      currentTheme === 'light'
-                        ? 'bg-white border-slate-200'
-                        : 'bg-zinc-900/60 border-white/10'
-                    }`}
-                  >
-                    <div className="aspect-[4/3] gallery-shimmer bg-slate-200/70 dark:bg-zinc-800/80" />
-                    <div className="p-3.5 space-y-2">
-                      <div className="h-3 w-2/3 rounded bg-slate-200 dark:bg-zinc-800" />
-                      <div className="h-2.5 w-1/2 rounded bg-slate-100 dark:bg-zinc-800/60" />
-                    </div>
-                  </div>
-                ))}
-              </div>
-            ) : filteredItems.length === 0 ? (
-              <div
-                className={`py-16 px-6 text-center rounded-2xl border border-dashed flex flex-col items-center gap-3 ${
-                  currentTheme === 'light'
-                    ? 'bg-slate-50 border-slate-300 text-slate-600'
-                    : 'bg-zinc-900/40 border-white/10 text-zinc-400'
-                }`}
-              >
-                <p className="text-sm font-semibold">
-                  No photos match your current filter selection.
-                </p>
-                <div className="flex flex-wrap items-center justify-center gap-2.5">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setActiveGalleryFilter('all');
-                      setActiveGalleryTagFilter('all');
-                      setGallerySearchQuery('');
-                    }}
-                    className={`px-4 py-2 rounded-xl text-xs font-semibold border cursor-pointer transition-colors ${
-                      currentTheme === 'light'
-                        ? 'bg-white border-slate-200 text-slate-800 hover:bg-slate-100'
-                        : 'bg-white/5 border-white/10 text-white hover:bg-white/10'
-                    }`}
-                  >
-                    Show All Photos
-                  </button>
-                  {isAuthorized && (
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setEditingItem({
-                          type: 'gallery_item',
-                          data: {
-                            id: 'g_' + Date.now(),
-                            title: 'New Bridal Showcase, Guwahati, India',
-                            category: activeGalleryFilter === 'all' ? 'wedding' : activeGalleryFilter,
-                            imageUrl: LOCAL_GALLERY_ASSETS.bridalChadarEntry,
-                            altText: 'Stunning local portfolio shoot by Murari Panjiyar',
-                            date: new Date().toISOString().split('T')[0],
-                            cameraInfo: 'Nikon Z8 • NIKKOR Z 85mm f/1.2 S',
-                          },
-                        })
-                      }
-                      className="bg-[#FF5500] hover:bg-[#FF4400] text-white px-4 py-2 rounded-xl text-xs font-bold flex items-center gap-1.5 cursor-pointer"
-                    >
-                      <Plus size={14} /> Add First Showcase
-                    </button>
-                  )}
-                </div>
-              </div>
-            ) : (
-              <div className="space-y-6">
-                <div className="grid grid-cols-1 xs:grid-cols-2 md:grid-cols-3 xl:grid-cols-4 gap-4 sm:gap-5 lg:gap-6">
-                  {visibleGalleryItems.map((item, idx) => (
-                    <GalleryItemCard
-                      key={item.id}
-                      item={item}
-                      tags={galleryTagsMap.get(item.id) || []}
-                      categoryLabel={getCategoryLabel(item.category)}
-                      cardStyle={s.card}
-                      currentTheme={currentTheme}
-                      isAuthorized={isAuthorized}
-                      priority={idx < 8}
-                      onPreview={handlePreviewGalleryItem}
-                      onEdit={handleEditGalleryItem}
-                      onDelete={handleDeleteGalleryCardItem}
-                    />
-                  ))}
-
-                  {isAuthorized && (
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setEditingItem({
-                          type: 'gallery_item',
-                          data: {
-                            id: 'g_' + Date.now(),
-                            title: 'New Showcase Portfolio by Murari Panjiyar',
-                            category: activeGalleryFilter === 'all' ? 'wedding' : activeGalleryFilter,
-                            imageUrl: LOCAL_GALLERY_ASSETS.bridalChadarEntry,
-                            altText: 'Stunning Indian portfolio shoot by Murari Panjiyar',
-                            date: new Date().toISOString().split('T')[0],
-                            cameraInfo: 'Nikon Z8 • NIKKOR Z 85mm f/1.2 S',
-                          },
-                        })
-                      }
-                      className={`group rounded-2xl overflow-hidden min-h-[240px] border-2 border-dashed flex flex-col items-center justify-center gap-2 p-6 cursor-pointer transition-colors ${
-                        currentTheme === 'light'
-                          ? 'border-slate-300 hover:border-[#FF5500] hover:bg-slate-50 text-slate-600'
-                          : 'border-white/15 hover:border-[#FF5500] hover:bg-white/5 text-slate-300'
-                      }`}
-                    >
-                      <Plus size={26} className="text-[#FF5500]" />
-                      <span className="text-xs font-bold text-center">Add New Showcase</span>
-                    </button>
-                  )}
-                </div>
-
-                {filteredItems.length > galleryVisibleCount && (
-                  <div className="flex justify-center pt-2">
-                    <button
-                      type="button"
-                      onClick={() => setGalleryVisibleCount((c) => c + 24)}
-                      className={`min-h-[44px] px-6 py-2.5 rounded-xl text-xs sm:text-sm font-semibold border transition-colors cursor-pointer ${
-                        currentTheme === 'light'
-                          ? 'bg-white border-slate-200 text-slate-800 hover:border-[#FF5500] hover:text-[#FF5500]'
-                          : 'bg-zinc-900 border-white/10 text-white hover:border-[#FF5500] hover:text-[#FF5500]'
-                      }`}
-                    >
-                      Load More Photos ({filteredItems.length - galleryVisibleCount} remaining)
-                    </button>
-                  </div>
-                )}
-              </div>
-            )}
-          </section>
+          <GallerySection
+            galleryItems={galleryItems}
+            filteredItems={filteredItems}
+            isGalleryLoading={isGalleryLoading}
+            galleryTagsMap={galleryTagsMap}
+            galleryCategoryCounts={galleryCategoryCounts}
+            activeGalleryFilter={activeGalleryFilter}
+            setActiveGalleryFilter={setActiveGalleryFilter}
+            activeGalleryTagFilter={activeGalleryTagFilter}
+            setActiveGalleryTagFilter={setActiveGalleryTagFilter}
+            gallerySearchQuery={gallerySearchQuery}
+            setGallerySearchQuery={setGallerySearchQuery}
+            getCategoryLabel={getCategoryLabel}
+            currentTheme={currentTheme}
+            taglineClass={s.tagline}
+            cardStyle={s.card}
+            isAuthorized={isAuthorized}
+            onPreview={handlePreviewGalleryItem}
+            onEdit={handleEditGalleryItem}
+            onDelete={handleDeleteGalleryCardItem}
+            onAddNew={handleAddNewGalleryItem}
+          />
         )}
 
         {/* DETAILS ABOUT / PROFILE ORIGIN STORY */}
@@ -13212,23 +12917,9 @@ export default function App() {
             <React.Suspense fallback={<ComponentLoader />}>
               <PixelFixVault
                 isOpen={true}
-                onClose={() => {
-                  setActiveTab('home');
-                  window.scrollTo({ top: 0, behavior: 'smooth' });
-                }}
-                onBackToWebsite={() => {
-                  setActiveTab('home');
-                  window.scrollTo({ top: 0, behavior: 'smooth' });
-                }}
-                onSessionTimeout={() => {
-                  setIsVaultOpen(false);
-                  setActiveTab('home');
-                  if (window.location.pathname === '/vault' || window.location.hash === '#vault') {
-                    window.history.pushState(null, '', '/');
-                  }
-                  window.scrollTo({ top: 0, behavior: 'smooth' });
-                  triggerToast('Vault locked after 5 minutes of inactivity.');
-                }}
+                onClose={closeVaultPage}
+                onBackToWebsite={closeVaultPage}
+                onSessionTimeout={handleVaultSessionTimeout}
                 currentTheme={currentTheme}
                 isFullScreenPage={false}
                 isEmbeddedTab={true}
@@ -13323,6 +13014,7 @@ export default function App() {
                   isThumbnail={false}
                   targetWidth={1400}
                   priority={true}
+                  eagerLoad={true}
                   className="w-full h-full object-contain select-none"
                   placeholderClassName="absolute inset-0 z-0 bg-black"
                 />
@@ -15826,21 +15518,9 @@ export default function App() {
             <React.Suspense fallback={<ComponentLoader />}>
               <PixelFixVault
                 isOpen={true}
-                onClose={() => {
-                  setIsVaultOpen(false);
-                }}
-                onBackToWebsite={() => {
-                  setIsVaultOpen(false);
-                }}
-                onSessionTimeout={() => {
-                  setIsVaultOpen(false);
-                  setActiveTab('home');
-                  if (window.location.pathname === '/vault' || window.location.hash === '#vault') {
-                    window.history.pushState(null, '', '/');
-                  }
-                  window.scrollTo({ top: 0, behavior: 'smooth' });
-                  triggerToast('Vault locked after 5 minutes of inactivity.');
-                }}
+                onClose={closeVaultModal}
+                onBackToWebsite={closeVaultModal}
+                onSessionTimeout={handleVaultSessionTimeout}
                 currentTheme={currentTheme}
                 isFullScreenPage={true}
                 isEmbeddedTab={false}

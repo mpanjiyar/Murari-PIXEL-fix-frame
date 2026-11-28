@@ -1,0 +1,62 @@
+[
+  {
+    "id": "folder_private",
+    "name": "00 – Private & Confidential",
+    "color": "#EF4444",
+    "createdAt": "2026-11-28T09:08:19.251Z"
+  },
+  {
+    "id": "folder_win",
+    "name": "01 – Windows",
+    "color": "#0078D4",
+    "createdAt": "2026-11-28T09:08:19.251Z"
+  },
+  {
+    "id": "folder_mac",
+    "name": "02 – macOS",
+    "color": "#A855F7",
+    "createdAt": "2026-11-28T09:08:19.251Z"
+  },
+  {
+    "id": "folder_drivers",
+    "name": "03 – Drivers",
+    "color": "#10B981",
+    "createdAt": "2026-11-28T09:08:19.251Z"
+  },
+  {
+    "id": "folder_cmd",
+    "name": "04 – CMD Commands",
+    "color": "#F59E0B",
+    "createdAt": "2026-11-28T09:08:19.251Z"
+  },
+  {
+    "id": "folder_ps",
+    "name": "05 – PowerShell",
+    "color": "#3B82F6",
+    "createdAt": "2026-11-28T09:08:19.251Z"
+  },
+  {
+    "id": "folder_sw",
+    "name": "06 – Software",
+    "color": "#EC4899",
+    "createdAt": "2026-11-28T09:08:19.251Z"
+  },
+  {
+    "id": "folder_hw",
+    "name": "07 – Hardware Troubleshooting",
+    "color": "#FF5500",
+    "createdAt": "2026-11-28T09:08:19.251Z"
+  },
+  {
+    "id": "folder_net",
+    "name": "08 – Networking",
+    "color": "#06B6D4",
+    "createdAt": "2026-11-28T09:08:19.251Z"
+  },
+  {
+    "id": "folder_links",
+    "name": "09 – Useful Links",
+    "color": "#84CC16",
+    "createdAt": "2026-11-28T09:08:19.251Z"
+  }
+]

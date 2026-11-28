@@ -1,4 +1,6 @@
 import express from "express";
+import compression from "compression";
+import sharp from "sharp";
 import path from "path";
 import { createServer as createViteServer } from "vite";
 import { GoogleGenAI, Type } from "@google/genai";
@@ -37,17 +39,110 @@ app.use((req, res, next) => {
   next();
 });
 
+// Compress text/JSON/JS/CSS responses while skipping binary images & SSE streams
+app.use(compression({
+  threshold: 1024,
+  filter: (req, res) => {
+    if (
+      req.path === '/api/image-proxy' ||
+      req.path === '/api/vault/events' ||
+      req.path === '/api/vault/private-folder/events' ||
+      req.path.endsWith('/stream')
+    ) {
+      return false;
+    }
+    const acceptHeader = String(req.headers.accept || '');
+    if (acceptHeader.includes('text/event-stream')) {
+      return false;
+    }
+    const ct = String(res.getHeader('Content-Type') || '');
+    if (ct.startsWith('image/') || ct.startsWith('text/event-stream')) {
+      return false;
+    }
+    return compression.filter(req, res);
+  },
+}));
+
 // Enable JSON parsing with a generous 50mb limit for file uploads
 app.use(express.json({ limit: "50mb" }));
 app.use(express.urlencoded({ limit: "50mb", extended: true }));
 
-// Handle CORS and preflight OPTIONS requests to prevent 405 or access issues
+// Return JSON instead of Express HTML when a client sends malformed JSON to /api/*
+app.use((err: any, req: express.Request, res: express.Response, next: express.NextFunction) => {
+  if (err && req.path.startsWith("/api")) {
+    const status = typeof err.status === "number" && err.status >= 400 && err.status < 500 ? err.status : 400;
+    return res.status(status).json({
+      success: false,
+      error: "Invalid request payload. Please try again."
+    });
+  }
+  return next(err);
+});
+
+// Normalize host header for strict same-origin matching (strips default :443 / :80 ports and normalizes case)
+function normalizeHostForOriginMatch(rawHost: string): string {
+  return rawHost.trim().toLowerCase().replace(/:(443|80)$/, "");
+}
+
+// Extract normalized host from configured app URLs (strictly app-owned origins)
+function extractConfiguredAppHosts(): string[] {
+  const hosts: string[] = [];
+  for (const candidate of [process.env.APP_URL, process.env.SHARED_APP_URL]) {
+    if (typeof candidate === "string" && candidate.trim()) {
+      try {
+        const parsed = new URL(candidate.trim());
+        const normalized = normalizeHostForOriginMatch(parsed.host);
+        if (normalized) hosts.push(normalized);
+      } catch {
+        // Ignore malformed env URL
+      }
+    }
+  }
+  return hosts;
+}
+
+const CONFIGURED_APP_HOSTS = extractConfiguredAppHosts();
+
+// Handle CORS and preflight OPTIONS requests cleanly (avoid wildcard CORS on authenticated Vault routes)
 app.use((req, res, next) => {
-  res.header("Access-Control-Allow-Origin", "*");
-  res.header("Access-Control-Allow-Headers", "Origin, X-Requested-With, Content-Type, Accept, Authorization, x-admin-key");
-  res.header("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS");
+  const isVaultRoute = req.path.startsWith("/api/vault");
+  const requestOrigin = typeof req.headers.origin === "string" ? req.headers.origin : "";
+  const forwardedHost = typeof req.headers["x-forwarded-host"] === "string"
+    ? req.headers["x-forwarded-host"].split(",")[0].trim()
+    : "";
+  const directHost = typeof req.headers.host === "string" ? req.headers.host.trim() : "";
+
+  if (isVaultRoute) {
+    // Allow strict same-origin requests only on authenticated Vault routes (including proxied X-Forwarded-Host & configured app hosts)
+    if (requestOrigin && (forwardedHost || directHost || CONFIGURED_APP_HOSTS.length > 0)) {
+      try {
+        const parsedOrigin = new URL(requestOrigin);
+        const originHost = normalizeHostForOriginMatch(parsedOrigin.host);
+        const allowedHosts = new Set(
+          [forwardedHost, directHost, ...CONFIGURED_APP_HOSTS]
+            .filter(Boolean)
+            .map(normalizeHostForOriginMatch)
+        );
+        if (originHost && allowedHosts.has(originHost)) {
+          res.header("Access-Control-Allow-Origin", requestOrigin);
+          res.header("Access-Control-Allow-Credentials", "true");
+          res.header("Vary", "Origin");
+        }
+      } catch {
+        // Ignore malformed Origin
+      }
+    }
+  } else {
+    res.header("Access-Control-Allow-Origin", "*");
+  }
+
+  res.header(
+    "Access-Control-Allow-Headers",
+    "Origin, X-Requested-With, Content-Type, Accept, Authorization, x-admin-key, x-private-folder-token"
+  );
+  res.header("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS");
   if (req.method === "OPTIONS") {
-    return res.sendStatus(200);
+    return res.sendStatus(204);
   }
   next();
 });
@@ -1988,9 +2083,12 @@ ${htmlContent ? `HTML Scraping Snippet:\n${htmlContent}` : `Note: Direct scrapin
 }
 
 // ============================================================================
-// SECURE CACHING IMAGE PROXY (/api/image-proxy)
-// Eliminates browser Google Drive 429 rate-limits, hotlink/Referer blocks,
-// CORS issues, and slow repeated external image downloads in the Gallery.
+// HIGH-PERFORMANCE CACHING & OPTIMIZING IMAGE PROXY (/api/image-proxy)
+// - Two-tier cache: Hot RAM LRU (64MB) + Persistent Disk Cache (180MB, 7-day TTL)
+// - Canonical width quantization (480 / 800 / 1400) for maximum cache hit rate
+// - On-the-fly sharp resizing & WebP/AVIF transcoding for fast gallery loads
+// - Concurrency-limited upstream fetcher (prevents Drive 429 rate-limits)
+// - Strict SSRF protection on every hop
 // ============================================================================
 interface CachedProxyImage {
   buffer: Buffer;
@@ -1999,13 +2097,142 @@ interface CachedProxyImage {
   timestamp: number;
 }
 
-const IMAGE_PROXY_MAX_BYTES = 8 * 1024 * 1024; // 8 MB max per image
-const IMAGE_PROXY_CACHE_MAX_ENTRIES = 80;
-const IMAGE_PROXY_CACHE_MAX_TOTAL_BYTES = 28 * 1024 * 1024; // 28 MB LRU cap
-const IMAGE_PROXY_CACHE_TTL_MS = 30 * 60 * 1000; // 30 minutes
+const IMAGE_PROXY_MAX_BYTES = 10 * 1024 * 1024; // 10 MB max per upstream image
+const IMAGE_PROXY_RAM_MAX_ENTRIES = 240;
+const IMAGE_PROXY_RAM_MAX_BYTES = 64 * 1024 * 1024; // 64 MB hot RAM LRU
+const IMAGE_PROXY_DISK_MAX_FILES = 1000;
+const IMAGE_PROXY_DISK_MAX_BYTES = 180 * 1024 * 1024; // 180 MB persistent disk cache
+const IMAGE_PROXY_CACHE_TTL_MS = 7 * 24 * 60 * 60 * 1000; // 7 days
+const IMAGE_PROXY_DISK_DIR = path.join(process.cwd(), '.cache', 'image-proxy');
+const IMAGE_PROXY_UPSTREAM_CONCURRENCY = 10;
+
 const imageProxyCache = new Map<string, CachedProxyImage>();
 const inFlightImageProxy = new Map<string, Promise<CachedProxyImage | null>>();
 let imageProxyCacheBytes = 0;
+
+// Ensure disk cache directory exists
+try {
+  fs.mkdirSync(IMAGE_PROXY_DISK_DIR, { recursive: true });
+} catch {
+  // Non-fatal: RAM cache still works if filesystem is read-only
+}
+
+// Lightweight concurrency semaphore for outbound upstream image fetches
+let activeUpstreamFetches = 0;
+const upstreamFetchQueue: Array<() => void> = [];
+
+async function withUpstreamSlot<T>(task: () => Promise<T>): Promise<T> {
+  if (activeUpstreamFetches >= IMAGE_PROXY_UPSTREAM_CONCURRENCY) {
+    await new Promise<void>((resolve) => upstreamFetchQueue.push(resolve));
+  }
+  activeUpstreamFetches++;
+  try {
+    return await task();
+  } finally {
+    activeUpstreamFetches--;
+    const next = upstreamFetchQueue.shift();
+    if (next) next();
+  }
+}
+
+function quantizeProxyWidth(rawWidth: number): number {
+  if (!Number.isFinite(rawWidth) || rawWidth <= 0) return 800;
+  if (rawWidth <= 560) return 480;
+  if (rawWidth <= 1040) return 800;
+  return 1400;
+}
+
+function getDiskCachePaths(cacheKey: string) {
+  const hash = crypto.createHash('sha256').update(cacheKey).digest('hex');
+  return {
+    binPath: path.join(IMAGE_PROXY_DISK_DIR, `${hash}.bin`),
+    metaPath: path.join(IMAGE_PROXY_DISK_DIR, `${hash}.json`),
+  };
+}
+
+async function readDiskImageCache(cacheKey: string): Promise<CachedProxyImage | null> {
+  const { binPath, metaPath } = getDiskCachePaths(cacheKey);
+  try {
+    const [metaRaw, buffer] = await Promise.all([
+      fs.promises.readFile(metaPath, 'utf8'),
+      fs.promises.readFile(binPath),
+    ]);
+    const meta = JSON.parse(metaRaw);
+    if (!meta || !meta.contentType || !meta.etag || !meta.timestamp) return null;
+    if (Date.now() - Number(meta.timestamp) > IMAGE_PROXY_CACHE_TTL_MS) {
+      fs.promises.unlink(binPath).catch(() => {});
+      fs.promises.unlink(metaPath).catch(() => {});
+      return null;
+    }
+    if (buffer.byteLength === 0) return null;
+    return {
+      buffer,
+      contentType: String(meta.contentType),
+      etag: String(meta.etag),
+      timestamp: Number(meta.timestamp),
+    };
+  } catch {
+    return null;
+  }
+}
+
+let diskPruneScheduled = false;
+function scheduleDiskCachePrune() {
+  if (diskPruneScheduled) return;
+  diskPruneScheduled = true;
+  setTimeout(async () => {
+    diskPruneScheduled = false;
+    try {
+      const files = await fs.promises.readdir(IMAGE_PROXY_DISK_DIR);
+      const binFiles = files.filter((f) => f.endsWith('.bin'));
+      if (binFiles.length <= IMAGE_PROXY_DISK_MAX_FILES * 0.85) return;
+
+      const stats = await Promise.all(
+        binFiles.map(async (f) => {
+          const full = path.join(IMAGE_PROXY_DISK_DIR, f);
+          try {
+            const st = await fs.promises.stat(full);
+            return { f, full, size: st.size, mtimeMs: st.mtimeMs };
+          } catch {
+            return null;
+          }
+        })
+      );
+      const valid = stats.filter(Boolean) as Array<{ f: string; full: string; size: number; mtimeMs: number }>;
+      valid.sort((a, b) => a.mtimeMs - b.mtimeMs); // oldest first
+
+      let totalSize = valid.reduce((acc, item) => acc + item.size, 0);
+      let count = valid.length;
+      for (const item of valid) {
+        if (count <= IMAGE_PROXY_DISK_MAX_FILES * 0.75 && totalSize <= IMAGE_PROXY_DISK_MAX_BYTES * 0.8) {
+          break;
+        }
+        const metaFull = item.full.replace(/\.bin$/, '.json');
+        await fs.promises.unlink(item.full).catch(() => {});
+        await fs.promises.unlink(metaFull).catch(() => {});
+        totalSize -= item.size;
+        count--;
+      }
+    } catch {
+      // Ignore prune failures
+    }
+  }, 5000);
+}
+
+function writeDiskImageCache(cacheKey: string, entry: CachedProxyImage) {
+  const { binPath, metaPath } = getDiskCachePaths(cacheKey);
+  const metaJson = JSON.stringify({
+    contentType: entry.contentType,
+    etag: entry.etag,
+    timestamp: entry.timestamp,
+  });
+  Promise.all([
+    fs.promises.writeFile(binPath, entry.buffer),
+    fs.promises.writeFile(metaPath, metaJson, 'utf8'),
+  ])
+    .then(() => scheduleDiskCachePrune())
+    .catch(() => {});
+}
 
 function isPrivateOrReservedIp(ip: string): boolean {
   const clean = ip.replace(/^::ffff:/i, '');
@@ -2077,14 +2304,78 @@ async function assertSafePublicImageUrl(rawUrl: string): Promise<URL> {
   return parsed;
 }
 
-async function fetchValidatedImageFromUrl(initialUrl: string): Promise<CachedProxyImage | null> {
+async function optimizeImageBuffer(
+  buffer: Buffer,
+  contentType: string,
+  targetWidth: number,
+  targetFormat: 'webp' | 'avif' | 'jpeg',
+  isAlreadySizedDrive: boolean
+): Promise<{ buffer: Buffer; contentType: string }> {
+  // Never corrupt vector or animated formats
+  if (
+    contentType.includes('svg') ||
+    contentType.includes('gif') ||
+    contentType.includes('ico')
+  ) {
+    return { buffer, contentType };
+  }
+
+  // Fast pass-through if upstream Drive already returned a compact WebP at the right width
+  if (
+    targetFormat === 'webp' &&
+    isAlreadySizedDrive &&
+    contentType === 'image/webp' &&
+    buffer.byteLength <= 95 * 1024
+  ) {
+    return { buffer, contentType };
+  }
+
+  try {
+    const pipeline = sharp(buffer, { failOn: 'none', limitInputPixels: 40_000_000 })
+      .rotate()
+      .resize({
+        width: targetWidth,
+        withoutEnlargement: true,
+        fit: 'inside',
+      });
+
+    let outBuffer: Buffer;
+    let outType: string;
+
+    if (targetFormat === 'avif') {
+      outBuffer = await pipeline.avif({ quality: 56, effort: 2 }).toBuffer();
+      outType = 'image/avif';
+    } else if (targetFormat === 'jpeg') {
+      outBuffer = await pipeline.jpeg({ quality: 80, progressive: true, mozjpeg: true }).toBuffer();
+      outType = 'image/jpeg';
+    } else {
+      outBuffer = await pipeline.webp({ quality: 78, effort: 3 }).toBuffer();
+      outType = 'image/webp';
+    }
+
+    // Only adopt transcoded output if it is valid and either smaller or changed format/size usefully
+    if (outBuffer.byteLength > 0 && (outBuffer.byteLength < buffer.byteLength || contentType !== outType)) {
+      return { buffer: outBuffer, contentType: outType };
+    }
+    return { buffer, contentType };
+  } catch {
+    return { buffer, contentType };
+  }
+}
+
+async function fetchValidatedImageFromUrl(
+  initialUrl: string,
+  targetWidth: number,
+  targetFormat: 'webp' | 'avif' | 'jpeg',
+  isAlreadySizedDrive: boolean
+): Promise<CachedProxyImage | null> {
   let currentUrl = initialUrl;
 
   for (let hop = 0; hop < 5; hop++) {
     await assertSafePublicImageUrl(currentUrl);
 
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 8500);
+    const timer = setTimeout(() => controller.abort(), 5800);
     let response: Response;
     try {
       response = await fetch(currentUrl, {
@@ -2094,7 +2385,7 @@ async function fetchValidatedImageFromUrl(initialUrl: string): Promise<CachedPro
         headers: {
           'User-Agent':
             'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36',
-          Accept: 'image/avif,image/webp,image/apng,image/*,*/*;q=0.8',
+          Accept: 'image/webp,image/apng,image/*,*/*;q=0.8',
         },
       });
     } finally {
@@ -2127,11 +2418,18 @@ async function fetchValidatedImageFromUrl(initialUrl: string): Promise<CachedPro
       return null;
     }
 
-    const buffer = Buffer.from(arrayBuf);
-    const etag = `"${crypto.createHash('sha1').update(buffer).digest('hex')}"`;
-    return {
-      buffer,
+    const rawBuffer = Buffer.from(arrayBuf);
+    const optimized = await optimizeImageBuffer(
+      rawBuffer,
       contentType,
+      targetWidth,
+      targetFormat,
+      isAlreadySizedDrive
+    );
+    const etag = `"${crypto.createHash('sha1').update(optimized.buffer).digest('hex')}"`;
+    return {
+      buffer: optimized.buffer,
+      contentType: optimized.contentType,
       etag,
       timestamp: Date.now(),
     };
@@ -2140,15 +2438,15 @@ async function fetchValidatedImageFromUrl(initialUrl: string): Promise<CachedPro
   return null;
 }
 
-function putImageProxyCache(key: string, entry: CachedProxyImage) {
+function putImageProxyCache(key: string, entry: CachedProxyImage, persistToDisk = true) {
   const existing = imageProxyCache.get(key);
   if (existing) {
     imageProxyCacheBytes -= existing.buffer.byteLength;
     imageProxyCache.delete(key);
   }
   while (
-    imageProxyCache.size >= IMAGE_PROXY_CACHE_MAX_ENTRIES ||
-    (imageProxyCacheBytes + entry.buffer.byteLength > IMAGE_PROXY_CACHE_MAX_TOTAL_BYTES && imageProxyCache.size > 0)
+    imageProxyCache.size >= IMAGE_PROXY_RAM_MAX_ENTRIES ||
+    (imageProxyCacheBytes + entry.buffer.byteLength > IMAGE_PROXY_RAM_MAX_BYTES && imageProxyCache.size > 0)
   ) {
     const oldestKey = imageProxyCache.keys().next().value;
     if (!oldestKey) break;
@@ -2158,91 +2456,181 @@ function putImageProxyCache(key: string, entry: CachedProxyImage) {
   }
   imageProxyCache.set(key, entry);
   imageProxyCacheBytes += entry.buffer.byteLength;
+  if (persistToDisk) {
+    writeDiskImageCache(key, entry);
+  }
+}
+
+async function resolveOrFetchProxyImage(params: {
+  driveId?: string;
+  rawUrl?: string;
+  width: number;
+  targetFormat: 'webp' | 'avif' | 'jpeg';
+}): Promise<{ entry: CachedProxyImage | null; cacheStatus: 'HIT' | 'DISK-HIT' | 'MISS' }> {
+  const canonicalWidth = quantizeProxyWidth(params.width);
+  let candidateUrls: Array<{ url: string; isSizedDrive: boolean }> = [];
+  let cacheKey = '';
+
+  if (params.driveId) {
+    cacheKey = `drive:${params.driveId}:w${canonicalWidth}:${params.targetFormat}`;
+    candidateUrls = [
+      { url: `https://lh3.googleusercontent.com/d/${params.driveId}=w${canonicalWidth}-rw`, isSizedDrive: true },
+      { url: `https://drive.google.com/thumbnail?id=${params.driveId}&sz=w${canonicalWidth}`, isSizedDrive: true },
+      { url: `https://lh3.googleusercontent.com/d/${params.driveId}=w${canonicalWidth}`, isSizedDrive: true },
+      { url: `https://lh3.googleusercontent.com/d/${params.driveId}`, isSizedDrive: false },
+    ];
+  } else if (params.rawUrl) {
+    cacheKey = `url:${params.rawUrl}:w${canonicalWidth}:${params.targetFormat}`;
+    candidateUrls = [{ url: params.rawUrl, isSizedDrive: false }];
+  } else {
+    return { entry: null, cacheStatus: 'MISS' };
+  }
+
+  // 1. Hot RAM LRU Cache
+  const ramCached = imageProxyCache.get(cacheKey);
+  if (ramCached && Date.now() - ramCached.timestamp < IMAGE_PROXY_CACHE_TTL_MS) {
+    imageProxyCache.delete(cacheKey);
+    imageProxyCache.set(cacheKey, ramCached);
+    return { entry: ramCached, cacheStatus: 'HIT' };
+  }
+
+  // 2. Persistent Disk Cache (survives server restarts, <4ms reads)
+  const diskCached = await readDiskImageCache(cacheKey);
+  if (diskCached) {
+    putImageProxyCache(cacheKey, diskCached, false);
+    return { entry: diskCached, cacheStatus: 'DISK-HIT' };
+  }
+
+  // 3. Deduplicated, Concurrency-Limited Upstream Fetch + Optimization
+  let fetchPromise = inFlightImageProxy.get(cacheKey);
+  if (!fetchPromise) {
+    fetchPromise = withUpstreamSlot(async () => {
+      for (const candidate of candidateUrls) {
+        try {
+          const fetched = await fetchValidatedImageFromUrl(
+            candidate.url,
+            canonicalWidth,
+            params.targetFormat,
+            candidate.isSizedDrive
+          );
+          if (fetched) return fetched;
+        } catch {
+          // Try next candidate in chain
+        }
+      }
+      return null;
+    });
+    inFlightImageProxy.set(cacheKey, fetchPromise);
+  }
+
+  let result: CachedProxyImage | null = null;
+  try {
+    result = await fetchPromise;
+  } finally {
+    inFlightImageProxy.delete(cacheKey);
+  }
+
+  if (result) {
+    putImageProxyCache(cacheKey, result, true);
+  }
+
+  return { entry: result, cacheStatus: 'MISS' };
+}
+
+function negotiateImageFormat(req: express.Request): 'webp' | 'avif' | 'jpeg' {
+  const fmtQuery = typeof req.query.fmt === 'string' ? req.query.fmt.toLowerCase() : '';
+  if (fmtQuery === 'avif') return 'avif';
+  if (fmtQuery === 'jpeg' || fmtQuery === 'jpg') return 'jpeg';
+  if (fmtQuery === 'webp') return 'webp';
+  const accept = String(req.headers.accept || '').toLowerCase();
+  // Default to ultra-fast WebP for browsers supporting WebP (or generic */*), JPEG only if client explicitly excludes WebP
+  if (!accept || accept.includes('image/webp') || accept.includes('*/*')) {
+    return 'webp';
+  }
+  return 'jpeg';
 }
 
 app.get('/api/image-proxy', async (req, res) => {
   try {
     const driveIdParam = typeof req.query.driveId === 'string' ? req.query.driveId.trim() : '';
     const rawUrlParam = typeof req.query.url === 'string' ? req.query.url.trim() : '';
-    const requestedWidth = Math.min(Math.max(parseInt(String(req.query.w || '720'), 10) || 720, 200), 1800);
-
-    let candidateUrls: string[] = [];
-    let cacheKey = '';
+    const requestedWidth = parseInt(String(req.query.w || '800'), 10) || 800;
+    const targetFormat = negotiateImageFormat(req);
 
     if (driveIdParam) {
       if (!/^[a-zA-Z0-9_-]{10,80}$/.test(driveIdParam)) {
         return res.status(400).json({ error: 'Invalid driveId parameter' });
       }
-      cacheKey = `drive:${driveIdParam}:w${requestedWidth}`;
-      candidateUrls = [
-        `https://lh3.googleusercontent.com/d/${driveIdParam}=w${requestedWidth}-rw`,
-        `https://drive.google.com/thumbnail?id=${driveIdParam}&sz=w${requestedWidth}`,
-        `https://lh3.googleusercontent.com/d/${driveIdParam}=w${requestedWidth}`,
-        `https://lh3.googleusercontent.com/d/${driveIdParam}`,
-      ];
     } else if (rawUrlParam) {
       try {
         await assertSafePublicImageUrl(rawUrlParam);
       } catch (secErr: any) {
         return res.status(403).json({ error: secErr?.message || 'Blocked image URL' });
       }
-      cacheKey = `url:${rawUrlParam}`;
-      candidateUrls = [rawUrlParam];
     } else {
       return res.status(400).json({ error: 'Missing driveId or url parameter' });
     }
 
-    const cached = imageProxyCache.get(cacheKey);
-    if (cached && Date.now() - cached.timestamp < IMAGE_PROXY_CACHE_TTL_MS) {
-      // Refresh LRU position
-      imageProxyCache.delete(cacheKey);
-      imageProxyCache.set(cacheKey, cached);
-      res.setHeader('Content-Type', cached.contentType);
-      res.setHeader('Cache-Control', 'public, max-age=86400, stale-while-revalidate=604800');
-      res.setHeader('ETag', cached.etag);
-      res.setHeader('X-Image-Cache', 'HIT');
-      if (req.headers['if-none-match'] === cached.etag) {
-        return res.status(304).end();
-      }
-      return res.status(200).send(cached.buffer);
-    }
+    const { entry, cacheStatus } = await resolveOrFetchProxyImage({
+      driveId: driveIdParam || undefined,
+      rawUrl: rawUrlParam || undefined,
+      width: requestedWidth,
+      targetFormat,
+    });
 
-    let fetchPromise = inFlightImageProxy.get(cacheKey);
-    if (!fetchPromise) {
-      fetchPromise = (async () => {
-        for (const candidate of candidateUrls) {
-          try {
-            const fetched = await fetchValidatedImageFromUrl(candidate);
-            if (fetched) return fetched;
-          } catch {
-            // Try next candidate in chain
-          }
-        }
-        return null;
-      })();
-      inFlightImageProxy.set(cacheKey, fetchPromise);
-    }
-
-    let result: CachedProxyImage | null = null;
-    try {
-      result = await fetchPromise;
-    } finally {
-      inFlightImageProxy.delete(cacheKey);
-    }
-
-    if (!result) {
+    if (!entry) {
       return res.status(502).json({ error: 'Upstream image could not be loaded' });
     }
 
-    putImageProxyCache(cacheKey, result);
-    res.setHeader('Content-Type', result.contentType);
-    res.setHeader('Cache-Control', 'public, max-age=86400, stale-while-revalidate=604800');
-    res.setHeader('ETag', result.etag);
-    res.setHeader('X-Image-Cache', 'MISS');
-    return res.status(200).send(result.buffer);
+    res.setHeader('Content-Type', entry.contentType);
+    res.setHeader('Cache-Control', 'public, max-age=604800, stale-while-revalidate=2592000');
+    res.setHeader('Vary', 'Accept');
+    res.setHeader('ETag', entry.etag);
+    res.setHeader('X-Image-Cache', cacheStatus);
+
+    if (req.headers['if-none-match'] === entry.etag) {
+      return res.status(304).end();
+    }
+    return res.status(200).send(entry.buffer);
   } catch (err: any) {
     console.error('[ImageProxy] Unexpected error:', err?.message || err);
     return res.status(500).json({ error: 'Image proxy error' });
+  }
+});
+
+// Background gallery cache prewarmer — warms disk + RAM cache for upcoming gallery photos
+app.post('/api/image-proxy/prewarm', async (req, res) => {
+  try {
+    const rawItems = Array.isArray(req.body?.items) ? req.body.items : [];
+    const items = rawItems.slice(0, 60);
+    const targetFormat = negotiateImageFormat(req);
+
+    // Return immediately so client never blocks on prewarming
+    res.status(202).json({ accepted: items.length });
+
+    void Promise.allSettled(
+      items.map(async (item: any) => {
+        const driveId = typeof item?.driveId === 'string' ? item.driveId.trim() : '';
+        const rawUrl = typeof item?.url === 'string' ? item.url.trim() : '';
+        const width = quantizeProxyWidth(Number(item?.w) || 800);
+
+        if (driveId) {
+          if (!/^[a-zA-Z0-9_-]{10,80}$/.test(driveId)) return;
+          await resolveOrFetchProxyImage({ driveId, width, targetFormat });
+        } else if (rawUrl) {
+          try {
+            await assertSafePublicImageUrl(rawUrl);
+          } catch {
+            return;
+          }
+          await resolveOrFetchProxyImage({ rawUrl, width, targetFormat });
+        }
+      })
+    );
+  } catch {
+    if (!res.headersSent) {
+      res.status(400).json({ error: 'Invalid prewarm payload' });
+    }
   }
 });
 

@@ -33,8 +33,8 @@ export function ImageUploader({ value, onChange, currentTheme, label = "Upload I
           let width = img.width;
           let height = img.height;
 
-          // Compress if dimensions exceed 800px
-          const maxDimension = 800;
+          // Optimize resolution up to 1024px for crisp gallery detail with minimal size
+          const maxDimension = 1024;
           if (width > maxDimension || height > maxDimension) {
             if (width > height) {
               height = Math.round((height * maxDimension) / width);
@@ -51,9 +51,11 @@ export function ImageUploader({ value, onChange, currentTheme, label = "Upload I
           const ctx = canvas.getContext('2d');
           if (ctx) {
             ctx.drawImage(img, 0, 0, width, height);
-            // Compress to JPEG with 0.7 quality to reduce string size significantly
-            const compressedBase64 = canvas.toDataURL('image/jpeg', 0.7);
-            onChange(compressedBase64);
+            const webpUrl = canvas.toDataURL('image/webp', 0.82);
+            const compressedBase64 = webpUrl.startsWith('data:image/webp')
+              ? webpUrl
+              : canvas.toDataURL('image/jpeg', 0.78);
+            onChange(compressedBase64.length < result.length ? compressedBase64 : result);
           } else {
             onChange(result); // Fallback to raw base64 if canvas drawing fails
           }
