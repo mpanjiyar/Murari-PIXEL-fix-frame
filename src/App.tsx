@@ -110,7 +110,6 @@ import {
 } from './data';
 import { GalleryItem, ContactMessage, NotificationLog, AffiliateLink, SocialLink, SoftwareLicense } from './types';
 import { LicenseProductCardVisual } from './components/LicenseProductCardVisual';
-import { GallerySection } from './components/GallerySection';
 import {
   LOCAL_GALLERY_ASSETS,
   normalizeGalleryItems,
@@ -132,16 +131,17 @@ import { ComponentLoader } from './components/ComponentLoader';
 import { PixelFrameBackground } from './components/PixelFrameBackground';
 import { PixelFixBackground } from './components/PixelFixBackground';
 import { BiosKeysBackground } from './components/BiosKeysBackground';
-import { ReviewQRCode } from './components/ReviewQRCode';
 import { VaultTriggerButton } from './components/VaultTriggerButton';
-import { DurgaPujaOfferPopup } from './components/DurgaPujaOfferPopup';
-import { ReelsPackModal } from './components/ReelsPackModal';
-import { StandaloneReelsOfferPage } from './components/StandaloneReelsOfferPage';
-import { BookingAppointmentSection } from './components/BookingAppointmentSection';
 import { AdminCornerTrigger } from './components/AdminCornerTrigger';
-import { PixelFixFaq } from './components/PixelFixFaq';
 
 // Dynamic code-split lazy loaded components to keep initial bundle ultra-fast & lightweight
+const GallerySection = React.lazy(() => import('./components/GallerySection').then(m => ({ default: m.GallerySection })));
+const ReviewQRCode = React.lazy(() => import('./components/ReviewQRCode').then(m => ({ default: m.ReviewQRCode })));
+const DurgaPujaOfferPopup = React.lazy(() => import('./components/DurgaPujaOfferPopup').then(m => ({ default: m.DurgaPujaOfferPopup })));
+const ReelsPackModal = React.lazy(() => import('./components/ReelsPackModal').then(m => ({ default: m.ReelsPackModal })));
+const StandaloneReelsOfferPage = React.lazy(() => import('./components/StandaloneReelsOfferPage').then(m => ({ default: m.StandaloneReelsOfferPage })));
+const BookingAppointmentSection = React.lazy(() => import('./components/BookingAppointmentSection').then(m => ({ default: m.BookingAppointmentSection })));
+const PixelFixFaq = React.lazy(() => import('./components/PixelFixFaq').then(m => ({ default: m.PixelFixFaq })));
 const CoverageMap = React.lazy(() => import('./components/CoverageMap'));
 const SmpsCalculator = React.lazy(() => import('./components/SmpsCalculator'));
 const PhotoResizer = React.lazy(() => import('./components/PhotoResizer'));
@@ -1113,6 +1113,11 @@ export default function App() {
   };
 
   const [isAffiliateLoading, setIsAffiliateLoading] = useState(() => !localStorage.getItem('mp_affiliate_links'));
+  useEffect(() => {
+    if (!isAffiliateLoading) return;
+    const failsafe = setTimeout(() => setIsAffiliateLoading(false), 1800);
+    return () => clearTimeout(failsafe);
+  }, [isAffiliateLoading]);
   const [affiliateLinks, setAffiliateLinks] = useState<AffiliateLink[]>(() => {
     const saved = localStorage.getItem('mp_affiliate_links');
     if (saved) {
@@ -1475,25 +1480,11 @@ export default function App() {
       handleFirestoreError(error, OperationType.GET, 'affiliate_config/price_toggle');
     });
 
-    const unsubMessages = onSnapshot(collection(db, 'contact_messages'), (snapshot) => {
-      const msgs: ContactMessage[] = [];
-      snapshot.forEach((doc) => {
-        msgs.push(doc.data() as ContactMessage);
-      });
-      // Sort descending by ID (chronological descending)
-      msgs.sort((a, b) => b.id.localeCompare(a.id));
-      setContactMessages(msgs);
-    }, (error) => {
-      console.error("Firestore onSnapshot error for contact_messages: ", error);
-      handleFirestoreError(error, OperationType.GET, 'contact_messages');
-    });
-
     return () => {
       unsubLinks();
       unsubConfig();
       unsubSyncStatus();
       unsubPriceToggle();
-      unsubMessages();
     };
   }, []);
 
@@ -2532,12 +2523,22 @@ export default function App() {
     setDraftFaviconUrl(faviconUrl);
   }, [faviconUrl]);
 
-  // Track real-time admin notifications count for Murari
+  // Track real-time admin notifications count strictly when logged in as admin
+  // (Prevents wasting a persistent SSE connection & 15s background polling for regular visitors)
   useEffect(() => {
+    if (!isAuthorized) {
+      setAdminUnreadNotifs(0);
+      return;
+    }
+
     const fetchUnread = async () => {
+      if (document.hidden) return;
       try {
-        const res = await fetch('/api/reels/admin/notifications');
-        const data = await res.json();
+        const res = await fetch('/api/reels/admin/notifications', { cache: 'no-store' });
+        if (!res.ok) return;
+        const rawText = await res.text();
+        if (!rawText.trim().startsWith('{')) return;
+        const data = JSON.parse(rawText);
         if (data.success && typeof data.unreadCount === 'number') {
           setAdminUnreadNotifs(data.unreadCount);
         }
@@ -2565,12 +2566,32 @@ export default function App() {
       };
     } catch (_) {}
 
-    const interval = setInterval(fetchUnread, 15000);
+    const interval = setInterval(fetchUnread, 25000);
     return () => {
       clearInterval(interval);
       if (eventSource) eventSource.close();
     };
-  }, []);
+  }, [isAuthorized]);
+
+  // Only subscribe to admin contact_messages when logged into Admin Control Desk
+  useEffect(() => {
+    if (!isAuthorized) return;
+    const unsubMessages = onSnapshot(collection(db, 'contact_messages'), (snapshot) => {
+      const msgs: ContactMessage[] = [];
+      snapshot.forEach((doc) => {
+        msgs.push(doc.data() as ContactMessage);
+      });
+      msgs.sort((a, b) => b.id.localeCompare(a.id));
+      setContactMessages(msgs);
+    }, (error) => {
+      console.error("Firestore onSnapshot error for contact_messages: ", error);
+      handleFirestoreError(error, OperationType.GET, 'contact_messages');
+    });
+
+    return () => {
+      unsubMessages();
+    };
+  }, [isAuthorized]);
 
   const handleLogoFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -4674,11 +4695,13 @@ export default function App() {
 
   if (isStandaloneOffer) {
     return (
-      <StandaloneReelsOfferPage
-        currentTheme={currentTheme}
-        onToggleTheme={() => setCurrentTheme(prev => (prev === 'light' ? 'normal' : 'light'))}
-        isAuthorized={isAuthorized}
-      />
+      <React.Suspense fallback={<ComponentLoader minHeight="min-h-screen" />}>
+        <StandaloneReelsOfferPage
+          currentTheme={currentTheme}
+          onToggleTheme={() => setCurrentTheme(prev => (prev === 'light' ? 'normal' : 'light'))}
+          isAuthorized={isAuthorized}
+        />
+      </React.Suspense>
     );
   }
 
@@ -6871,12 +6894,14 @@ export default function App() {
             </div>
 
             {/* Customer Inquiries FAQ Component */}
-            <PixelFixFaq
-              currentTheme={currentTheme}
-              cardClassName={s.card}
-              contactPhone={contactPhoneIt}
-              onAskQuestion={(msg) => triggerQuickBooking('it_fix', msg)}
-            />
+            <React.Suspense fallback={null}>
+              <PixelFixFaq
+                currentTheme={currentTheme}
+                cardClassName={s.card}
+                contactPhone={contactPhoneIt}
+                onAskQuestion={(msg) => triggerQuickBooking('it_fix', msg)}
+              />
+            </React.Suspense>
 
             {/* Assam-Based Client Reviews */}
             <div className="space-y-6 pt-4">
@@ -6977,7 +7002,9 @@ export default function App() {
               {/* Verified Google Places Feedback QR Code */}
               <ScrollReveal variant="fade-up" delay={0.25}>
                 <div className="pt-6 border-t border-slate-200/10">
-                  <ReviewQRCode currentTheme={currentTheme} triggerToast={triggerToast} />
+                  <React.Suspense fallback={null}>
+                    <ReviewQRCode currentTheme={currentTheme} triggerToast={triggerToast} />
+                  </React.Suspense>
                 </div>
               </ScrollReveal>
             </div>
@@ -7279,7 +7306,9 @@ export default function App() {
             {/* Verified Google Places Feedback QR Code */}
             <ScrollReveal variant="fade-up" delay={0.25}>
               <div className="pt-6 border-t border-slate-200/10">
-                <ReviewQRCode currentTheme={currentTheme} triggerToast={triggerToast} />
+                <React.Suspense fallback={null}>
+                  <ReviewQRCode currentTheme={currentTheme} triggerToast={triggerToast} />
+                </React.Suspense>
               </div>
             </ScrollReveal>
 
@@ -7287,30 +7316,32 @@ export default function App() {
           </motion.div>
         )}
 
-        {/* FULL CLIENT PORTFOLIO GALLERY (Isolated memoized component for 60fps performance) */}
+        {/* FULL CLIENT PORTFOLIO GALLERY (Isolated memoized lazy component for 60fps performance) */}
         {activeTab === 'gallery' && (
-          <GallerySection
-            galleryItems={galleryItems}
-            filteredItems={filteredItems}
-            isGalleryLoading={isGalleryLoading}
-            galleryTagsMap={galleryTagsMap}
-            galleryCategoryCounts={galleryCategoryCounts}
-            activeGalleryFilter={activeGalleryFilter}
-            setActiveGalleryFilter={setActiveGalleryFilter}
-            activeGalleryTagFilter={activeGalleryTagFilter}
-            setActiveGalleryTagFilter={setActiveGalleryTagFilter}
-            gallerySearchQuery={gallerySearchQuery}
-            setGallerySearchQuery={setGallerySearchQuery}
-            getCategoryLabel={getCategoryLabel}
-            currentTheme={currentTheme}
-            taglineClass={s.tagline}
-            cardStyle={s.card}
-            isAuthorized={isAuthorized}
-            onPreview={handlePreviewGalleryItem}
-            onEdit={handleEditGalleryItem}
-            onDelete={handleDeleteGalleryCardItem}
-            onAddNew={handleAddNewGalleryItem}
-          />
+          <React.Suspense fallback={<ComponentLoader minHeight="min-h-[360px]" />}>
+            <GallerySection
+              galleryItems={galleryItems}
+              filteredItems={filteredItems}
+              isGalleryLoading={isGalleryLoading}
+              galleryTagsMap={galleryTagsMap}
+              galleryCategoryCounts={galleryCategoryCounts}
+              activeGalleryFilter={activeGalleryFilter}
+              setActiveGalleryFilter={setActiveGalleryFilter}
+              activeGalleryTagFilter={activeGalleryTagFilter}
+              setActiveGalleryTagFilter={setActiveGalleryTagFilter}
+              gallerySearchQuery={gallerySearchQuery}
+              setGallerySearchQuery={setGallerySearchQuery}
+              getCategoryLabel={getCategoryLabel}
+              currentTheme={currentTheme}
+              taglineClass={s.tagline}
+              cardStyle={s.card}
+              isAuthorized={isAuthorized}
+              onPreview={handlePreviewGalleryItem}
+              onEdit={handleEditGalleryItem}
+              onDelete={handleDeleteGalleryCardItem}
+              onAddNew={handleAddNewGalleryItem}
+            />
+          </React.Suspense>
         )}
 
         {/* DETAILS ABOUT / PROFILE ORIGIN STORY */}
@@ -8664,12 +8695,14 @@ export default function App() {
             className="space-y-6 sm:space-y-10 text-left max-w-5xl mx-auto px-2 sm:px-4"
           >
             {/* BOOKING PAGE — MODERN AND SIMPLE UI */}
-            <BookingAppointmentSection
-              currentTheme={currentTheme}
-              triggerToast={triggerToast}
-              contactPhoneIt={contactPhoneIt}
-              contactPhonePhotos={contactPhonePhotos}
-            />
+            <React.Suspense fallback={<ComponentLoader minHeight="min-h-[320px]" />}>
+              <BookingAppointmentSection
+                currentTheme={currentTheme}
+                triggerToast={triggerToast}
+                contactPhoneIt={contactPhoneIt}
+                contactPhonePhotos={contactPhonePhotos}
+              />
+            </React.Suspense>
 
             {/* Split Direct Hotline Cards */}
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4 sm:gap-6">
@@ -8768,7 +8801,9 @@ export default function App() {
 
             {/* Verified Google Places Feedback QR Code */}
             <ScrollReveal variant="fade-up" delay={0.2}>
-              <ReviewQRCode currentTheme={currentTheme} triggerToast={triggerToast} />
+              <React.Suspense fallback={null}>
+                <ReviewQRCode currentTheme={currentTheme} triggerToast={triggerToast} />
+              </React.Suspense>
             </ScrollReveal>
 
             {/* INTERACTIVE GEOGRAPHIC DISPATCH SERVICE AREA MAP */}
@@ -15530,32 +15565,38 @@ export default function App() {
         )}
       </AnimatePresence>
 
-      {/* Global Festive Offer Popup & Persistent Floating Reopen Badge - Only shown on booking page */}
-      <DurgaPujaOfferPopup
-        currentTheme={currentTheme}
-        isAuthorized={isAuthorized}
-        triggerToast={triggerToast}
-        isCheckoutActive={isReelsModalOpen}
-        onlyShowOnBooking={false}
-        activeTab={activeTab}
-        onUnlockPack={() => {
-          setReelsModalInitialTab('checkout');
-          setIsReelsModalOpen(true);
-        }}
-        onExploreCategories={() => {
-          setReelsModalInitialTab('categories');
-          setIsReelsModalOpen(true);
-        }}
-      />
+      {/* Global Festive Offer Popup & Persistent Floating Reopen Badge */}
+      <React.Suspense fallback={null}>
+        <DurgaPujaOfferPopup
+          currentTheme={currentTheme}
+          isAuthorized={isAuthorized}
+          triggerToast={triggerToast}
+          isCheckoutActive={isReelsModalOpen}
+          onlyShowOnBooking={false}
+          activeTab={activeTab}
+          onUnlockPack={() => {
+            setReelsModalInitialTab('checkout');
+            setIsReelsModalOpen(true);
+          }}
+          onExploreCategories={() => {
+            setReelsModalInitialTab('categories');
+            setIsReelsModalOpen(true);
+          }}
+        />
+      </React.Suspense>
 
-      {/* 150K+ Reels Mega Pack Checkout & Categories Interactive Modal */}
-      <ReelsPackModal
-        isOpen={isReelsModalOpen}
-        onClose={() => setIsReelsModalOpen(false)}
-        currentTheme={currentTheme}
-        initialTab={reelsModalInitialTab}
-        triggerToast={triggerToast}
-      />
+      {/* 150K+ Reels Mega Pack Checkout & Categories Interactive Modal (Lazy-loaded on demand) */}
+      {isReelsModalOpen && (
+        <React.Suspense fallback={null}>
+          <ReelsPackModal
+            isOpen={isReelsModalOpen}
+            onClose={() => setIsReelsModalOpen(false)}
+            currentTheme={currentTheme}
+            initialTab={reelsModalInitialTab}
+            triggerToast={triggerToast}
+          />
+        </React.Suspense>
+      )}
 
       {/* Discreet Fixed Admin Corner Trigger in Bottom-Right Corner - Only shown on booking page */}
       {activeTab === 'contact' && (

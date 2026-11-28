@@ -63,6 +63,55 @@ function formatAdminCountdown(totalSeconds: number): string {
   return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
 }
 
+const ADMIN_INVALID_PASSWORD_TEXT = 'Incorrect Password. Please Try Again.';
+
+async function parseAdminJson(res: Response): Promise<{ data: any; rawText: string }> {
+  const rawText = await res.text().catch(() => '');
+  const trimmed = rawText.trim();
+  if (!trimmed || (!trimmed.startsWith('{') && !trimmed.startsWith('['))) {
+    return { data: null, rawText };
+  }
+  try {
+    return { data: JSON.parse(trimmed), rawText };
+  } catch {
+    return { data: null, rawText };
+  }
+}
+
+async function safeAdminFetch(
+  url: string,
+  init: RequestInit = {},
+  retryWarmup = true
+): Promise<{ res: Response; data: any; rawText: string }> {
+  const send = () =>
+    fetch(url, {
+      credentials: 'include',
+      cache: 'no-store',
+      ...init
+    });
+
+  let res = await send();
+  let parsed = await parseAdminJson(res);
+  const looksLikeProxyPage =
+    !parsed.data &&
+    (res.status === 502 ||
+      res.status === 503 ||
+      res.status === 504 ||
+      res.status === 520 ||
+      res.status === 521 ||
+      res.status === 522 ||
+      res.status === 524 ||
+      res.status === 404 ||
+      /<!doctype|<html|the page c|loading|starting/i.test(parsed.rawText.slice(0, 200)));
+
+  if (retryWarmup && looksLikeProxyPage) {
+    await new Promise((r) => setTimeout(r, 700));
+    res = await send();
+    parsed = await parseAdminJson(res);
+  }
+  return { res, ...parsed };
+}
+
 function upsertAdminVaultItem(list: VaultItem[], incoming: VaultItem): VaultItem[] {
   const idx = list.findIndex((it) => it.id === incoming.id);
   if (idx === -1) return [incoming, ...list];
@@ -117,6 +166,7 @@ export const AdminVaultManager: React.FC<AdminVaultManagerProps> = ({
   const deadlineRef = useRef<number>(0);
   const lastPingRef = useRef<number>(0);
   const isPingingRef = useRef<boolean>(false);
+  const adminRevisionRef = useRef<number>(0);
 
   useEffect(() => {
     vaultTokenRef.current = vaultToken;
@@ -179,21 +229,22 @@ export const AdminVaultManager: React.FC<AdminVaultManagerProps> = ({
     isPingingRef.current = true;
     lastPingRef.current = now;
     try {
-      const res = await fetch('/api/vault/session/ping', {
-        method: 'POST',
-        credentials: 'include',
-        cache: 'no-store',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${activeToken}`
-        }
-      });
+      const { res, data } = await safeAdminFetch(
+        '/api/vault/session/ping',
+        {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${activeToken}`
+          }
+        },
+        false
+      );
       if (res.status === 401 || res.status === 403) {
         handleLockAdminVault('Vault session expired. Please enter the Vault password again.');
         return;
       }
-      const data = await res.json();
-      if (data.success && typeof data.expiresIn === 'number') {
+      if (data?.success && typeof data.expiresIn === 'number') {
         const nextDeadline = Date.now() + data.expiresIn * 1000;
         deadlineRef.current = nextDeadline;
         setRemainingSeconds(Math.max(0, Math.ceil(data.expiresIn)));
@@ -212,105 +263,109 @@ export const AdminVaultManager: React.FC<AdminVaultManagerProps> = ({
     setIsUnlockingVault(true);
     setVaultUnlockError(null);
     try {
-      const sendAuth = () =>
-        fetch('/api/vault/auth', {
+      const { res, data } = await safeAdminFetch(
+        '/api/vault/auth',
+        {
           method: 'POST',
-          credentials: 'include',
-          cache: 'no-store',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ password: cleanedPassword })
-        });
-      let res = await sendAuth();
-      let rawText = await res.text();
-      if ((res.status === 502 || res.status === 503 || res.status === 504) && !rawText.trim().startsWith('{')) {
-        await new Promise((resolve) => setTimeout(resolve, 800));
-        res = await sendAuth();
-        rawText = await res.text();
-      }
-      let data: any = null;
-      if (rawText.trim().startsWith('{')) {
-        try {
-          data = JSON.parse(rawText);
-        } catch {
-          data = null;
-        }
-      }
+        },
+        true
+      );
       if (!data) {
         if (res.status === 401 || res.status === 403) {
-          setVaultUnlockError('Incorrect Vault password.');
+          setVaultUnlockError(ADMIN_INVALID_PASSWORD_TEXT);
           return;
         }
-        setVaultUnlockError('Unable to reach the Vault server right now. Please refresh and try again.');
+        setVaultUnlockError('Unable to reach the Vault server right now. Please try again.');
         return;
       }
       if (!res.ok || !data.success || !data.token) {
-        setVaultUnlockError(data.error || 'Incorrect Vault password.');
+        setVaultUnlockError(res.status === 401 || res.status === 403 ? ADMIN_INVALID_PASSWORD_TEXT : data.error || ADMIN_INVALID_PASSWORD_TEXT);
         return;
       }
       if (Array.isArray(data.items)) {
         setItems(data.items);
       }
+      if (typeof data.revision === 'number') {
+        adminRevisionRef.current = data.revision;
+      }
       const ttlSeconds = typeof data.expiresIn === 'number' ? data.expiresIn : Math.round(ADMIN_VAULT_INACTIVITY_MS / 1000);
       deadlineRef.current = Date.now() + ttlSeconds * 1000;
       lastPingRef.current = Date.now();
       setRemainingSeconds(ttlSeconds);
+      setLiveSyncStatus('connected');
       setVaultToken(data.token);
       setVaultUnlockInput('');
     } catch {
-      setVaultUnlockError('Failed to verify Vault password. Please try again.');
+      setVaultUnlockError('Unable to reach the Vault server right now. Please try again.');
     } finally {
       setIsUnlockingVault(false);
     }
   };
 
   // Fetch Items & Stats strictly when authenticated with Vault token
-  const fetchData = useCallback(async () => {
-    if (!vaultToken) {
-      setItems([]);
-      setStats(null);
-      setIsLoading(false);
-      return;
-    }
-    setIsLoading(true);
-    try {
-      const [itemsRes, statsRes, recRes] = await Promise.all([
-        fetch('/api/vault/items', { credentials: 'include', cache: 'no-store', headers: getHeaders() }).catch(() => null),
-        fetch('/api/vault/stats', { credentials: 'include', cache: 'no-store', headers: getHeaders() }).catch(() => null),
-        fetch('/api/vault/recovery-info', { credentials: 'include', cache: 'no-store', headers: getHeaders() }).catch(() => null)
-      ]);
-
-      if (itemsRes && (itemsRes.status === 401 || itemsRes.status === 403)) {
-        setVaultToken(null);
+  const fetchData = useCallback(
+    async (deltaOnly = false): Promise<boolean> => {
+      if (!vaultTokenRef.current) {
         setItems([]);
         setStats(null);
-        setVaultUnlockError('Vault session expired. Please enter the Vault password again.');
-        return;
+        setIsLoading(false);
+        return false;
       }
+      if (!deltaOnly) setIsLoading(true);
+      try {
+        const headers = {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${vaultTokenRef.current}`
+        };
+        const itemsUrl =
+          deltaOnly && adminRevisionRef.current > 0
+            ? `/api/vault/items?since=${adminRevisionRef.current}`
+            : '/api/vault/items';
 
-      if (itemsRes && itemsRes.ok) {
-        const itemsData = await itemsRes.json();
-        if (itemsData.success && Array.isArray(itemsData.items)) {
-          setItems(itemsData.items);
+        const [itemsResult, statsResult, recResult] = await Promise.all([
+          safeAdminFetch(itemsUrl, { headers }, !deltaOnly).catch(() => null),
+          deltaOnly ? Promise.resolve(null) : safeAdminFetch('/api/vault/stats', { headers }, false).catch(() => null),
+          deltaOnly ? Promise.resolve(null) : safeAdminFetch('/api/vault/recovery-info', { headers }, false).catch(() => null)
+        ]);
+
+        if (itemsResult && (itemsResult.res.status === 401 || itemsResult.res.status === 403)) {
+          setVaultToken(null);
+          setItems([]);
+          setStats(null);
+          setVaultUnlockError('Vault session expired. Please enter the Vault password again.');
+          return false;
         }
-      }
 
-      if (statsRes && statsRes.ok) {
-        const statsData = await statsRes.json();
-        if (statsData.success) setStats(statsData.stats);
-      }
-
-      if (recRes && recRes.ok) {
-        const recData = await recRes.json();
-        if (recData.success && recData.recoveryEmail) {
-          setRecoveryEmail(recData.recoveryEmail);
+        let ok = false;
+        if (itemsResult && itemsResult.res.ok && itemsResult.data?.success) {
+          ok = true;
+          if (typeof itemsResult.data.revision === 'number') {
+            adminRevisionRef.current = itemsResult.data.revision;
+          }
+          if (!itemsResult.data.unchanged && Array.isArray(itemsResult.data.items)) {
+            setItems(itemsResult.data.items);
+          }
         }
+
+        if (statsResult && statsResult.res.ok && statsResult.data?.success) {
+          setStats(statsResult.data.stats);
+        }
+
+        if (recResult && recResult.res.ok && recResult.data?.success && recResult.data.recoveryEmail) {
+          setRecoveryEmail(recResult.data.recoveryEmail);
+        }
+        return ok;
+      } catch (e) {
+        console.warn('[Admin Vault] Failed to load Vault items:', e);
+        return false;
+      } finally {
+        if (!deltaOnly) setIsLoading(false);
       }
-    } catch (e) {
-      console.warn('[Admin Vault] Failed to load Vault items:', e);
-    } finally {
-      setIsLoading(false);
-    }
-  }, [vaultToken, getHeaders]);
+    },
+    []
+  );
 
   useEffect(() => {
     fetchData();
@@ -363,7 +418,7 @@ export const AdminVaultManager: React.FC<AdminVaultManagerProps> = ({
     };
   }, [vaultToken, handleLockAdminVault, pingAdminSession]);
 
-  // Real-time Main Vault SSE synchronization (single-use ticket + auto-reconnect)
+  // Hybrid Real-Time Main Vault Synchronization (SSE primary + lightweight delta REST fallback)
   useEffect(() => {
     if (!vaultToken) {
       setLiveSyncStatus('offline');
@@ -373,9 +428,13 @@ export const AdminVaultManager: React.FC<AdminVaultManagerProps> = ({
     let cancelled = false;
     let eventSource: EventSource | null = null;
     let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+    let deltaPollTimer: ReturnType<typeof setInterval> | null = null;
     let attempt = 0;
+    let sseOpen = false;
+    let consecutivePollFailures = 0;
 
-    const cleanup = () => {
+    const cleanupStream = () => {
+      sseOpen = false;
       if (reconnectTimer) {
         clearTimeout(reconnectTimer);
         reconnectTimer = null;
@@ -388,10 +447,38 @@ export const AdminVaultManager: React.FC<AdminVaultManagerProps> = ({
       }
     };
 
+    const stopDeltaPolling = () => {
+      if (deltaPollTimer) {
+        clearInterval(deltaPollTimer);
+        deltaPollTimer = null;
+      }
+    };
+
+    const startDeltaPolling = () => {
+      if (deltaPollTimer || cancelled) return;
+      deltaPollTimer = setInterval(async () => {
+        if (cancelled || sseOpen || !vaultTokenRef.current || document.hidden) return;
+        const ok = await fetchData(true);
+        if (cancelled) return;
+        if (ok) {
+          consecutivePollFailures = 0;
+          setLiveSyncStatus('connected');
+        } else {
+          consecutivePollFailures += 1;
+          if (consecutivePollFailures >= 2) {
+            setLiveSyncStatus('connecting');
+          }
+        }
+      }, 4500);
+    };
+
     const scheduleReconnect = () => {
       if (cancelled || !vaultTokenRef.current) return;
-      setLiveSyncStatus('connecting');
-      const delay = Math.min(15000, 1000 * Math.pow(2, attempt));
+      startDeltaPolling();
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+        setLiveSyncStatus('connecting');
+      }
+      const delay = Math.min(20000, 1500 * Math.pow(2, attempt));
       attempt += 1;
       reconnectTimer = setTimeout(() => {
         void connect(true);
@@ -400,25 +487,25 @@ export const AdminVaultManager: React.FC<AdminVaultManagerProps> = ({
 
     const connect = async (isReconnect: boolean) => {
       if (cancelled || !vaultTokenRef.current) return;
-      cleanup();
-      setLiveSyncStatus('connecting');
+      cleanupStream();
 
       try {
-        const ticketRes = await fetch('/api/vault/stream-ticket', {
-          method: 'POST',
-          credentials: 'include',
-          cache: 'no-store',
-          headers: {
-            'Content-Type': 'application/json',
-            Authorization: `Bearer ${vaultTokenRef.current}`
-          }
-        });
+        const { res: ticketRes, data: ticketData } = await safeAdminFetch(
+          '/api/vault/stream-ticket',
+          {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              Authorization: `Bearer ${vaultTokenRef.current}`
+            }
+          },
+          true
+        );
         if (ticketRes.status === 401 || ticketRes.status === 403) {
           handleLockAdminVault('Vault session expired. Please enter the Vault password again.');
           return;
         }
-        const ticketData = await ticketRes.json();
-        if (!ticketRes.ok || !ticketData.success || !ticketData.ticket) {
+        if (!ticketRes.ok || !ticketData?.success || !ticketData?.ticket) {
           scheduleReconnect();
           return;
         }
@@ -431,15 +518,19 @@ export const AdminVaultManager: React.FC<AdminVaultManagerProps> = ({
 
         es.addEventListener('connected', () => {
           attempt = 0;
+          consecutivePollFailures = 0;
+          sseOpen = true;
+          stopDeltaPolling();
           setLiveSyncStatus('connected');
           if (isReconnect) {
-            void fetchData();
+            void fetchData(true);
           }
         });
 
         es.addEventListener('vault:item_upsert', (ev: MessageEvent) => {
           try {
             const payload = JSON.parse(ev.data);
+            if (typeof payload?.revision === 'number') adminRevisionRef.current = payload.revision;
             if (payload?.item) {
               setItems((prev) => upsertAdminVaultItem(prev, payload.item));
             }
@@ -449,6 +540,7 @@ export const AdminVaultManager: React.FC<AdminVaultManagerProps> = ({
         es.addEventListener('vault:item_delete', (ev: MessageEvent) => {
           try {
             const payload = JSON.parse(ev.data);
+            if (typeof payload?.revision === 'number') adminRevisionRef.current = payload.revision;
             if (payload?.id) {
               setItems((prev) => prev.filter((it) => it.id !== payload.id));
             }
@@ -458,6 +550,7 @@ export const AdminVaultManager: React.FC<AdminVaultManagerProps> = ({
         es.addEventListener('vault:items_sync', (ev: MessageEvent) => {
           try {
             const payload = JSON.parse(ev.data);
+            if (typeof payload?.revision === 'number') adminRevisionRef.current = payload.revision;
             if (Array.isArray(payload?.items)) {
               setItems(payload.items);
             }
@@ -465,13 +558,14 @@ export const AdminVaultManager: React.FC<AdminVaultManagerProps> = ({
         });
 
         es.addEventListener('session_locked', () => {
-          cleanup();
+          cleanupStream();
+          stopDeltaPolling();
           handleLockAdminVault('Vault session was locked or expired.');
         });
 
         es.onerror = () => {
           if (cancelled) return;
-          cleanup();
+          cleanupStream();
           scheduleReconnect();
         };
       } catch {
@@ -484,17 +578,25 @@ export const AdminVaultManager: React.FC<AdminVaultManagerProps> = ({
     const onOnline = () => {
       if (!cancelled && vaultTokenRef.current) {
         attempt = 0;
-        void fetchData();
+        consecutivePollFailures = 0;
+        void fetchData(true);
         void connect(true);
       }
     };
 
+    const onOffline = () => {
+      if (!cancelled) setLiveSyncStatus('connecting');
+    };
+
     window.addEventListener('online', onOnline);
+    window.addEventListener('offline', onOffline);
 
     return () => {
       cancelled = true;
       window.removeEventListener('online', onOnline);
-      cleanup();
+      window.removeEventListener('offline', onOffline);
+      cleanupStream();
+      stopDeltaPolling();
     };
   }, [vaultToken, fetchData, handleLockAdminVault]);
 
@@ -560,31 +662,36 @@ export const AdminVaultManager: React.FC<AdminVaultManagerProps> = ({
     setFeedbackMsg(null);
 
     try {
-      const res = await fetch('/api/vault/document', {
-        method: 'POST',
-        headers: getHeaders(),
-        body: JSON.stringify({
-          id: editingItem?.id,
-          name: docName.trim(),
-          description: docDescription.trim(),
-          category: docCategory,
-          content: docContent,
-          links: docLinks
-        })
-      });
+      const { res, data } = await safeAdminFetch(
+        '/api/vault/document',
+        {
+          method: 'POST',
+          headers: getHeaders(),
+          body: JSON.stringify({
+            id: editingItem?.id,
+            name: docName.trim(),
+            description: docDescription.trim(),
+            category: docCategory,
+            content: docContent,
+            links: docLinks
+          })
+        },
+        true
+      );
 
-      const data = await res.json();
-      if (res.ok && data.success) {
+      if (res.ok && data?.success) {
+        if (typeof data.revision === 'number') adminRevisionRef.current = data.revision;
+        if (data.item) setItems((prev) => upsertAdminVaultItem(prev, data.item));
         setFeedbackMsg({ type: 'success', text: 'Document saved successfully.' });
         setTimeout(() => {
           setActiveModal('none');
-          fetchData();
-        }, 1000);
+          void fetchData(false);
+        }, 700);
       } else {
-        setFeedbackMsg({ type: 'error', text: data.error || 'Failed to save document.' });
+        setFeedbackMsg({ type: 'error', text: data?.error || 'Failed to save document. Please try again.' });
       }
-    } catch (e) {
-      setFeedbackMsg({ type: 'error', text: 'Network connection issue.' });
+    } catch {
+      setFeedbackMsg({ type: 'error', text: 'Network connection issue. Please try again.' });
     } finally {
       setIsSaving(false);
     }
@@ -597,32 +704,37 @@ export const AdminVaultManager: React.FC<AdminVaultManagerProps> = ({
     setFeedbackMsg(null);
 
     try {
-      const res = await fetch('/api/vault/upload', {
-        method: 'POST',
-        headers: getHeaders(),
-        body: JSON.stringify({
-          name: uploadName.trim() || uploadFile.name,
-          fileName: uploadFile.name,
-          description: uploadDesc.trim(),
-          category: uploadCat,
-          mimeType: uploadFile.type,
-          base64Data: uploadBase64
-        })
-      });
+      const { res, data } = await safeAdminFetch(
+        '/api/vault/upload',
+        {
+          method: 'POST',
+          headers: getHeaders(),
+          body: JSON.stringify({
+            name: uploadName.trim() || uploadFile.name,
+            fileName: uploadFile.name,
+            description: uploadDesc.trim(),
+            category: uploadCat,
+            mimeType: uploadFile.type,
+            base64Data: uploadBase64
+          })
+        },
+        true
+      );
 
-      const data = await res.json();
-      if (res.ok && data.success) {
+      if (res.ok && data?.success) {
+        if (typeof data.revision === 'number') adminRevisionRef.current = data.revision;
+        if (data.item) setItems((prev) => upsertAdminVaultItem(prev, data.item));
         setFeedbackMsg({ type: 'success', text: 'File uploaded into vault.' });
         setTimeout(() => {
           setActiveModal('none');
           setUploadFile(null);
           setUploadBase64(null);
-          fetchData();
-        }, 1000);
+          void fetchData(false);
+        }, 700);
       } else {
-        setFeedbackMsg({ type: 'error', text: data.error || 'Failed to upload file.' });
+        setFeedbackMsg({ type: 'error', text: data?.error || 'Failed to upload file. Please try again.' });
       }
-    } catch (e) {
+    } catch {
       setFeedbackMsg({ type: 'error', text: 'Network error uploading file.' });
     } finally {
       setIsUploading(false);
@@ -742,22 +854,25 @@ export const AdminVaultManager: React.FC<AdminVaultManagerProps> = ({
     setFeedbackMsg(null);
 
     try {
-      const res = await fetch('/api/vault/recovery-email', {
-        method: 'POST',
-        headers: getHeaders(),
-        body: JSON.stringify({ newEmail: newRecoveryEmailInput.trim() })
-      });
-      const data = await res.json();
-      if (res.ok && data.success) {
+      const { res, data } = await safeAdminFetch(
+        '/api/vault/recovery-email',
+        {
+          method: 'POST',
+          headers: getHeaders(),
+          body: JSON.stringify({ newEmail: newRecoveryEmailInput.trim() })
+        },
+        true
+      );
+      if (res.ok && data?.success) {
         setRecoveryEmail(newRecoveryEmailInput.trim());
         setFeedbackMsg({ type: 'success', text: data.message });
         setTimeout(() => {
           setActiveModal('none');
-        }, 1500);
+        }, 1200);
       } else {
-        setFeedbackMsg({ type: 'error', text: data.error || 'Failed to update recovery email.' });
+        setFeedbackMsg({ type: 'error', text: data?.error || 'Failed to update recovery email.' });
       }
-    } catch (e) {
+    } catch {
       setFeedbackMsg({ type: 'error', text: 'Network connection issue.' });
     } finally {
       setIsUpdatingRecoveryEmail(false);

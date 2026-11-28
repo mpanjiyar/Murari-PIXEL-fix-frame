@@ -77,22 +77,25 @@ export const DurgaPujaOfferPopup: React.FC<DurgaPujaOfferPopupProps> = ({
     }
   }, [isAuthorized]);
 
-  // Fetch latest config from server API
+  // Fetch latest config from server API (safe text-first JSON parsing)
   const fetchConfig = useCallback(async () => {
     try {
-      const res = await fetch('/api/reels/popup-config');
+      const res = await fetch('/api/reels/popup-config', { cache: 'no-store' });
       if (res.ok) {
-        const data = await res.json();
-        if (data.success && data.config) {
-          const normalized = normalizeOfferPopupConfig(data.config);
-          setConfig(normalized);
-          try {
-            localStorage.setItem('mp_offer_popup_config', JSON.stringify(normalized));
-          } catch {}
+        const rawText = await res.text();
+        if (rawText.trim().startsWith('{')) {
+          const data = JSON.parse(rawText);
+          if (data.success && data.config) {
+            const normalized = normalizeOfferPopupConfig(data.config);
+            setConfig(normalized);
+            try {
+              localStorage.setItem('mp_offer_popup_config', JSON.stringify(normalized));
+            } catch {}
+          }
         }
       }
-    } catch (err) {
-      console.warn('Unable to fetch remote popup config:', err);
+    } catch {
+      // Keep cached/default popup config silently
     }
   }, []);
 
@@ -102,8 +105,10 @@ export const DurgaPujaOfferPopup: React.FC<DurgaPujaOfferPopupProps> = ({
     fetchConfig();
   }, [fetchConfig]);
 
-  // Real-time updates via SSE listener
+  // Real-time updates via SSE listener — ONLY connect while offer modal or admin customizer is open
+  // so homepage visitors don't hold an unnecessary permanent HTTP/SSE socket open.
   useEffect(() => {
+    if (!isOpen && !isAdminModalOpen) return;
     let es: EventSource | null = null;
     try {
       es = new EventSource('/api/reels/events');
@@ -121,14 +126,12 @@ export const DurgaPujaOfferPopup: React.FC<DurgaPujaOfferPopupProps> = ({
           }
         } catch {}
       };
-    } catch (e) {
-      console.warn('SSE subscription failed:', e);
-    }
+    } catch {}
 
     return () => {
       es?.close();
     };
-  }, []);
+  }, [isOpen, isAdminModalOpen]);
 
   // Save handler called by Admin Modal
   const handleSaveConfig = async (newConfig: OfferPopupConfig) => {

@@ -111,9 +111,10 @@ const TOKEN_TTL_MS = 5 * 60 * 1000; // 5 minutes idle session timeout
 // Independent Private Folder session tokens bound to their parent Vault session token
 const activePrivateTokens = new Map<string, { vaultToken: string; createdAt: number; expiresAt: number }>();
 
-// Single-use short-lived SSE stream tickets (so long-lived Bearer tokens never appear in URLs)
-const vaultStreamTickets = new Map<string, { vaultToken: string; expiresAt: number }>();
-const privateStreamTickets = new Map<string, { vaultToken: string; privateToken: string; expiresAt: number }>();
+// Short-lived SSE stream tickets (so long-lived Bearer tokens never appear in URLs)
+// Tracks brief usedAt grace window so React StrictMode double-mount does not drop the initial stream
+const vaultStreamTickets = new Map<string, { vaultToken: string; expiresAt: number; usedAt?: number }>();
+const privateStreamTickets = new Map<string, { vaultToken: string; privateToken: string; expiresAt: number; usedAt?: number }>();
 
 // Monotonic sync revision counters
 let vaultRevision = 1;
@@ -123,11 +124,17 @@ let privateRevision = 1;
 const sseClients = new Map<express.Response, { vaultToken: string }>();
 const privateSseClients = new Map<express.Response, { vaultToken: string; privateToken: string }>();
 
-// Rate limiting maps for Vault & Private Folder authentication
-const authRateLimitMap = new Map<string, { attempts: number; lockedUntil: number }>();
-const privateAuthRateLimitMap = new Map<string, { attempts: number; lockedUntil: number }>();
-const MAX_AUTH_ATTEMPTS = 8;
-const LOCKOUT_DURATION_MS = 45 * 1000; // 45 seconds
+// Silent per-client progressive pacing state (slows brute-force silently without visible lockout messages)
+const authRateLimitMap = new Map<string, { attempts: number; lastAttemptAt: number }>();
+const privateAuthRateLimitMap = new Map<string, { attempts: number; lastAttemptAt: number }>();
+const RATE_WINDOW_RESET_MS = 2 * 60 * 1000; // Reset failure counter after 2 minutes of inactivity
+const TICKET_GRACE_WINDOW_MS = 3500; // Brief StrictMode double-mount grace window
+const INVALID_PASSWORD_MESSAGE = "Incorrect Password. Please Try Again.";
+
+function computeSilentAuthDelayMs(failedAttempts: number): number {
+  if (failedAttempts <= 2) return 0;
+  return Math.min(900, (failedAttempts - 2) * 180);
+}
 
 // Write-through in-memory caches for sub-millisecond reads without blocking disk I/O
 let cachedVaultItems: VaultItem[] | null = null;
@@ -1089,12 +1096,12 @@ export function registerVaultRoutes(app: express.Application) {
       }
     }
     for (const [key, rec] of authRateLimitMap.entries()) {
-      if (rec.lockedUntil > 0 && now >= rec.lockedUntil) {
+      if (now - rec.lastAttemptAt >= RATE_WINDOW_RESET_MS) {
         authRateLimitMap.delete(key);
       }
     }
     for (const [key, rec] of privateAuthRateLimitMap.entries()) {
-      if (rec.lockedUntil > 0 && now >= rec.lockedUntil) {
+      if (now - rec.lastAttemptAt >= RATE_WINDOW_RESET_MS) {
         privateAuthRateLimitMap.delete(key);
       }
     }
@@ -1175,8 +1182,8 @@ export function registerVaultRoutes(app: express.Application) {
     }
   });
 
-  // 1. Vault Authentication Route with Brute-Force Rate Limiting & Instant Payload Hydration
-  app.post("/api/vault/auth", (req, res) => {
+  // 1. Vault Authentication Route with Silent Progressive Pacing & Instant Payload Hydration
+  app.post("/api/vault/auth", async (req, res) => {
     res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate, private");
     try {
       if (!isVaultAuthInitialized()) {
@@ -1189,17 +1196,11 @@ export function registerVaultRoutes(app: express.Application) {
 
       const rateKey = getAuthRateLimitKey(req, "vault");
       const now = Date.now();
-      const rateLimitRecord = authRateLimitMap.get(rateKey);
-
-      if (rateLimitRecord && rateLimitRecord.lockedUntil > now) {
-        const remainingSeconds = Math.ceil((rateLimitRecord.lockedUntil - now) / 1000);
-        return res.status(429).json({
-          success: false,
-          code: "RATE_LIMITED",
-          retryAfterSeconds: remainingSeconds,
-          error: `Too many failed attempts. Please retry in ${remainingSeconds} seconds.`
-        });
-      }
+      const existingRecord = authRateLimitMap.get(rateKey);
+      const rateLimitRecord =
+        existingRecord && now - existingRecord.lastAttemptAt < RATE_WINDOW_RESET_MS
+          ? existingRecord
+          : undefined;
 
       let parsedBody = req.body;
       if (typeof parsedBody === "string") {
@@ -1212,37 +1213,30 @@ export function registerVaultRoutes(app: express.Application) {
       const { password } = parsedBody || {};
       const normalized = typeof password === "string" ? normalizePasswordInput(password) : "";
       if (!normalized) {
-        return res.status(400).json({ success: false, code: "PASSWORD_REQUIRED", error: "Password is required." });
+        return res.status(400).json({ success: false, code: "PASSWORD_REQUIRED", error: "Please enter your Vault password." });
       }
 
       const isValid = verifyVaultPasscode(normalized);
 
       if (!isValid) {
         const currentAttempts = (rateLimitRecord ? rateLimitRecord.attempts : 0) + 1;
-        const attemptsRemaining = Math.max(0, MAX_AUTH_ATTEMPTS - currentAttempts);
-        if (currentAttempts >= MAX_AUTH_ATTEMPTS) {
-          const waitSec = Math.round(LOCKOUT_DURATION_MS / 1000);
-          authRateLimitMap.set(rateKey, { attempts: 0, lockedUntil: now + LOCKOUT_DURATION_MS });
-          return res.status(429).json({
-            success: false,
-            code: "RATE_LIMITED",
-            retryAfterSeconds: waitSec,
-            error: `Too many failed attempts. Please wait ${waitSec} seconds before trying again.`
-          });
-        } else {
-          authRateLimitMap.set(rateKey, { attempts: currentAttempts, lockedUntil: 0 });
+        authRateLimitMap.set(rateKey, { attempts: currentAttempts, lastAttemptAt: now });
+
+        // Silent non-blocking server pacing to slow automated guessing without exposing lockout timers or attempt counts
+        const silentDelayMs = computeSilentAuthDelayMs(currentAttempts);
+        if (silentDelayMs > 0) {
+          await new Promise((resolve) => setTimeout(resolve, silentDelayMs));
         }
 
-        // Use HTTP 401 (never 403) so reverse proxies with error_page 403 never replace JSON with HTML
+        // Always return clean 401 JSON with the exact requested message (never 403/429 lockout banners)
         return res.status(401).json({
           success: false,
           code: "INVALID_VAULT_PASSWORD",
-          attemptsRemaining,
-          error: `Incorrect Vault password. Access denied (${attemptsRemaining} attempt${attemptsRemaining === 1 ? "" : "s"} remaining).`
+          error: INVALID_PASSWORD_MESSAGE
         });
       }
 
-      // Clear rate limit on successful login
+      // Clear failure pacing record on successful login
       authRateLimitMap.delete(rateKey);
 
       // Clean expired tokens periodically
@@ -1443,7 +1437,7 @@ export function registerVaultRoutes(app: express.Application) {
           success: false,
           code: "INVALID_VAULT_PASSWORD",
           authorized: false,
-          error: "Incorrect password for this protected document."
+          error: INVALID_PASSWORD_MESSAGE
         });
       }
       return res.json({
@@ -1481,12 +1475,24 @@ export function registerVaultRoutes(app: express.Application) {
     if (typeof req.query.ticket === "string" && req.query.ticket.trim()) {
       const ticket = req.query.ticket.trim();
       const ticketMeta = vaultStreamTickets.get(ticket);
-      // Immediately consume single-use ticket regardless of validity
-      vaultStreamTickets.delete(ticket);
-      if (ticketMeta && now < ticketMeta.expiresAt && activeTokens.has(ticketMeta.vaultToken)) {
-        const sess = activeTokens.get(ticketMeta.vaultToken)!;
-        if (now < sess.expiresAt) {
-          vaultToken = ticketMeta.vaultToken;
+      if (ticketMeta) {
+        const withinGrace = !ticketMeta.usedAt || now - ticketMeta.usedAt <= TICKET_GRACE_WINDOW_MS;
+        if (now < ticketMeta.expiresAt && withinGrace && activeTokens.has(ticketMeta.vaultToken)) {
+          const sess = activeTokens.get(ticketMeta.vaultToken)!;
+          if (now < sess.expiresAt) {
+            vaultToken = ticketMeta.vaultToken;
+            if (!ticketMeta.usedAt) {
+              ticketMeta.usedAt = now;
+              ticketMeta.expiresAt = Math.min(ticketMeta.expiresAt, now + TICKET_GRACE_WINDOW_MS);
+              vaultStreamTickets.set(ticket, ticketMeta);
+            } else {
+              vaultStreamTickets.delete(ticket);
+            }
+          } else {
+            vaultStreamTickets.delete(ticket);
+          }
+        } else {
+          vaultStreamTickets.delete(ticket);
         }
       }
     } else {
@@ -1543,7 +1549,7 @@ export function registerVaultRoutes(app: express.Application) {
         clearInterval(keepAlive);
         sseClients.delete(res);
       }
-    }, 20000);
+    }, 15000);
 
     req.on("close", () => {
       clearInterval(keepAlive);
@@ -1551,12 +1557,16 @@ export function registerVaultRoutes(app: express.Application) {
     });
   });
 
-  // 5. Get All Vault Items + Folders + Revision (Strictly Protected)
-  app.get("/api/vault/items", requireVaultAuth, (_req, res) => {
+  // 5. Get All Vault Items + Folders + Revision (Supports lightweight ?since=<rev> delta check)
+  app.get("/api/vault/items", requireVaultAuth, (req, res) => {
     try {
+      const sinceParam = typeof req.query.since === "string" ? Number(req.query.since) : NaN;
+      if (Number.isFinite(sinceParam) && sinceParam === vaultRevision) {
+        return res.json({ success: true, unchanged: true, revision: vaultRevision });
+      }
       const items = loadVaultItems();
       const folders = loadVaultFolders(items);
-      return res.json({ success: true, items, folders, revision: vaultRevision });
+      return res.json({ success: true, unchanged: false, items, folders, revision: vaultRevision });
     } catch (err: any) {
       return res.status(500).json({ success: false, error: err.message });
     }
@@ -2095,7 +2105,7 @@ export function registerVaultRoutes(app: express.Application) {
   });
 
   // PF-1. Authenticate Private Folder (Requires Active Vault Session + Independent Private Folder Password)
-  app.post("/api/vault/private-folder/auth", requireVaultAuth, (req, res) => {
+  app.post("/api/vault/private-folder/auth", requireVaultAuth, async (req, res) => {
     res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate, private");
     try {
       if (!isPrivateFolderAuthInitialized()) {
@@ -2109,17 +2119,11 @@ export function registerVaultRoutes(app: express.Application) {
       const vaultToken = (req as any).vaultSession.token as string;
       const rateKey = getAuthRateLimitKey(req, `private:${vaultToken.slice(0, 12)}`);
       const now = Date.now();
-      const rateRecord = privateAuthRateLimitMap.get(rateKey);
-
-      if (rateRecord && rateRecord.lockedUntil > now) {
-        const remainingSeconds = Math.ceil((rateRecord.lockedUntil - now) / 1000);
-        return res.status(429).json({
-          success: false,
-          code: "RATE_LIMITED",
-          retryAfterSeconds: remainingSeconds,
-          error: `Too many failed attempts. Please wait ${remainingSeconds} seconds before trying again.`
-        });
-      }
+      const existingRecord = privateAuthRateLimitMap.get(rateKey);
+      const rateRecord =
+        existingRecord && now - existingRecord.lastAttemptAt < RATE_WINDOW_RESET_MS
+          ? existingRecord
+          : undefined;
 
       let parsedBody = req.body;
       if (typeof parsedBody === "string") {
@@ -2132,30 +2136,25 @@ export function registerVaultRoutes(app: express.Application) {
       const { password } = parsedBody || {};
       const normalized = typeof password === "string" ? normalizePasswordInput(password) : "";
       if (!normalized) {
-        return res.status(400).json({ success: false, code: "PASSWORD_REQUIRED", error: "Private Folder password is required." });
+        return res.status(400).json({ success: false, code: "PASSWORD_REQUIRED", error: "Please enter the Private Folder password." });
       }
 
       const isValid = verifyPrivateFolderPasscode(normalized);
       if (!isValid) {
         const currentAttempts = (rateRecord ? rateRecord.attempts : 0) + 1;
-        const attemptsRemaining = Math.max(0, MAX_AUTH_ATTEMPTS - currentAttempts);
-        if (currentAttempts >= MAX_AUTH_ATTEMPTS) {
-          const waitSec = Math.round(LOCKOUT_DURATION_MS / 1000);
-          privateAuthRateLimitMap.set(rateKey, { attempts: 0, lockedUntil: now + LOCKOUT_DURATION_MS });
-          return res.status(429).json({
-            success: false,
-            code: "RATE_LIMITED",
-            retryAfterSeconds: waitSec,
-            error: `Too many failed attempts. Please wait ${waitSec} seconds before trying again.`
-          });
+        privateAuthRateLimitMap.set(rateKey, { attempts: currentAttempts, lastAttemptAt: now });
+
+        // Silent progressive pacing without exposing lockout countdowns or attempt counts
+        const silentDelayMs = computeSilentAuthDelayMs(currentAttempts);
+        if (silentDelayMs > 0) {
+          await new Promise((resolve) => setTimeout(resolve, silentDelayMs));
         }
-        privateAuthRateLimitMap.set(rateKey, { attempts: currentAttempts, lockedUntil: 0 });
-        // Use HTTP 401 (never 403) with explicit code so reverse proxies preserve JSON error details
+
+        // Always return clean 401 JSON with exact message and distinct code so Main Vault stays unlocked
         return res.status(401).json({
           success: false,
           code: "INVALID_PRIVATE_PASSWORD",
-          attemptsRemaining,
-          error: `Incorrect Private Folder password. Access denied (${attemptsRemaining} attempt${attemptsRemaining === 1 ? "" : "s"} remaining).`
+          error: INVALID_PASSWORD_MESSAGE
         });
       }
 
@@ -2235,17 +2234,24 @@ export function registerVaultRoutes(app: express.Application) {
     });
   });
 
-  // PF-2c. Isolated Real-Time Event Stream for Private Folder (Single-Use Ticket ONLY)
+  // PF-2c. Isolated Real-Time Event Stream for Private Folder (Short-Lived Ticket with StrictMode Grace)
   app.get("/api/vault/private-folder/events", (req, res) => {
     res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate, private");
     const now = Date.now();
     const ticket = typeof req.query.ticket === "string" ? req.query.ticket.trim() : "";
     const ticketMeta = ticket ? privateStreamTickets.get(ticket) : undefined;
-    if (ticket) {
-      privateStreamTickets.delete(ticket);
+
+    if (!ticketMeta) {
+      return res.status(401).json({
+        success: false,
+        code: "PRIVATE_FOLDER_LOCKED",
+        error: "Valid Private Folder stream ticket required."
+      });
     }
 
-    if (!ticketMeta || now >= ticketMeta.expiresAt) {
+    const withinGrace = !ticketMeta.usedAt || now - ticketMeta.usedAt <= TICKET_GRACE_WINDOW_MS;
+    if (now >= ticketMeta.expiresAt || !withinGrace) {
+      privateStreamTickets.delete(ticket);
       return res.status(401).json({
         success: false,
         code: "PRIVATE_FOLDER_LOCKED",
@@ -2262,11 +2268,20 @@ export function registerVaultRoutes(app: express.Application) {
       now >= privSess.expiresAt ||
       privSess.vaultToken !== ticketMeta.vaultToken
     ) {
+      privateStreamTickets.delete(ticket);
       return res.status(401).json({
         success: false,
         code: "PRIVATE_FOLDER_LOCKED",
         error: "Private Folder session expired."
       });
+    }
+
+    if (!ticketMeta.usedAt) {
+      ticketMeta.usedAt = now;
+      ticketMeta.expiresAt = Math.min(ticketMeta.expiresAt, now + TICKET_GRACE_WINDOW_MS);
+      privateStreamTickets.set(ticket, ticketMeta);
+    } else {
+      privateStreamTickets.delete(ticket);
     }
 
     res.setHeader("Content-Type", "text/event-stream");
@@ -2307,7 +2322,7 @@ export function registerVaultRoutes(app: express.Application) {
         clearInterval(keepAlive);
         privateSseClients.delete(res);
       }
-    }, 20000);
+    }, 15000);
 
     req.on("close", () => {
       clearInterval(keepAlive);
@@ -2371,12 +2386,16 @@ export function registerVaultRoutes(app: express.Application) {
     }
   });
 
-  // PF-4. Get All Private Folder Items + Sub-Folders + Revision (Dual-Layer Protected)
-  app.get("/api/vault/private-folder/items", requireVaultAuth, requirePrivateFolderAuth, (_req, res) => {
+  // PF-4. Get All Private Folder Items + Sub-Folders + Revision (Supports lightweight ?since=<rev> delta check)
+  app.get("/api/vault/private-folder/items", requireVaultAuth, requirePrivateFolderAuth, (req, res) => {
     try {
+      const sinceParam = typeof req.query.since === "string" ? Number(req.query.since) : NaN;
+      if (Number.isFinite(sinceParam) && sinceParam === privateRevision) {
+        return res.json({ success: true, unchanged: true, revision: privateRevision });
+      }
       const items = loadPrivateFolderItems();
       const folders = loadPrivateFolderFolders(items);
-      return res.json({ success: true, items, folders, revision: privateRevision });
+      return res.json({ success: true, unchanged: false, items, folders, revision: privateRevision });
     } catch (err: any) {
       return res.status(500).json({ success: false, error: err.message });
     }
