@@ -976,11 +976,20 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
           signal: controller.signal
         });
 
-      let res = await sendRequest();
-      let parsed = await parseVaultResponse(res);
+      let res: Response;
+      let parsed: Awaited<ReturnType<typeof parseVaultResponse>>;
+      try {
+        res = await sendRequest();
+        parsed = await parseVaultResponse(res);
+      } catch (firstErr: any) {
+        if (firstErr?.name === 'AbortError') throw firstErr;
+        await new Promise((resolve) => setTimeout(resolve, 600));
+        res = await sendRequest();
+        parsed = await parseVaultResponse(res);
+      }
 
-      // Retry once automatically if server is briefly warming up
-      if (!parsed.data && parsed.isWarmup) {
+      // Retry once automatically if server is briefly warming up or returned a transient 5xx
+      if (!parsed.data && (parsed.isWarmup || res.status >= 500)) {
         await new Promise((resolve) => setTimeout(resolve, 800));
         res = await sendRequest();
         parsed = await parseVaultResponse(res);
@@ -1036,6 +1045,7 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
         }
         setTechnicalLinks(INITIAL_TECHNICAL_LINKS);
         skipNextVaultFetchRef.current = data.items.length > 0;
+        setIsLoadingItems(false);
         setSyncStatus('connected');
         setLastSyncTime(new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }));
       } else {

@@ -7,8 +7,8 @@
   },
   "rewrites": [
     {
-      "source": "/api/vault/(.*)",
-      "destination": "/api/vault/index"
+      "source": "/api/vault/:path*",
+      "destination": "/api/vault/index?__vault_path=:path*"
     },
     {
       "source": "/api/(.*)",

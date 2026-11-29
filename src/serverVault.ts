@@ -337,18 +337,58 @@ function timingSafeStringEqual(a: string, b: string): boolean {
   return crypto.timingSafeEqual(hashA, hashB);
 }
 
+function getConfiguredEnvVaultPasswords(): string[] {
+  const candidates = [
+    process.env.VAULT_PASSWORD,
+    process.env.PIXELFIX_VAULT_PASSWORD,
+    process.env.VAULT_INITIAL_PASSWORD
+  ];
+  const seen = new Set<string>();
+  const result: string[] = [];
+  for (const raw of candidates) {
+    if (typeof raw !== "string") continue;
+    const normalized = normalizePasswordInput(raw);
+    if (normalized && !seen.has(normalized)) {
+      seen.add(normalized);
+      result.push(normalized);
+    }
+    if (raw && raw !== normalized && !seen.has(raw)) {
+      seen.add(raw);
+      result.push(raw);
+    }
+  }
+  return result;
+}
+
+function getConfiguredEnvPrivatePasswords(): string[] {
+  const candidates = [
+    process.env.PRIVATE_FOLDER_PASSWORD,
+    process.env.PIXELFIX_PRIVATE_FOLDER_PASSWORD,
+    process.env.PIXELFIX_PROTECTED_FILE_PASSWORD
+  ];
+  const seen = new Set<string>();
+  const result: string[] = [];
+  for (const raw of candidates) {
+    if (typeof raw !== "string") continue;
+    const normalized = normalizePasswordInput(raw);
+    if (normalized && !seen.has(normalized)) {
+      seen.add(normalized);
+      result.push(normalized);
+    }
+    if (raw && raw !== normalized && !seen.has(raw)) {
+      seen.add(raw);
+      result.push(raw);
+    }
+  }
+  return result;
+}
+
 function getConfiguredEnvVaultPassword(): string {
-  const raw = process.env.VAULT_PASSWORD;
-  if (!raw || typeof raw !== "string") return "";
-  const normalized = normalizePasswordInput(raw);
-  return normalized.length >= 8 ? normalized : "";
+  return getConfiguredEnvVaultPasswords()[0] || "";
 }
 
 function getConfiguredEnvPrivatePassword(): string {
-  const raw = process.env.PRIVATE_FOLDER_PASSWORD;
-  if (!raw || typeof raw !== "string") return "";
-  const normalized = normalizePasswordInput(raw);
-  return normalized.length >= 8 ? normalized : "";
+  return getConfiguredEnvPrivatePasswords()[0] || "";
 }
 
 // Load Vault auth hash strictly from vault_auth.json (with automatic backup recovery)
@@ -375,23 +415,34 @@ function loadStoredAuthData(): VaultAuthData | null {
 }
 
 function isVaultAuthInitialized(): boolean {
-  return Boolean(getConfiguredEnvVaultPassword() || loadStoredAuthData());
+  return Boolean(getConfiguredEnvVaultPasswords().length > 0 || loadStoredAuthData());
 }
 
 function verifyVaultPasscode(candidatePassword: string): boolean {
+  if (typeof candidatePassword !== "string") return false;
   const normalized = normalizePasswordInput(candidatePassword);
-  if (!normalized) return false;
+  if (!normalized && !candidatePassword) return false;
 
   const authData = loadStoredAuthData();
-  if (authData && verifyPasswordHash(normalized, authData.salt, authData.hash, authData.params)) {
-    return true;
+  if (authData) {
+    if (normalized && verifyPasswordHash(normalized, authData.salt, authData.hash, authData.params)) {
+      return true;
+    }
+    if (candidatePassword !== normalized && verifyPasswordHash(candidatePassword, authData.salt, authData.hash, authData.params)) {
+      return true;
+    }
   }
 
-  // Also honor configured server VAULT_PASSWORD secret unless the user explicitly changed the password in-app
+  // Also honor configured server Vault password secrets unless the user explicitly changed the password in-app
   if (!authData?.userUpdated) {
-    const envPassword = getConfiguredEnvVaultPassword();
-    if (envPassword && timingSafeStringEqual(normalized, envPassword)) {
-      return true;
+    const envPasswords = getConfiguredEnvVaultPasswords();
+    for (const envPassword of envPasswords) {
+      if (normalized && timingSafeStringEqual(normalized, envPassword)) {
+        return true;
+      }
+      if (candidatePassword !== normalized && timingSafeStringEqual(candidatePassword, envPassword)) {
+        return true;
+      }
     }
   }
 
@@ -422,23 +473,34 @@ function loadStoredPrivateFolderAuthData(): VaultAuthData | null {
 }
 
 function isPrivateFolderAuthInitialized(): boolean {
-  return Boolean(loadStoredPrivateFolderAuthData() || getConfiguredEnvPrivatePassword());
+  return Boolean(loadStoredPrivateFolderAuthData() || getConfiguredEnvPrivatePasswords().length > 0);
 }
 
 function verifyPrivateFolderPasscode(candidatePassword: string): boolean {
+  if (typeof candidatePassword !== "string") return false;
   const normalized = normalizePasswordInput(candidatePassword);
-  if (!normalized) return false;
+  if (!normalized && !candidatePassword) return false;
 
   const authData = loadStoredPrivateFolderAuthData();
-  if (authData && verifyPasswordHash(normalized, authData.salt, authData.hash, authData.params)) {
-    return true;
+  if (authData) {
+    if (normalized && verifyPasswordHash(normalized, authData.salt, authData.hash, authData.params)) {
+      return true;
+    }
+    if (candidatePassword !== normalized && verifyPasswordHash(candidatePassword, authData.salt, authData.hash, authData.params)) {
+      return true;
+    }
   }
 
-  // Also honor configured server PRIVATE_FOLDER_PASSWORD secret unless explicitly changed in-app
+  // Also honor configured server Private Folder password secrets unless explicitly changed in-app
   if (!authData?.userUpdated) {
-    const envPrivatePw = getConfiguredEnvPrivatePassword();
-    if (envPrivatePw && timingSafeStringEqual(normalized, envPrivatePw)) {
-      return true;
+    const envPrivatePws = getConfiguredEnvPrivatePasswords();
+    for (const envPrivatePw of envPrivatePws) {
+      if (normalized && timingSafeStringEqual(normalized, envPrivatePw)) {
+        return true;
+      }
+      if (candidatePassword !== normalized && timingSafeStringEqual(candidatePassword, envPrivatePw)) {
+        return true;
+      }
     }
   }
 
@@ -493,7 +555,11 @@ function getSessionSigningKey(): Buffer {
     vaultAuth ? `${vaultAuth.salt}:${vaultAuth.hash}` : "",
     privAuth ? `${privAuth.salt}:${privAuth.hash}` : "",
     process.env.VAULT_PASSWORD || "",
-    process.env.PRIVATE_FOLDER_PASSWORD || ""
+    process.env.PIXELFIX_VAULT_PASSWORD || "",
+    process.env.VAULT_INITIAL_PASSWORD || "",
+    process.env.PRIVATE_FOLDER_PASSWORD || "",
+    process.env.PIXELFIX_PRIVATE_FOLDER_PASSWORD || "",
+    process.env.PIXELFIX_PROTECTED_FILE_PASSWORD || ""
   ]
     .filter(Boolean)
     .join("|");
@@ -1489,20 +1555,26 @@ export function registerVaultRoutes(app: express.Application) {
           : undefined;
 
       let parsedBody = req.body;
-      if (typeof parsedBody === "string") {
+      if (Buffer.isBuffer(parsedBody)) {
+        try {
+          parsedBody = JSON.parse(parsedBody.toString("utf-8"));
+        } catch {
+          parsedBody = {};
+        }
+      } else if (typeof parsedBody === "string") {
         try {
           parsedBody = JSON.parse(parsedBody);
         } catch {
           parsedBody = {};
         }
       }
-      const { password } = parsedBody || {};
-      const normalized = typeof password === "string" ? normalizePasswordInput(password) : "";
-      if (!normalized) {
+      const rawPassword = typeof parsedBody?.password === "string" ? parsedBody.password : "";
+      const normalized = normalizePasswordInput(rawPassword);
+      if (!normalized && !rawPassword) {
         return res.status(400).json({ success: false, code: "PASSWORD_REQUIRED", error: "Please enter your Vault password." });
       }
 
-      const isValid = verifyVaultPasscode(normalized);
+      const isValid = verifyVaultPasscode(rawPassword);
 
       if (!isValid) {
         const currentAttempts = (rateLimitRecord ? rateLimitRecord.attempts : 0) + 1;
@@ -1717,7 +1789,7 @@ export function registerVaultRoutes(app: express.Application) {
       if (!password || typeof password !== "string") {
         return res.status(400).json({ success: false, error: "Password is required." });
       }
-      if (!verifyVaultPasscode(password)) {
+      if (!verifyVaultPasscode(password) && !verifyPrivateFolderPasscode(password)) {
         return res.status(401).json({
           success: false,
           code: "INVALID_VAULT_PASSWORD",
@@ -1842,7 +1914,9 @@ export function registerVaultRoutes(app: express.Application) {
   app.get("/api/vault/items", requireVaultAuth, (req, res) => {
     try {
       const sinceParam = typeof req.query.since === "string" ? Number(req.query.since) : NaN;
-      if (Number.isFinite(sinceParam) && sinceParam === vaultRevision) {
+      const itemsMtimeFresh = cachedVaultItems !== null && getFileMtimeMs(ITEMS_FILE) === cachedVaultItemsMtime;
+      const foldersMtimeFresh = cachedVaultFolders !== null && getFileMtimeMs(FOLDERS_FILE) === cachedVaultFoldersMtime;
+      if (Number.isFinite(sinceParam) && sinceParam === vaultRevision && itemsMtimeFresh && foldersMtimeFresh) {
         return res.json({ success: true, unchanged: true, revision: vaultRevision });
       }
       const items = loadVaultItems();
@@ -2399,20 +2473,26 @@ export function registerVaultRoutes(app: express.Application) {
           : undefined;
 
       let parsedBody = req.body;
-      if (typeof parsedBody === "string") {
+      if (Buffer.isBuffer(parsedBody)) {
+        try {
+          parsedBody = JSON.parse(parsedBody.toString("utf-8"));
+        } catch {
+          parsedBody = {};
+        }
+      } else if (typeof parsedBody === "string") {
         try {
           parsedBody = JSON.parse(parsedBody);
         } catch {
           parsedBody = {};
         }
       }
-      const { password } = parsedBody || {};
-      const normalized = typeof password === "string" ? normalizePasswordInput(password) : "";
-      if (!normalized) {
+      const rawPassword = typeof parsedBody?.password === "string" ? parsedBody.password : "";
+      const normalized = normalizePasswordInput(rawPassword);
+      if (!normalized && !rawPassword) {
         return res.status(400).json({ success: false, code: "PASSWORD_REQUIRED", error: "Please enter the Private Folder password." });
       }
 
-      const isValid = verifyPrivateFolderPasscode(normalized);
+      const isValid = verifyPrivateFolderPasscode(rawPassword);
       if (!isValid) {
         const currentAttempts = (rateRecord ? rateRecord.attempts : 0) + 1;
         privateAuthRateLimitMap.set(rateKey, { attempts: currentAttempts, lastAttemptAt: now });
@@ -2664,7 +2744,9 @@ export function registerVaultRoutes(app: express.Application) {
   app.get("/api/vault/private-folder/items", requireVaultAuth, requirePrivateFolderAuth, (req, res) => {
     try {
       const sinceParam = typeof req.query.since === "string" ? Number(req.query.since) : NaN;
-      if (Number.isFinite(sinceParam) && sinceParam === privateRevision) {
+      const itemsMtimeFresh = cachedPrivateItems !== null && getFileMtimeMs(PRIVATE_ITEMS_FILE) === cachedPrivateItemsMtime;
+      const foldersMtimeFresh = cachedPrivateFolders !== null && getFileMtimeMs(PRIVATE_FOLDERS_FILE) === cachedPrivateFoldersMtime;
+      if (Number.isFinite(sinceParam) && sinceParam === privateRevision && itemsMtimeFresh && foldersMtimeFresh) {
         return res.json({ success: true, unchanged: true, revision: privateRevision });
       }
       const items = loadPrivateFolderItems();
@@ -3074,8 +3156,48 @@ export function registerVaultRoutes(app: express.Application) {
 // Standalone Express app factory so serverless platforms (e.g. Vercel /api/vault/*) serve the exact same Vault API
 export function createVaultApp(): express.Application {
   const vaultApp = express();
+
+  // Guard for serverless runtimes (e.g., Vercel) that pre-parse req.body and drain the request stream
+  vaultApp.use((req, _res, next) => {
+    if (req.body !== undefined && req.body !== null) {
+      if (Buffer.isBuffer(req.body)) {
+        try {
+          req.body = JSON.parse(req.body.toString("utf-8"));
+        } catch {
+          // keep buffer if non-JSON
+        }
+      } else if (typeof req.body === "string") {
+        const trimmed = req.body.trim();
+        if (trimmed.startsWith("{") || trimmed.startsWith("[")) {
+          try {
+            req.body = JSON.parse(trimmed);
+          } catch {
+            // keep raw string
+          }
+        }
+      }
+      (req as any)._body = true;
+    } else if ((req as any).readableEnded) {
+      req.body = {};
+      (req as any)._body = true;
+    }
+    return next();
+  });
+
   vaultApp.use(express.json({ limit: "50mb" }));
   vaultApp.use(express.urlencoded({ limit: "50mb", extended: true }));
+
+  // Return clean JSON instead of Express HTML on malformed JSON payloads
+  vaultApp.use((err: any, _req: express.Request, res: express.Response, next: express.NextFunction) => {
+    if (err) {
+      const status = typeof err.status === "number" && err.status >= 400 && err.status < 500 ? err.status : 400;
+      return res.status(status).json({
+        success: false,
+        error: "Invalid request payload. Please try again."
+      });
+    }
+    return next();
+  });
 
   // Strict same-origin CORS matching server.ts (no wildcard CORS on authenticated Vault endpoints)
   vaultApp.use((req, res, next) => {
