@@ -246,6 +246,16 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
   const [confirmSetupPasswordInput, setConfirmSetupPasswordInput] = useState<string>('');
   const [authInitialized, setAuthInitialized] = useState<boolean>(true);
   const [privateAuthInitialized, setPrivateAuthInitialized] = useState<boolean>(true);
+  const [adminResetAvailable, setAdminResetAvailable] = useState<boolean>(false);
+  const [showVaultAdminReset, setShowVaultAdminReset] = useState<boolean>(false);
+  const [showPrivateAdminReset, setShowPrivateAdminReset] = useState<boolean>(false);
+  const [resetAdminKeyInput, setResetAdminKeyInput] = useState<string>('');
+  const [resetNewPwInput, setResetNewPwInput] = useState<string>('');
+  const [resetConfirmPwInput, setResetConfirmPwInput] = useState<string>('');
+  const [isResettingPw, setIsResettingPw] = useState<boolean>(false);
+  const [resetError, setResetError] = useState<string | null>(null);
+  const vaultPasswordInputRef = useRef<HTMLInputElement | null>(null);
+  const privatePasswordInputRef = useRef<HTMLInputElement | null>(null);
   const [authError, setAuthError] = useState<string | null>(null);
   const [isAuthenticating, setIsAuthenticating] = useState<boolean>(false);
   const [showPassword, setShowPassword] = useState<boolean>(false);
@@ -283,6 +293,7 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
         if (!active || !res.ok || !data?.success) return;
         setAuthInitialized(Boolean(data.initialized));
         setPrivateAuthInitialized(Boolean(data.privateInitialized));
+        setAdminResetAvailable(Boolean(data.adminResetAvailable));
       })
       .catch(() => {
         // Default to standard unlock form on transient network errors
@@ -648,7 +659,8 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
       setPrivateAuthError('Please unlock the Vault first.');
       return;
     }
-    const effectivePassword = sanitizePasswordInput(privatePasswordInput);
+    const rawPrivateInput = privatePasswordInput || privatePasswordInputRef.current?.value || '';
+    const effectivePassword = sanitizePasswordInput(rawPrivateInput);
     if (!effectivePassword) {
       setPrivateAuthError('Please enter the Private Folder password.');
       return;
@@ -881,7 +893,7 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
         }
       });
 
-      if (res.status === 401 || res.status === 403) {
+      if (res.status === 401 && data?.code === 'VAULT_AUTH_REQUIRED') {
         tokenRef.current = null;
         itemsCountRef.current = 0;
         setToken(null);
@@ -941,7 +953,8 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
   // Strict Server-Side Password Authentication (with instant payload hydration & first-run setup support)
   const handleAuthenticate = async (e?: React.FormEvent) => {
     if (e) e.preventDefault();
-    const effectivePassword = sanitizePasswordInput(passwordInput);
+    const rawInput = passwordInput || vaultPasswordInputRef.current?.value || '';
+    const effectivePassword = sanitizePasswordInput(rawInput);
     if (!effectivePassword) {
       setAuthError('Please enter your Vault password.');
       return;
@@ -1076,6 +1089,118 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
     }
   };
 
+  // Secure Server-Verified Admin Password Reset (uses server ADMIN_KEY, never touches Vault files)
+  const handleAdminResetPassword = async (target: 'vault' | 'private', e: React.FormEvent) => {
+    e.preventDefault();
+    const cleanAdminKey = sanitizePasswordInput(resetAdminKeyInput);
+    const cleanNewPw = sanitizePasswordInput(resetNewPwInput);
+    const cleanConfirmPw = sanitizePasswordInput(resetConfirmPwInput);
+
+    if (!cleanAdminKey) {
+      setResetError('Please enter your Admin Key.');
+      return;
+    }
+    if (cleanNewPw.length < 8) {
+      setResetError('New password must be at least 8 characters long.');
+      return;
+    }
+    if (cleanNewPw !== cleanConfirmPw) {
+      setResetError('New passwords do not match.');
+      return;
+    }
+
+    setIsResettingPw(true);
+    setResetError(null);
+    try {
+      const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+      if (target === 'private' && tokenRef.current) {
+        headers.Authorization = `Bearer ${tokenRef.current}`;
+      }
+      const { res, data } = await safeVaultFetch(
+        '/api/vault/admin-reset-password',
+        {
+          method: 'POST',
+          headers,
+          body: JSON.stringify({
+            adminKey: cleanAdminKey,
+            target,
+            newPassword: cleanNewPw
+          })
+        },
+        true
+      );
+      if (!res.ok || !data?.success) {
+        setResetError(data?.error || 'Could not reset password. Please check your Admin Key.');
+        return;
+      }
+
+      setResetAdminKeyInput('');
+      setResetNewPwInput('');
+      setResetConfirmPwInput('');
+      setResetError(null);
+
+      if (target === 'vault' && data.token) {
+        setShowVaultAdminReset(false);
+        setAuthInitialized(true);
+        tokenRef.current = data.token;
+        if (typeof data.streamTicket === 'string' && data.streamTicket) {
+          initialVaultTicketRef.current = data.streamTicket;
+        }
+        if (typeof data.revision === 'number') {
+          vaultRevisionRef.current = data.revision;
+        }
+        if (Array.isArray(data.items)) {
+          itemsCountRef.current = data.items.length;
+          setItems(data.items);
+          if (Array.isArray(data.folders) && data.folders.length > 0) {
+            setFolders(data.folders);
+          }
+          setTechnicalLinks(INITIAL_TECHNICAL_LINKS);
+          skipNextVaultFetchRef.current = data.items.length > 0;
+          setIsLoadingItems(false);
+          setSyncStatus('connected');
+        }
+        const ttlMs = typeof data.expiresIn === 'number' && data.expiresIn > 0 ? data.expiresIn * 1000 : VAULT_INACTIVITY_TIMEOUT_MS;
+        vaultDeadlineRef.current = Date.now() + ttlMs;
+        lastPingSentRef.current = Date.now();
+        setRemainingSeconds(Math.ceil(ttlMs / 1000));
+        setToken(data.token);
+        setPasswordInput('');
+        setAuthError(null);
+        showToast('Vault password reset & unlocked securely.');
+      } else if (target === 'private') {
+        setShowPrivateAdminReset(false);
+        setPrivateAuthInitialized(true);
+        if (data.privateToken) {
+          privateTokenRef.current = data.privateToken;
+          if (typeof data.streamTicket === 'string' && data.streamTicket) {
+            initialPrivateTicketRef.current = data.streamTicket;
+          }
+          if (typeof data.revision === 'number') {
+            privateRevisionRef.current = data.revision;
+          }
+          if (Array.isArray(data.items)) {
+            privateItemsCountRef.current = data.items.length;
+            setPrivateItems(data.items);
+            if (Array.isArray(data.folders) && data.folders.length > 0) {
+              setPrivateFolders(data.folders);
+            }
+            skipNextPrivateFetchRef.current = data.items.length > 0;
+            setPrivateSyncStatus('connected');
+          }
+          setPrivateToken(data.privateToken);
+        }
+        setPrivatePasswordInput('');
+        setPrivateAuthError(null);
+        showToast('Private Folder password reset securely.');
+      }
+    } catch {
+      setResetError('Unable to reach server while resetting password. Please try again.');
+    } finally {
+      setIsResettingPw(false);
+    }
+  };
+
   // Lock Vault and revoke both Vault and Private Folder server session tokens (stable identity via refs)
   const handleLockVault = useCallback(async (redirectHome = false) => {
     const activeToken = tokenRef.current;
@@ -1177,7 +1302,7 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
         false
       );
 
-      if (res.status === 401) {
+      if (res.status === 401 && data?.code === 'VAULT_AUTH_REQUIRED') {
         void handleLockVault(true);
         return;
       }
@@ -1395,7 +1520,7 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
 
           if (disposed) return;
 
-          if (ticketRes.status === 401) {
+          if (ticketRes.status === 401 && ticketData?.code === 'VAULT_AUTH_REQUIRED') {
             void handleLockVault(true);
             return;
           }
@@ -3177,85 +3302,183 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
                 </div>
               )}
 
-              <form onSubmit={(e) => handleAuthenticate(e)} className="space-y-4">
-                <div className="space-y-1.5">
-                  <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-300 font-mono">
-                    {authInitialized ? 'Vault Password' : 'New Vault Password (min 8 chars)'}
-                  </label>
-                  <div className="relative">
-                    <input
-                      type={showPassword ? 'text' : 'password'}
-                      value={passwordInput}
-                      onChange={(e) => {
-                        setPasswordInput(e.target.value);
-                        setAuthError(null);
-                      }}
-                      placeholder={authInitialized ? 'Enter Vault password...' : 'Create Vault password...'}
-                      autoFocus
-                      autoComplete={authInitialized ? 'current-password' : 'new-password'}
-                      autoCapitalize="none"
-                      autoCorrect="off"
-                      spellCheck={false}
-                      disabled={isAuthenticating}
-                      className="w-full bg-[#08090f] border border-white/15 focus:border-[#FF5500] rounded-xl pl-4 pr-10 py-3 text-xs text-white placeholder-slate-500 outline-none transition-all font-mono"
-                    />
-                    <button
-                      type="button"
-                      onClick={() => setShowPassword(!showPassword)}
-                      className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-white p-1 cursor-pointer"
-                      title={showPassword ? 'Hide password' : 'Show password'}
-                      aria-label={showPassword ? 'Hide password' : 'Show password'}
-                    >
-                      {showPassword ? <EyeOff size={16} /> : <Eye size={16} />}
-                    </button>
-                  </div>
-                </div>
-
-                {!authInitialized && (
+              {!showVaultAdminReset ? (
+                <form onSubmit={(e) => handleAuthenticate(e)} className="space-y-4">
                   <div className="space-y-1.5">
                     <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-300 font-mono">
-                      Confirm Vault Password
+                      {authInitialized ? 'Vault Password' : 'New Vault Password (min 8 chars)'}
+                    </label>
+                    <div className="relative">
+                      <input
+                        ref={vaultPasswordInputRef}
+                        type={showPassword ? 'text' : 'password'}
+                        value={passwordInput}
+                        onChange={(e) => {
+                          setPasswordInput(e.target.value);
+                          setAuthError(null);
+                        }}
+                        placeholder={authInitialized ? 'Enter Vault password...' : 'Create Vault password...'}
+                        autoFocus
+                        autoComplete={authInitialized ? 'current-password' : 'new-password'}
+                        autoCapitalize="none"
+                        autoCorrect="off"
+                        spellCheck={false}
+                        disabled={isAuthenticating}
+                        className="w-full bg-[#08090f] border border-white/15 focus:border-[#FF5500] rounded-xl pl-4 pr-10 py-3 text-xs text-white placeholder-slate-500 outline-none transition-all font-mono"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setShowPassword(!showPassword)}
+                        className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-white p-1 cursor-pointer"
+                        title={showPassword ? 'Hide password' : 'Show password'}
+                        aria-label={showPassword ? 'Hide password' : 'Show password'}
+                      >
+                        {showPassword ? <EyeOff size={16} /> : <Eye size={16} />}
+                      </button>
+                    </div>
+                  </div>
+
+                  {!authInitialized && (
+                    <div className="space-y-1.5">
+                      <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-300 font-mono">
+                        Confirm Vault Password
+                      </label>
+                      <input
+                        type={showPassword ? 'text' : 'password'}
+                        value={confirmSetupPasswordInput}
+                        onChange={(e) => {
+                          setConfirmSetupPasswordInput(e.target.value);
+                          setAuthError(null);
+                        }}
+                        placeholder="Re-enter Vault password..."
+                        autoComplete="new-password"
+                        autoCapitalize="none"
+                        autoCorrect="off"
+                        spellCheck={false}
+                        disabled={isAuthenticating}
+                        className="w-full bg-[#08090f] border border-white/15 focus:border-[#FF5500] rounded-xl px-4 py-3 text-xs text-white placeholder-slate-500 outline-none transition-all font-mono"
+                      />
+                    </div>
+                  )}
+
+                  <button
+                    type="submit"
+                    disabled={isAuthenticating}
+                    className="w-full py-3 rounded-xl bg-[#FF5500] hover:bg-[#FF4400] text-white text-xs font-mono font-bold uppercase tracking-wider flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50 min-h-[44px] shadow-[0_4px_20px_rgba(255,85,0,0.3)] transition-all"
+                  >
+                    {isAuthenticating ? (
+                      <>
+                        <RefreshCw size={14} className="animate-spin" />
+                        <span>{authInitialized ? 'Verifying...' : 'Setting Up...'}</span>
+                      </>
+                    ) : (
+                      <>
+                        <Unlock size={14} />
+                        <span>{authInitialized ? 'Unlock Vault' : 'Save & Unlock Vault'}</span>
+                      </>
+                    )}
+                  </button>
+
+                  {authInitialized && adminResetAvailable && (
+                    <div className="text-center pt-1">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setShowVaultAdminReset(true);
+                          setResetAdminKeyInput('');
+                          setResetNewPwInput('');
+                          setResetConfirmPwInput('');
+                          setResetError(null);
+                          setAuthError(null);
+                        }}
+                        className="text-[11px] font-mono text-slate-400 hover:text-[#FF5500] underline underline-offset-4 transition-colors cursor-pointer"
+                      >
+                        Forgot password? Reset with Admin Key
+                      </button>
+                    </div>
+                  )}
+                </form>
+              ) : (
+                <form onSubmit={(e) => handleAdminResetPassword('vault', e)} className="space-y-3.5">
+                  {resetError && (
+                    <div className="p-3 rounded-xl bg-rose-500/10 border border-rose-500/30 text-rose-400 text-xs flex items-start gap-2 font-mono">
+                      <AlertCircle size={15} className="shrink-0 mt-0.5" />
+                      <span>{resetError}</span>
+                    </div>
+                  )}
+                  <div className="space-y-1">
+                    <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-300 font-mono">
+                      Admin Key
                     </label>
                     <input
-                      type={showPassword ? 'text' : 'password'}
-                      value={confirmSetupPasswordInput}
+                      type="password"
+                      value={resetAdminKeyInput}
                       onChange={(e) => {
-                        setConfirmSetupPasswordInput(e.target.value);
-                        setAuthError(null);
+                        setResetAdminKeyInput(e.target.value);
+                        setResetError(null);
                       }}
-                      placeholder="Re-enter Vault password..."
-                      autoComplete="new-password"
-                      autoCapitalize="none"
-                      autoCorrect="off"
-                      spellCheck={false}
-                      disabled={isAuthenticating}
-                      className="w-full bg-[#08090f] border border-white/15 focus:border-[#FF5500] rounded-xl px-4 py-3 text-xs text-white placeholder-slate-500 outline-none transition-all font-mono"
+                      placeholder="Enter Admin Key..."
+                      autoComplete="off"
+                      disabled={isResettingPw}
+                      className="w-full bg-[#08090f] border border-white/15 focus:border-[#FF5500] rounded-xl px-4 py-2.5 text-xs text-white placeholder-slate-500 outline-none font-mono"
                     />
                   </div>
-                )}
-
-                <button
-                  type="submit"
-                  disabled={
-                    isAuthenticating ||
-                    !sanitizePasswordInput(passwordInput) ||
-                    (!authInitialized && !sanitizePasswordInput(confirmSetupPasswordInput))
-                  }
-                  className="w-full py-3 rounded-xl bg-[#FF5500] hover:bg-[#FF4400] text-white text-xs font-mono font-bold uppercase tracking-wider flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50 min-h-[44px] shadow-[0_4px_20px_rgba(255,85,0,0.3)] transition-all"
-                >
-                  {isAuthenticating ? (
-                    <>
-                      <RefreshCw size={14} className="animate-spin" />
-                      <span>{authInitialized ? 'Verifying...' : 'Setting Up...'}</span>
-                    </>
-                  ) : (
-                    <>
-                      <Unlock size={14} />
-                      <span>{authInitialized ? 'Unlock Vault' : 'Save & Unlock Vault'}</span>
-                    </>
-                  )}
-                </button>
-              </form>
+                  <div className="space-y-1">
+                    <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-300 font-mono">
+                      New Vault Password (min 8 chars)
+                    </label>
+                    <input
+                      type="password"
+                      value={resetNewPwInput}
+                      onChange={(e) => {
+                        setResetNewPwInput(e.target.value);
+                        setResetError(null);
+                      }}
+                      placeholder="Enter new Vault password..."
+                      autoComplete="new-password"
+                      disabled={isResettingPw}
+                      className="w-full bg-[#08090f] border border-white/15 focus:border-[#FF5500] rounded-xl px-4 py-2.5 text-xs text-white placeholder-slate-500 outline-none font-mono"
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-300 font-mono">
+                      Confirm New Password
+                    </label>
+                    <input
+                      type="password"
+                      value={resetConfirmPwInput}
+                      onChange={(e) => {
+                        setResetConfirmPwInput(e.target.value);
+                        setResetError(null);
+                      }}
+                      placeholder="Re-enter new Vault password..."
+                      autoComplete="new-password"
+                      disabled={isResettingPw}
+                      className="w-full bg-[#08090f] border border-white/15 focus:border-[#FF5500] rounded-xl px-4 py-2.5 text-xs text-white placeholder-slate-500 outline-none font-mono"
+                    />
+                  </div>
+                  <div className="flex items-center gap-2 pt-1">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowVaultAdminReset(false);
+                        setResetError(null);
+                      }}
+                      className="px-4 py-2.5 rounded-xl bg-white/5 hover:bg-white/10 text-slate-300 text-xs font-mono font-bold cursor-pointer"
+                    >
+                      Back
+                    </button>
+                    <button
+                      type="submit"
+                      disabled={isResettingPw}
+                      className="flex-1 py-2.5 rounded-xl bg-[#FF5500] hover:bg-[#FF4400] text-white text-xs font-mono font-bold uppercase tracking-wider flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
+                    >
+                      <KeyRound size={14} />
+                      <span>{isResettingPw ? 'Resetting...' : 'Reset & Unlock Vault'}</span>
+                    </button>
+                  </div>
+                </form>
+              )}
 
               <div className="pt-3 border-t border-white/10 flex items-center justify-between text-[11px] font-mono text-slate-500">
                 <span className="flex items-center gap-1.5">
@@ -3836,85 +4059,183 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
                         </div>
                       )}
 
-                      <form onSubmit={handleUnlockPrivateFolder} className="space-y-4">
-                        <div className="space-y-1.5">
-                          <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-300 font-mono">
-                            {privateAuthInitialized ? 'Private Folder Password' : 'New Private Folder Password (min 8 chars)'}
-                          </label>
-                          <div className="relative">
-                            <input
-                              type={showPrivatePassword ? 'text' : 'password'}
-                              value={privatePasswordInput}
-                              onChange={(e) => {
-                                setPrivatePasswordInput(e.target.value);
-                                setPrivateAuthError(null);
-                              }}
-                              placeholder={privateAuthInitialized ? 'Enter Private Folder password...' : 'Create Private Folder password...'}
-                              autoFocus
-                              autoComplete="off"
-                              autoCapitalize="none"
-                              autoCorrect="off"
-                              spellCheck={false}
-                              disabled={isPrivateAuthenticating}
-                              className="w-full bg-[#08090f] border border-white/15 focus:border-rose-500 rounded-xl pl-4 pr-10 py-3 text-xs text-white placeholder-slate-500 outline-none transition-all font-mono"
-                            />
-                            <button
-                              type="button"
-                              onClick={() => setShowPrivatePassword(!showPrivatePassword)}
-                              className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-white p-1 cursor-pointer"
-                              title={showPrivatePassword ? 'Hide password' : 'Show password'}
-                              aria-label={showPrivatePassword ? 'Hide password' : 'Show password'}
-                            >
-                              {showPrivatePassword ? <EyeOff size={16} /> : <Eye size={16} />}
-                            </button>
-                          </div>
-                        </div>
-
-                        {!privateAuthInitialized && (
+                      {!showPrivateAdminReset ? (
+                        <form onSubmit={handleUnlockPrivateFolder} className="space-y-4">
                           <div className="space-y-1.5">
                             <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-300 font-mono">
-                              Confirm Private Folder Password
+                              {privateAuthInitialized ? 'Private Folder Password' : 'New Private Folder Password (min 8 chars)'}
+                            </label>
+                            <div className="relative">
+                              <input
+                                ref={privatePasswordInputRef}
+                                type={showPrivatePassword ? 'text' : 'password'}
+                                value={privatePasswordInput}
+                                onChange={(e) => {
+                                  setPrivatePasswordInput(e.target.value);
+                                  setPrivateAuthError(null);
+                                }}
+                                placeholder={privateAuthInitialized ? 'Enter Private Folder password...' : 'Create Private Folder password...'}
+                                autoFocus
+                                autoComplete="off"
+                                autoCapitalize="none"
+                                autoCorrect="off"
+                                spellCheck={false}
+                                disabled={isPrivateAuthenticating}
+                                className="w-full bg-[#08090f] border border-white/15 focus:border-rose-500 rounded-xl pl-4 pr-10 py-3 text-xs text-white placeholder-slate-500 outline-none transition-all font-mono"
+                              />
+                              <button
+                                type="button"
+                                onClick={() => setShowPrivatePassword(!showPrivatePassword)}
+                                className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-white p-1 cursor-pointer"
+                                title={showPrivatePassword ? 'Hide password' : 'Show password'}
+                                aria-label={showPrivatePassword ? 'Hide password' : 'Show password'}
+                              >
+                                {showPrivatePassword ? <EyeOff size={16} /> : <Eye size={16} />}
+                              </button>
+                            </div>
+                          </div>
+
+                          {!privateAuthInitialized && (
+                            <div className="space-y-1.5">
+                              <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-300 font-mono">
+                                Confirm Private Folder Password
+                              </label>
+                              <input
+                                type={showPrivatePassword ? 'text' : 'password'}
+                                value={confirmPrivateSetupInput}
+                                onChange={(e) => {
+                                  setConfirmPrivateSetupInput(e.target.value);
+                                  setPrivateAuthError(null);
+                                }}
+                                placeholder="Re-enter Private Folder password..."
+                                autoComplete="new-password"
+                                autoCapitalize="none"
+                                autoCorrect="off"
+                                spellCheck={false}
+                                disabled={isPrivateAuthenticating}
+                                className="w-full bg-[#08090f] border border-white/15 focus:border-rose-500 rounded-xl px-4 py-3 text-xs text-white placeholder-slate-500 outline-none transition-all font-mono"
+                              />
+                            </div>
+                          )}
+
+                          <button
+                            type="submit"
+                            disabled={isPrivateAuthenticating}
+                            className="w-full py-3 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-xs font-mono font-bold uppercase tracking-wider flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50 min-h-[44px] shadow-[0_4px_20px_rgba(244,63,94,0.3)] transition-all"
+                          >
+                            {isPrivateAuthenticating ? (
+                              <>
+                                <RefreshCw size={14} className="animate-spin" />
+                                <span>{privateAuthInitialized ? 'Verifying...' : 'Setting Up...'}</span>
+                              </>
+                            ) : (
+                              <>
+                                <Unlock size={14} />
+                                <span>{privateAuthInitialized ? 'Unlock Private Folder' : 'Save & Unlock Private Folder'}</span>
+                              </>
+                            )}
+                          </button>
+
+                          {privateAuthInitialized && adminResetAvailable && (
+                            <div className="text-center pt-1">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setShowPrivateAdminReset(true);
+                                  setResetAdminKeyInput('');
+                                  setResetNewPwInput('');
+                                  setResetConfirmPwInput('');
+                                  setResetError(null);
+                                  setPrivateAuthError(null);
+                                }}
+                                className="text-[11px] font-mono text-slate-400 hover:text-rose-400 underline underline-offset-4 transition-colors cursor-pointer"
+                              >
+                                Forgot password? Reset with Admin Key
+                              </button>
+                            </div>
+                          )}
+                        </form>
+                      ) : (
+                        <form onSubmit={(e) => handleAdminResetPassword('private', e)} className="space-y-3.5">
+                          {resetError && (
+                            <div className="p-3 rounded-xl bg-rose-500/10 border border-rose-500/30 text-rose-400 text-xs flex items-start gap-2 font-mono">
+                              <AlertCircle size={15} className="shrink-0 mt-0.5" />
+                              <span>{resetError}</span>
+                            </div>
+                          )}
+                          <div className="space-y-1">
+                            <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-300 font-mono">
+                              Admin Key
                             </label>
                             <input
-                              type={showPrivatePassword ? 'text' : 'password'}
-                              value={confirmPrivateSetupInput}
+                              type="password"
+                              value={resetAdminKeyInput}
                               onChange={(e) => {
-                                setConfirmPrivateSetupInput(e.target.value);
-                                setPrivateAuthError(null);
+                                setResetAdminKeyInput(e.target.value);
+                                setResetError(null);
                               }}
-                              placeholder="Re-enter Private Folder password..."
-                              autoComplete="new-password"
-                              autoCapitalize="none"
-                              autoCorrect="off"
-                              spellCheck={false}
-                              disabled={isPrivateAuthenticating}
-                              className="w-full bg-[#08090f] border border-white/15 focus:border-rose-500 rounded-xl px-4 py-3 text-xs text-white placeholder-slate-500 outline-none transition-all font-mono"
+                              placeholder="Enter Admin Key..."
+                              autoComplete="off"
+                              disabled={isResettingPw}
+                              className="w-full bg-[#08090f] border border-white/15 focus:border-rose-500 rounded-xl px-4 py-2.5 text-xs text-white placeholder-slate-500 outline-none font-mono"
                             />
                           </div>
-                        )}
-
-                        <button
-                          type="submit"
-                          disabled={
-                            isPrivateAuthenticating ||
-                            !sanitizePasswordInput(privatePasswordInput) ||
-                            (!privateAuthInitialized && !sanitizePasswordInput(confirmPrivateSetupInput))
-                          }
-                          className="w-full py-3 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-xs font-mono font-bold uppercase tracking-wider flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50 min-h-[44px] shadow-[0_4px_20px_rgba(244,63,94,0.3)] transition-all"
-                        >
-                          {isPrivateAuthenticating ? (
-                            <>
-                              <RefreshCw size={14} className="animate-spin" />
-                              <span>{privateAuthInitialized ? 'Verifying...' : 'Setting Up...'}</span>
-                            </>
-                          ) : (
-                            <>
-                              <Unlock size={14} />
-                              <span>{privateAuthInitialized ? 'Unlock Private Folder' : 'Save & Unlock Private Folder'}</span>
-                            </>
-                          )}
-                        </button>
-                      </form>
+                          <div className="space-y-1">
+                            <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-300 font-mono">
+                              New Private Folder Password (min 8 chars)
+                            </label>
+                            <input
+                              type="password"
+                              value={resetNewPwInput}
+                              onChange={(e) => {
+                                setResetNewPwInput(e.target.value);
+                                setResetError(null);
+                              }}
+                              placeholder="Enter new Private Folder password..."
+                              autoComplete="new-password"
+                              disabled={isResettingPw}
+                              className="w-full bg-[#08090f] border border-white/15 focus:border-rose-500 rounded-xl px-4 py-2.5 text-xs text-white placeholder-slate-500 outline-none font-mono"
+                            />
+                          </div>
+                          <div className="space-y-1">
+                            <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-300 font-mono">
+                              Confirm New Password
+                            </label>
+                            <input
+                              type="password"
+                              value={resetConfirmPwInput}
+                              onChange={(e) => {
+                                setResetConfirmPwInput(e.target.value);
+                                setResetError(null);
+                              }}
+                              placeholder="Re-enter new Private Folder password..."
+                              autoComplete="new-password"
+                              disabled={isResettingPw}
+                              className="w-full bg-[#08090f] border border-white/15 focus:border-rose-500 rounded-xl px-4 py-2.5 text-xs text-white placeholder-slate-500 outline-none font-mono"
+                            />
+                          </div>
+                          <div className="flex items-center gap-2 pt-1">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setShowPrivateAdminReset(false);
+                                setResetError(null);
+                              }}
+                              className="px-4 py-2.5 rounded-xl bg-white/5 hover:bg-white/10 text-slate-300 text-xs font-mono font-bold cursor-pointer"
+                            >
+                              Back
+                            </button>
+                            <button
+                              type="submit"
+                              disabled={isResettingPw}
+                              className="flex-1 py-2.5 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-xs font-mono font-bold uppercase tracking-wider flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
+                            >
+                              <KeyRound size={14} />
+                              <span>{isResettingPw ? 'Resetting...' : 'Reset & Unlock'}</span>
+                            </button>
+                          </div>
+                        </form>
+                      )}
 
                       <div className="pt-3 border-t border-white/10 flex items-center justify-between text-[11px] font-mono text-slate-500">
                         <span className="flex items-center gap-1.5">

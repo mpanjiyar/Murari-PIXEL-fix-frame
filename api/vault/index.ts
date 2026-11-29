@@ -1,4 +1,4 @@
-import { createVaultApp } from "../../src/serverVault";
+import { createVaultApp } from "../../src/serverVault.js";
 
 const vaultApp = createVaultApp();
 

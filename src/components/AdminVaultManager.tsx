@@ -158,6 +158,7 @@ export const AdminVaultManager: React.FC<AdminVaultManagerProps> = ({
   const [vaultToken, setVaultToken] = useState<string | null>(null);
   const vaultTokenRef = useRef<string | null>(null);
   const [vaultUnlockInput, setVaultUnlockInput] = useState('');
+  const vaultUnlockInputRef = useRef<HTMLInputElement | null>(null);
   const [showAdminVaultPassword, setShowAdminVaultPassword] = useState(false);
   const [vaultUnlockError, setVaultUnlockError] = useState<string | null>(null);
   const [isUnlockingVault, setIsUnlockingVault] = useState(false);
@@ -246,7 +247,7 @@ export const AdminVaultManager: React.FC<AdminVaultManagerProps> = ({
         },
         false
       );
-      if (res.status === 401 || res.status === 403) {
+      if (res.status === 401 && data?.code === 'VAULT_AUTH_REQUIRED') {
         handleLockAdminVault('Vault session expired. Please enter the Vault password again.');
         return;
       }
@@ -267,8 +268,12 @@ export const AdminVaultManager: React.FC<AdminVaultManagerProps> = ({
 
   const handleUnlockAdminVault = async (e: React.FormEvent) => {
     e.preventDefault();
-    const cleanedPassword = sanitizeAdminPasswordInput(vaultUnlockInput);
-    if (!cleanedPassword) return;
+    const rawPw = vaultUnlockInput || vaultUnlockInputRef.current?.value || '';
+    const cleanedPassword = sanitizeAdminPasswordInput(rawPw);
+    if (!cleanedPassword) {
+      setVaultUnlockError('Please enter your Vault password.');
+      return;
+    }
     setIsUnlockingVault(true);
     setVaultUnlockError(null);
     try {
@@ -341,7 +346,7 @@ export const AdminVaultManager: React.FC<AdminVaultManagerProps> = ({
           deltaOnly ? Promise.resolve(null) : safeAdminFetch('/api/vault/recovery-info', { headers }, false).catch(() => null)
         ]);
 
-        if (itemsResult && (itemsResult.res.status === 401 || itemsResult.res.status === 403)) {
+        if (itemsResult && itemsResult.res.status === 401 && itemsResult.data?.code === 'VAULT_AUTH_REQUIRED') {
           vaultTokenRef.current = null;
           itemsCountRef.current = 0;
           setVaultToken(null);
@@ -928,6 +933,7 @@ export const AdminVaultManager: React.FC<AdminVaultManagerProps> = ({
         <form onSubmit={handleUnlockAdminVault} className="space-y-3">
           <div className="relative">
             <input
+              ref={vaultUnlockInputRef}
               type={showAdminVaultPassword ? 'text' : 'password'}
               value={vaultUnlockInput}
               onChange={(e) => {
@@ -939,7 +945,6 @@ export const AdminVaultManager: React.FC<AdminVaultManagerProps> = ({
               autoCapitalize="none"
               autoCorrect="off"
               spellCheck={false}
-              required
               className="w-full bg-[#0d0e17] border border-white/15 focus:border-[#FF5500] rounded-xl pl-3.5 pr-10 py-2.5 text-xs text-white outline-none font-mono"
             />
             <button
@@ -953,7 +958,7 @@ export const AdminVaultManager: React.FC<AdminVaultManagerProps> = ({
           </div>
           <button
             type="submit"
-            disabled={isUnlockingVault || !sanitizeAdminPasswordInput(vaultUnlockInput)}
+            disabled={isUnlockingVault}
             className="w-full py-2.5 rounded-xl bg-[#FF5500] hover:bg-[#FF4400] text-white text-xs font-mono font-bold uppercase flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
           >
             <Unlock size={14} />

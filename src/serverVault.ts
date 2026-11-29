@@ -3,7 +3,7 @@ import fs from "fs";
 import path from "path";
 import crypto from "crypto";
 import net from "net";
-import { INITIAL_KNOWLEDGE_DOCS, KNOWLEDGE_BASE_FOLDERS } from "./data/vaultKnowledgeBase";
+import { INITIAL_KNOWLEDGE_DOCS, KNOWLEDGE_BASE_FOLDERS } from "./data/vaultKnowledgeBase.js";
 
 export interface VaultFolder {
   id: string;
@@ -381,6 +381,72 @@ function getConfiguredEnvPrivatePasswords(): string[] {
     }
   }
   return result;
+}
+
+function getConfiguredAdminKey(): string {
+  const raw = process.env.ADMIN_KEY;
+  if (typeof raw !== "string") return "";
+  return normalizePasswordInput(raw);
+}
+
+// Synchronize configured server env password into salted scrypt auth file when not overridden by in-app password change.
+// Ensures cross-environment consistency (dev, shared preview, serverless) without ever writing plaintext passwords.
+function syncConfiguredEnvAuthHashes(): void {
+  try {
+    const primaryVaultEnv = getConfiguredEnvVaultPassword();
+    if (primaryVaultEnv) {
+      const existingVault = loadStoredAuthData();
+      if (!existingVault?.userUpdated) {
+        const matchesExisting =
+          existingVault && verifyPasswordHash(primaryVaultEnv, existingVault.salt, existingVault.hash, existingVault.params);
+        if (!matchesExisting) {
+          const { salt, hash } = hashPassword(primaryVaultEnv);
+          atomicWriteJson(
+            AUTH_FILE,
+            {
+              salt,
+              hash,
+              algorithm: "scrypt",
+              params: SCRYPT_PARAMS,
+              lastUpdated: new Date().toISOString(),
+              userUpdated: false
+            } satisfies VaultAuthData,
+            true
+          );
+        }
+      }
+    }
+  } catch {
+    // Non-fatal on read-only filesystems
+  }
+
+  try {
+    const primaryPrivateEnv = getConfiguredEnvPrivatePassword();
+    if (primaryPrivateEnv) {
+      const existingPriv = loadStoredPrivateFolderAuthData();
+      if (!existingPriv?.userUpdated) {
+        const matchesExisting =
+          existingPriv && verifyPasswordHash(primaryPrivateEnv, existingPriv.salt, existingPriv.hash, existingPriv.params);
+        if (!matchesExisting) {
+          const { salt, hash } = hashPassword(primaryPrivateEnv);
+          atomicWriteJson(
+            PRIVATE_AUTH_FILE,
+            {
+              salt,
+              hash,
+              algorithm: "scrypt",
+              params: SCRYPT_PARAMS,
+              lastUpdated: new Date().toISOString(),
+              userUpdated: false
+            } satisfies VaultAuthData,
+            true
+          );
+        }
+      }
+    }
+  } catch {
+    // Non-fatal on read-only filesystems
+  }
 }
 
 function getConfiguredEnvVaultPassword(): string {
@@ -1419,6 +1485,9 @@ async function validateUrl(url: string): Promise<{ valid: boolean; type: string;
 
 // Register Vault API Routes
 export function registerVaultRoutes(app: express.Application) {
+  // Synchronize configured env secrets into salted scrypt hashes if not user-overridden
+  syncConfiguredEnvAuthHashes();
+
   // Ensure Vault directory, restored documents, and folder metadata are ready on startup
   const bootItems = loadVaultItems();
   loadVaultFolders(bootItems);
@@ -1475,8 +1544,161 @@ export function registerVaultRoutes(app: express.Application) {
     return res.json({
       success: true,
       initialized: isVaultAuthInitialized(),
-      privateInitialized: isPrivateFolderAuthInitialized()
+      privateInitialized: isPrivateFolderAuthInitialized(),
+      adminResetAvailable: Boolean(getConfiguredAdminKey())
     });
+  });
+
+  // 0a. Secure Server-Verified Admin Password Reset (Requires server ADMIN_KEY env secret, preserves all Vault data)
+  app.post("/api/vault/admin-reset-password", async (req, res) => {
+    res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate, private");
+    try {
+      const configuredAdminKey = getConfiguredAdminKey();
+      if (!configuredAdminKey) {
+        return res.status(503).json({
+          success: false,
+          error: "Admin password reset is not enabled on this server."
+        });
+      }
+
+      const rateKey = getAuthRateLimitKey(req, "admin_reset");
+      const now = Date.now();
+      const existingRecord = authRateLimitMap.get(rateKey);
+      const rateLimitRecord =
+        existingRecord && now - existingRecord.lastAttemptAt < RATE_WINDOW_RESET_MS
+          ? existingRecord
+          : undefined;
+
+      let parsedBody = req.body;
+      if (Buffer.isBuffer(parsedBody)) {
+        try {
+          parsedBody = JSON.parse(parsedBody.toString("utf-8"));
+        } catch {
+          parsedBody = {};
+        }
+      } else if (typeof parsedBody === "string") {
+        try {
+          parsedBody = JSON.parse(parsedBody);
+        } catch {
+          parsedBody = {};
+        }
+      }
+
+      const rawAdminKey = typeof parsedBody?.adminKey === "string" ? parsedBody.adminKey : "";
+      const normalizedAdminKey = normalizePasswordInput(rawAdminKey);
+      const target = parsedBody?.target === "private" ? "private" : "vault";
+      const rawNewPassword = typeof parsedBody?.newPassword === "string" ? parsedBody.newPassword : "";
+      const normalizedNewPassword = normalizePasswordInput(rawNewPassword);
+
+      if (!normalizedAdminKey) {
+        return res.status(400).json({ success: false, error: "Admin Key is required." });
+      }
+
+      const adminKeyValid =
+        timingSafeStringEqual(normalizedAdminKey, configuredAdminKey) ||
+        (rawAdminKey !== normalizedAdminKey && timingSafeStringEqual(rawAdminKey, configuredAdminKey));
+
+      if (!adminKeyValid) {
+        const currentAttempts = (rateLimitRecord ? rateLimitRecord.attempts : 0) + 1;
+        authRateLimitMap.set(rateKey, { attempts: currentAttempts, lastAttemptAt: now });
+        const silentDelayMs = computeSilentAuthDelayMs(currentAttempts);
+        if (silentDelayMs > 0) {
+          await new Promise((resolve) => setTimeout(resolve, silentDelayMs));
+        }
+        return res.status(401).json({
+          success: false,
+          code: "INVALID_ADMIN_KEY",
+          error: "Invalid Admin Key. Please check your Admin Key and try again."
+        });
+      }
+
+      if (normalizedNewPassword.length < 8) {
+        return res.status(400).json({
+          success: false,
+          error: "New password must be at least 8 characters long."
+        });
+      }
+
+      authRateLimitMap.delete(rateKey);
+
+      const { salt, hash } = hashPassword(normalizedNewPassword);
+      const updatedAuth: VaultAuthData = {
+        salt,
+        hash,
+        algorithm: "scrypt",
+        params: SCRYPT_PARAMS,
+        lastUpdated: new Date().toISOString(),
+        userUpdated: true
+      };
+
+      if (target === "private") {
+        atomicWriteJson(PRIVATE_AUTH_FILE, updatedAuth, true);
+        for (const [client] of privateSseClients.entries()) {
+          closePrivateSseClient(client, "Private Folder password reset.");
+        }
+        activePrivateTokens.clear();
+        privateStreamTickets.clear();
+
+        const vaultSession = verifyVaultSession(req);
+        if (vaultSession.isAuthorized && vaultSession.jti) {
+          const { privateToken, jti: privateJti, expiresAt } = issuePrivateSessionToken(vaultSession.jti, now);
+          const streamTicket = issuePrivateStreamTicket(vaultSession.jti, privateJti, now);
+          const items = loadPrivateFolderItems();
+          const folders = loadPrivateFolderFolders(items);
+          return res.json({
+            success: true,
+            privateToken,
+            streamTicket,
+            expiresAt,
+            expiresIn: Math.round(TOKEN_TTL_MS / 1000),
+            serverTime: now,
+            items,
+            folders,
+            revision: privateRevision,
+            message: "Private Folder password reset and unlocked securely."
+          });
+        }
+
+        return res.json({
+          success: true,
+          message: "Private Folder password reset securely. You can now unlock with your new password."
+        });
+      }
+
+      // Main Vault password reset
+      atomicWriteJson(AUTH_FILE, updatedAuth, true);
+      for (const [client] of sseClients.entries()) {
+        closeVaultSseClient(client, "Vault password reset.");
+      }
+      for (const [client] of privateSseClients.entries()) {
+        closePrivateSseClient(client, "Vault password reset.");
+      }
+      activeTokens.clear();
+      activePrivateTokens.clear();
+      vaultStreamTickets.clear();
+      privateStreamTickets.clear();
+
+      const { token, jti, expiresAt } = issueVaultSessionToken(now);
+      const streamTicket = issueVaultStreamTicket(jti, now);
+      const items = loadVaultItems();
+      const folders = loadVaultFolders(items);
+
+      return res.json({
+        success: true,
+        token,
+        streamTicket,
+        expiresAt,
+        expiresIn: Math.round(TOKEN_TTL_MS / 1000),
+        serverTime: now,
+        items,
+        folders,
+        revision: vaultRevision,
+        message: "Vault password reset and Vault unlocked securely."
+      });
+    } catch (err) {
+      console.error("[Vault] Admin password reset error:", err);
+      return res.status(500).json({ success: false, error: "Failed to reset password. Please try again." });
+    }
   });
 
   // 0b. One-Time First-Run Vault Password Claim (ONLY permitted when neither env var nor stored hash exists)
