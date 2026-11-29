@@ -42,7 +42,50 @@ interface VaultAuthData {
   userUpdated?: boolean;
 }
 
-const VAULT_DIR = path.resolve(process.cwd(), "vault_data");
+const PRIMARY_VAULT_DIR = path.resolve(process.cwd(), "vault_data");
+const FALLBACK_VAULT_DIR = path.resolve("/tmp", "techvanta_vault_data");
+
+function copyDirRecursiveSync(src: string, dest: string): void {
+  if (!fs.existsSync(src)) return;
+  if (!fs.existsSync(dest)) {
+    fs.mkdirSync(dest, { recursive: true });
+  }
+  for (const entry of fs.readdirSync(src, { withFileTypes: true })) {
+    const srcPath = path.join(src, entry.name);
+    const destPath = path.join(dest, entry.name);
+    if (entry.isDirectory()) {
+      copyDirRecursiveSync(srcPath, destPath);
+    } else if (!fs.existsSync(destPath)) {
+      try {
+        fs.copyFileSync(srcPath, destPath);
+      } catch {
+        // Ignore individual file copy failure
+      }
+    }
+  }
+}
+
+function resolveActiveVaultDir(): string {
+  try {
+    if (!fs.existsSync(PRIMARY_VAULT_DIR)) {
+      fs.mkdirSync(PRIMARY_VAULT_DIR, { recursive: true });
+    }
+    const probeFile = path.join(PRIMARY_VAULT_DIR, `.write_probe_${process.pid}_${crypto.randomBytes(3).toString("hex")}`);
+    fs.writeFileSync(probeFile, "1", "utf-8");
+    fs.unlinkSync(probeFile);
+    return PRIMARY_VAULT_DIR;
+  } catch {
+    // Read-only deployment filesystem (e.g. serverless): seed /tmp from bundled vault_data so all existing files remain visible
+    try {
+      copyDirRecursiveSync(PRIMARY_VAULT_DIR, FALLBACK_VAULT_DIR);
+      return FALLBACK_VAULT_DIR;
+    } catch {
+      return PRIMARY_VAULT_DIR;
+    }
+  }
+}
+
+const VAULT_DIR = resolveActiveVaultDir();
 const FILES_DIR = path.resolve(VAULT_DIR, "files");
 const AUTH_FILE = path.resolve(VAULT_DIR, "vault_auth.json");
 const ITEMS_FILE = path.resolve(VAULT_DIR, "vault_items.json");
@@ -104,31 +147,36 @@ function hydrateTextItemContent(item: VaultItem, resolveFn: (storedFileName: str
   return nextItem;
 }
 
-// Active session tokens with sliding idle expiry: token -> { createdAt, expiresAt }
+// Active session maps keyed by token JTI (with sliding idle expiry & stateless HMAC fallback across instances/restarts)
 const activeTokens = new Map<string, { createdAt: number; expiresAt: number }>();
 const TOKEN_TTL_MS = 5 * 60 * 1000; // 5 minutes idle session timeout
 
-// Independent Private Folder session tokens bound to their parent Vault session token
-const activePrivateTokens = new Map<string, { vaultToken: string; createdAt: number; expiresAt: number }>();
+// Independent Private Folder session maps keyed by private JTI and bound to parent Vault JTI
+const activePrivateTokens = new Map<string, { vaultJti: string; createdAt: number; expiresAt: number }>();
 
-// Short-lived SSE stream tickets (so long-lived Bearer tokens never appear in URLs)
-// Tracks brief usedAt grace window so React StrictMode double-mount does not drop the initial stream
-const vaultStreamTickets = new Map<string, { vaultToken: string; expiresAt: number; usedAt?: number }>();
-const privateStreamTickets = new Map<string, { vaultToken: string; privateToken: string; expiresAt: number; usedAt?: number }>();
+// Explicit logout / lock revocation set: jti -> revokedUntilMs
+const revokedJtis = new Map<string, number>();
+
+// Short-lived SSE stream ticket cache (tracks StrictMode double-mount grace window)
+const vaultStreamTickets = new Map<string, { vaultJti: string; expiresAt: number; usedAt?: number }>();
+const privateStreamTickets = new Map<string, { vaultJti: string; privateJti: string; expiresAt: number; usedAt?: number }>();
+
+// Fallback ephemeral secret only used if neither VAULT_SESSION_SECRET nor auth hashes exist yet
+const EPHEMERAL_FALLBACK_SECRET = crypto.randomBytes(32).toString("hex");
 
 // Monotonic sync revision counters
 let vaultRevision = 1;
 let privateRevision = 1;
 
-// Strictly isolated SSE client maps for real-time synchronization
-const sseClients = new Map<express.Response, { vaultToken: string }>();
-const privateSseClients = new Map<express.Response, { vaultToken: string; privateToken: string }>();
+// Strictly isolated SSE client maps for real-time synchronization (keyed by Response -> session JTIs)
+const sseClients = new Map<express.Response, { vaultJti: string }>();
+const privateSseClients = new Map<express.Response, { vaultJti: string; privateJti: string }>();
 
 // Silent per-client progressive pacing state (slows brute-force silently without visible lockout messages)
 const authRateLimitMap = new Map<string, { attempts: number; lastAttemptAt: number }>();
 const privateAuthRateLimitMap = new Map<string, { attempts: number; lastAttemptAt: number }>();
 const RATE_WINDOW_RESET_MS = 2 * 60 * 1000; // Reset failure counter after 2 minutes of inactivity
-const TICKET_GRACE_WINDOW_MS = 3500; // Brief StrictMode double-mount grace window
+const TICKET_GRACE_WINDOW_MS = 5000; // Brief StrictMode double-mount grace window
 const INVALID_PASSWORD_MESSAGE = "Incorrect Password. Please Try Again.";
 
 function computeSilentAuthDelayMs(failedAttempts: number): number {
@@ -136,11 +184,23 @@ function computeSilentAuthDelayMs(failedAttempts: number): number {
   return Math.min(900, (failedAttempts - 2) * 180);
 }
 
-// Write-through in-memory caches for sub-millisecond reads without blocking disk I/O
+// Write-through in-memory caches with mtime freshness checks so multi-worker updates are never stale
 let cachedVaultItems: VaultItem[] | null = null;
+let cachedVaultItemsMtime = 0;
 let cachedVaultFolders: VaultFolder[] | null = null;
+let cachedVaultFoldersMtime = 0;
 let cachedPrivateItems: VaultItem[] | null = null;
+let cachedPrivateItemsMtime = 0;
 let cachedPrivateFolders: VaultFolder[] | null = null;
+let cachedPrivateFoldersMtime = 0;
+
+function getFileMtimeMs(filePath: string): number {
+  try {
+    return fs.statSync(filePath).mtimeMs;
+  } catch {
+    return 0;
+  }
+}
 
 function getClientIp(req: express.Request): string {
   const xff = req.headers["x-forwarded-for"];
@@ -393,8 +453,220 @@ function normalizePrivateSubFolder(folder?: string): string {
   return trimmed;
 }
 
+// =========================================================================
+// STATELESS HMAC-SHA256 SESSION TOKENS & STREAM TICKETS
+// Works reliably across single-node Express, multi-instance Cloud Run, and serverless
+// =========================================================================
+interface SignedTokenPayload {
+  typ: "v" | "p" | "vt" | "pt";
+  jti: string;
+  vJti?: string;
+  pJti?: string;
+  iat: number;
+  exp: number;
+  pv: string;
+  ppv?: string;
+}
+
+function getVaultPasswordVersion(): string {
+  const auth = loadStoredAuthData();
+  const envPw = getConfiguredEnvVaultPassword();
+  const seed = auth ? `${auth.salt}:${auth.hash}:${auth.lastUpdated}` : envPw ? `env:${envPw}` : "uninit";
+  return crypto.createHash("sha256").update(seed).digest("hex").slice(0, 14);
+}
+
+function getPrivatePasswordVersion(): string {
+  const auth = loadStoredPrivateFolderAuthData();
+  const envPw = getConfiguredEnvPrivatePassword();
+  const seed = auth ? `${auth.salt}:${auth.hash}:${auth.lastUpdated}` : envPw ? `env:${envPw}` : "uninit";
+  return crypto.createHash("sha256").update(seed).digest("hex").slice(0, 14);
+}
+
+function getSessionSigningKey(): Buffer {
+  const envSecret = process.env.VAULT_SESSION_SECRET || process.env.SESSION_SECRET;
+  if (typeof envSecret === "string" && envSecret.trim().length >= 16) {
+    return crypto.createHash("sha256").update(`tv-vault-sign-v1:${envSecret.trim()}`).digest();
+  }
+  const vaultAuth = loadStoredAuthData();
+  const privAuth = loadStoredPrivateFolderAuthData();
+  const material = [
+    vaultAuth ? `${vaultAuth.salt}:${vaultAuth.hash}` : "",
+    privAuth ? `${privAuth.salt}:${privAuth.hash}` : "",
+    process.env.VAULT_PASSWORD || "",
+    process.env.PRIVATE_FOLDER_PASSWORD || ""
+  ]
+    .filter(Boolean)
+    .join("|");
+  return crypto
+    .createHash("sha256")
+    .update(`tv-vault-sign-v1:${material || EPHEMERAL_FALLBACK_SECRET}`)
+    .digest();
+}
+
+function signTokenPayload(payload: SignedTokenPayload): string {
+  const body = Buffer.from(JSON.stringify(payload), "utf-8").toString("base64url");
+  const sig = crypto.createHmac("sha256", getSessionSigningKey()).update(body).digest("base64url");
+  return `tv1.${body}.${sig}`;
+}
+
+function verifySignedTokenPayload(rawToken: string, expectedType: SignedTokenPayload["typ"]): SignedTokenPayload | null {
+  if (!rawToken || typeof rawToken !== "string" || !rawToken.startsWith("tv1.")) return null;
+  const parts = rawToken.split(".");
+  if (parts.length !== 3) return null;
+  const [, body, providedSig] = parts;
+  if (!body || !providedSig) return null;
+  try {
+    const expectedSig = crypto.createHmac("sha256", getSessionSigningKey()).update(body).digest("base64url");
+    const bufA = Buffer.from(providedSig, "utf-8");
+    const bufB = Buffer.from(expectedSig, "utf-8");
+    if (bufA.length !== bufB.length || !crypto.timingSafeEqual(bufA, bufB)) {
+      return null;
+    }
+    const decoded = JSON.parse(Buffer.from(body, "base64url").toString("utf-8")) as SignedTokenPayload;
+    if (!decoded || decoded.typ !== expectedType || typeof decoded.jti !== "string" || typeof decoded.exp !== "number") {
+      return null;
+    }
+    if (decoded.pv !== getVaultPasswordVersion()) {
+      return null;
+    }
+    if ((expectedType === "p" || expectedType === "pt") && decoded.ppv !== getPrivatePasswordVersion()) {
+      return null;
+    }
+    return decoded;
+  } catch {
+    return null;
+  }
+}
+
+function isJtiRevoked(jti: string, now: number): boolean {
+  const until = revokedJtis.get(jti);
+  if (until === undefined) return false;
+  if (now >= until) {
+    revokedJtis.delete(jti);
+    return false;
+  }
+  return true;
+}
+
+function revokeJti(jti: string): void {
+  revokedJtis.set(jti, Date.now() + TOKEN_TTL_MS * 2);
+}
+
+function issueVaultSessionToken(now = Date.now(), existingJti?: string): { token: string; jti: string; expiresAt: number } {
+  const jti = existingJti || crypto.randomBytes(16).toString("hex");
+  const expiresAt = now + TOKEN_TTL_MS;
+  activeTokens.set(jti, { createdAt: now, expiresAt });
+  const token = signTokenPayload({
+    typ: "v",
+    jti,
+    iat: now,
+    exp: expiresAt,
+    pv: getVaultPasswordVersion()
+  });
+  return { token, jti, expiresAt };
+}
+
+function issuePrivateSessionToken(
+  vaultJti: string,
+  now = Date.now(),
+  existingJti?: string
+): { privateToken: string; jti: string; expiresAt: number } {
+  const jti = existingJti || crypto.randomBytes(16).toString("hex");
+  const expiresAt = now + TOKEN_TTL_MS;
+  activePrivateTokens.set(jti, { vaultJti, createdAt: now, expiresAt });
+  const privateToken = signTokenPayload({
+    typ: "p",
+    jti,
+    vJti: vaultJti,
+    iat: now,
+    exp: expiresAt,
+    pv: getVaultPasswordVersion(),
+    ppv: getPrivatePasswordVersion()
+  });
+  return { privateToken, jti, expiresAt };
+}
+
+function issueVaultStreamTicket(vaultJti: string, now = Date.now()): string {
+  const jti = crypto.randomBytes(12).toString("hex");
+  const expiresAt = now + STREAM_TICKET_TTL_MS;
+  vaultStreamTickets.set(jti, { vaultJti, expiresAt });
+  return signTokenPayload({
+    typ: "vt",
+    jti,
+    vJti: vaultJti,
+    iat: now,
+    exp: expiresAt,
+    pv: getVaultPasswordVersion()
+  });
+}
+
+function issuePrivateStreamTicket(vaultJti: string, privateJti: string, now = Date.now()): string {
+  const jti = crypto.randomBytes(12).toString("hex");
+  const expiresAt = now + STREAM_TICKET_TTL_MS;
+  privateStreamTickets.set(jti, { vaultJti, privateJti, expiresAt });
+  return signTokenPayload({
+    typ: "pt",
+    jti,
+    vJti: vaultJti,
+    pJti: privateJti,
+    iat: now,
+    exp: expiresAt,
+    pv: getVaultPasswordVersion(),
+    ppv: getPrivatePasswordVersion()
+  });
+}
+
+function verifyVaultTokenString(rawToken: string, now = Date.now()): { valid: boolean; jti?: string; expiresAt?: number } {
+  if (!rawToken) return { valid: false };
+  const payload = verifySignedTokenPayload(rawToken, "v");
+  if (!payload) return { valid: false };
+  if (isJtiRevoked(payload.jti, now)) return { valid: false };
+
+  const local = activeTokens.get(payload.jti);
+  const effectiveExp = local ? Math.max(local.expiresAt, payload.exp) : payload.exp;
+  if (now >= effectiveExp) {
+    activeTokens.delete(payload.jti);
+    return { valid: false };
+  }
+
+  const nextExp = now + TOKEN_TTL_MS;
+  activeTokens.set(payload.jti, {
+    createdAt: local?.createdAt || payload.iat,
+    expiresAt: nextExp
+  });
+  return { valid: true, jti: payload.jti, expiresAt: nextExp };
+}
+
+function verifyPrivateTokenString(
+  rawPrivateToken: string,
+  expectedVaultJti: string,
+  now = Date.now()
+): { valid: boolean; jti?: string; expiresAt?: number } {
+  if (!rawPrivateToken || !expectedVaultJti) return { valid: false };
+  const payload = verifySignedTokenPayload(rawPrivateToken, "p");
+  if (!payload || payload.vJti !== expectedVaultJti) return { valid: false };
+  if (isJtiRevoked(payload.jti, now) || isJtiRevoked(expectedVaultJti, now)) return { valid: false };
+
+  const local = activePrivateTokens.get(payload.jti);
+  if (local && local.vaultJti !== expectedVaultJti) return { valid: false };
+  const effectiveExp = local ? Math.max(local.expiresAt, payload.exp) : payload.exp;
+  if (now >= effectiveExp) {
+    activePrivateTokens.delete(payload.jti);
+    return { valid: false };
+  }
+
+  const nextExp = now + TOKEN_TTL_MS;
+  activePrivateTokens.set(payload.jti, {
+    vaultJti: expectedVaultJti,
+    createdAt: local?.createdAt || payload.iat,
+    expiresAt: nextExp
+  });
+  return { valid: true, jti: payload.jti, expiresAt: nextExp };
+}
+
 function loadPrivateFolderItems(): VaultItem[] {
-  if (cachedPrivateItems) {
+  const diskMtime = getFileMtimeMs(PRIVATE_ITEMS_FILE);
+  if (cachedPrivateItems && diskMtime === cachedPrivateItemsMtime) {
     return cachedPrivateItems.map((it) => ({ ...it }));
   }
   ensureDirectories();
@@ -411,14 +683,17 @@ function loadPrivateFolderItems(): VaultItem[] {
       atomicWriteJson(PRIVATE_ITEMS_FILE, hydrated, true);
     }
     cachedPrivateItems = hydrated;
+    cachedPrivateItemsMtime = getFileMtimeMs(PRIVATE_ITEMS_FILE);
     return hydrated.map((it) => ({ ...it }));
   }
   cachedPrivateItems = [];
+  cachedPrivateItemsMtime = diskMtime;
   return [];
 }
 
 function loadPrivateFolderFolders(existingItems?: VaultItem[]): VaultFolder[] {
-  if (cachedPrivateFolders && !existingItems) {
+  const diskMtime = getFileMtimeMs(PRIVATE_FOLDERS_FILE);
+  if (cachedPrivateFolders && !existingItems && diskMtime === cachedPrivateFoldersMtime) {
     return cachedPrivateFolders.map((f) => ({ ...f }));
   }
   ensureDirectories();
@@ -463,12 +738,14 @@ function loadPrivateFolderFolders(existingItems?: VaultItem[]): VaultFolder[] {
     atomicWriteJson(PRIVATE_FOLDERS_FILE, folders, true);
   }
   cachedPrivateFolders = folders.map((f) => ({ ...f }));
+  cachedPrivateFoldersMtime = getFileMtimeMs(PRIVATE_FOLDERS_FILE);
   return cachedPrivateFolders.map((f) => ({ ...f }));
 }
 
 function savePrivateFolderFolders(folders: VaultFolder[]): number {
   atomicWriteJson(PRIVATE_FOLDERS_FILE, folders, true);
   cachedPrivateFolders = folders.map((f) => ({ ...f }));
+  cachedPrivateFoldersMtime = getFileMtimeMs(PRIVATE_FOLDERS_FILE);
   privateRevision += 1;
   broadcastPrivateEvent("private:folders_sync", {
     revision: privateRevision,
@@ -484,6 +761,7 @@ function savePrivateFolderItems(
 ): number {
   atomicWriteJson(PRIVATE_ITEMS_FILE, items, true);
   cachedPrivateItems = items.map((it) => ({ ...it }));
+  cachedPrivateItemsMtime = getFileMtimeMs(PRIVATE_ITEMS_FILE);
   privateRevision += 1;
   const timestamp = Date.now();
 
@@ -531,10 +809,20 @@ function flushSseResponse(client: express.Response): void {
 
 function broadcastPrivateEvent(eventType: string, data: unknown) {
   const payload = `event: ${eventType}\ndata: ${JSON.stringify(data)}\n\n`;
+  const now = Date.now();
   for (const [client, meta] of privateSseClients.entries()) {
     // Only push to clients whose Private & Vault sessions are still valid
-    const privSess = activePrivateTokens.get(meta.privateToken);
-    if (!privSess || privSess.vaultToken !== meta.vaultToken || !activeTokens.has(meta.vaultToken)) {
+    const privSess = activePrivateTokens.get(meta.privateJti);
+    const vaultSess = activeTokens.get(meta.vaultJti);
+    if (
+      !privSess ||
+      privSess.vaultJti !== meta.vaultJti ||
+      !vaultSess ||
+      now >= privSess.expiresAt ||
+      now >= vaultSess.expiresAt ||
+      isJtiRevoked(meta.privateJti, now) ||
+      isJtiRevoked(meta.vaultJti, now)
+    ) {
       closePrivateSseClient(client, "Private session expired");
       continue;
     }
@@ -567,32 +855,33 @@ function closeVaultSseClient(client: express.Response, reason: string) {
   sseClients.delete(client);
 }
 
-function closePrivateStreamsForToken(privateToken: string, reason: string): void {
+function closePrivateStreamsForJti(privateJti: string, reason: string): void {
   for (const [client, meta] of privateSseClients.entries()) {
-    if (meta.privateToken === privateToken) {
+    if (meta.privateJti === privateJti) {
       closePrivateSseClient(client, reason);
     }
   }
 }
 
-function closeAllStreamsForVaultToken(vaultToken: string, reason: string): void {
+function closeAllStreamsForVaultJti(vaultJti: string, reason: string): void {
   for (const [client, meta] of sseClients.entries()) {
-    if (meta.vaultToken === vaultToken) {
+    if (meta.vaultJti === vaultJti) {
       closeVaultSseClient(client, reason);
     }
   }
   for (const [client, meta] of privateSseClients.entries()) {
-    if (meta.vaultToken === vaultToken) {
+    if (meta.vaultJti === vaultJti) {
       closePrivateSseClient(client, reason);
     }
   }
 }
 
-function revokePrivateTokensForVaultSession(vaultToken: string, reason = "Vault session locked"): void {
-  for (const [privTok, meta] of activePrivateTokens.entries()) {
-    if (meta.vaultToken === vaultToken) {
-      activePrivateTokens.delete(privTok);
-      closePrivateStreamsForToken(privTok, reason);
+function revokePrivateTokensForVaultSession(vaultJti: string, reason = "Vault session locked"): void {
+  for (const [privJti, meta] of activePrivateTokens.entries()) {
+    if (meta.vaultJti === vaultJti) {
+      activePrivateTokens.delete(privJti);
+      revokeJti(privJti);
+      closePrivateStreamsForJti(privJti, reason);
     }
   }
 }
@@ -602,11 +891,11 @@ const requirePrivateFolderAuth: express.RequestHandler = (req, res, next) => {
   res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate, private");
   res.setHeader("Pragma", "no-cache");
 
-  const vaultSession = (req as any).vaultSession as { isAuthorized: boolean; token?: string } | undefined;
+  const vaultSession = (req as any).vaultSession as { isAuthorized: boolean; token?: string; jti?: string } | undefined;
   const privateTokenHeader = req.headers["x-private-folder-token"];
   const privateToken = typeof privateTokenHeader === "string" ? privateTokenHeader.trim() : "";
 
-  if (!vaultSession?.isAuthorized || !vaultSession.token || !privateToken || !activePrivateTokens.has(privateToken)) {
+  if (!vaultSession?.isAuthorized || !vaultSession.jti || !privateToken) {
     return res.status(401).json({
       success: false,
       code: "PRIVATE_FOLDER_LOCKED",
@@ -614,10 +903,8 @@ const requirePrivateFolderAuth: express.RequestHandler = (req, res, next) => {
     });
   }
 
-  const privSession = activePrivateTokens.get(privateToken)!;
-  const now = Date.now();
-  if (now >= privSession.expiresAt || privSession.vaultToken !== vaultSession.token) {
-    activePrivateTokens.delete(privateToken);
+  const verified = verifyPrivateTokenString(privateToken, vaultSession.jti, Date.now());
+  if (!verified.valid || !verified.jti) {
     return res.status(401).json({
       success: false,
       code: "PRIVATE_FOLDER_LOCKED",
@@ -625,10 +912,8 @@ const requirePrivateFolderAuth: express.RequestHandler = (req, res, next) => {
     });
   }
 
-  // Sliding idle refresh synced with Vault session TTL
-  privSession.expiresAt = now + TOKEN_TTL_MS;
-  activePrivateTokens.set(privateToken, privSession);
   (req as any).privateFolderToken = privateToken;
+  (req as any).privateFolderJti = verified.jti;
   return next();
 };
 
@@ -722,7 +1007,8 @@ function getDefaultFolderForItem(item: VaultItem): string {
 }
 
 function loadVaultItems(): VaultItem[] {
-  if (cachedVaultItems) {
+  const diskMtime = getFileMtimeMs(ITEMS_FILE);
+  if (cachedVaultItems && diskMtime === cachedVaultItemsMtime) {
     return cachedVaultItems.map((it) => ({ ...it }));
   }
   ensureDirectories();
@@ -791,11 +1077,13 @@ function loadVaultItems(): VaultItem[] {
   }
 
   cachedVaultItems = items.map((it) => ({ ...it }));
+  cachedVaultItemsMtime = getFileMtimeMs(ITEMS_FILE);
   return cachedVaultItems.map((it) => ({ ...it }));
 }
 
 function loadVaultFolders(existingItems?: VaultItem[]): VaultFolder[] {
-  if (cachedVaultFolders && !existingItems) {
+  const diskMtime = getFileMtimeMs(FOLDERS_FILE);
+  if (cachedVaultFolders && !existingItems && diskMtime === cachedVaultFoldersMtime) {
     return cachedVaultFolders.map((f) => ({ ...f }));
   }
   ensureDirectories();
@@ -843,12 +1131,14 @@ function loadVaultFolders(existingItems?: VaultItem[]): VaultFolder[] {
     atomicWriteJson(FOLDERS_FILE, folders, true);
   }
   cachedVaultFolders = folders.map((f) => ({ ...f }));
+  cachedVaultFoldersMtime = getFileMtimeMs(FOLDERS_FILE);
   return cachedVaultFolders.map((f) => ({ ...f }));
 }
 
 function saveVaultFolders(folders: VaultFolder[]): number {
   atomicWriteJson(FOLDERS_FILE, folders, true);
   cachedVaultFolders = folders.map((f) => ({ ...f }));
+  cachedVaultFoldersMtime = getFileMtimeMs(FOLDERS_FILE);
   vaultRevision += 1;
   const timestamp = Date.now();
   broadcastVaultEvent("vault:folders_sync", {
@@ -869,6 +1159,7 @@ function saveVaultItems(
 ): number {
   atomicWriteJson(ITEMS_FILE, items, true);
   cachedVaultItems = items.map((it) => ({ ...it }));
+  cachedVaultItemsMtime = getFileMtimeMs(ITEMS_FILE);
   vaultRevision += 1;
   const timestamp = Date.now();
 
@@ -904,8 +1195,10 @@ function saveVaultItems(
 // Broadcast event strictly to authenticated Main Vault SSE subscribers
 function broadcastVaultEvent(eventType: string, data: unknown) {
   const payload = `event: ${eventType}\ndata: ${JSON.stringify(data)}\n\n`;
+  const now = Date.now();
   for (const [client, meta] of sseClients.entries()) {
-    if (!activeTokens.has(meta.vaultToken)) {
+    const sess = activeTokens.get(meta.vaultJti);
+    if (!sess || now >= sess.expiresAt || isJtiRevoked(meta.vaultJti, now)) {
       closeVaultSseClient(client, "Session expired");
       continue;
     }
@@ -930,32 +1223,27 @@ function extractSessionToken(req: express.Request): string {
   return "";
 }
 
-// Strict Session Verification — ONLY cryptographically random tokens issued after password auth
+// Strict Session Verification — HMAC-SHA256 signed tokens issued strictly after password auth
 export function verifyVaultSession(req: express.Request): {
   isAuthorized: boolean;
   token?: string;
+  jti?: string;
+  expiresAt?: number;
   expiresIn?: number;
 } {
   const token = extractSessionToken(req);
-  if (!token || !activeTokens.has(token)) {
-    return { isAuthorized: false };
-  }
-
-  const session = activeTokens.get(token)!;
   const now = Date.now();
-  if (now >= session.expiresAt) {
-    activeTokens.delete(token);
+  const verified = verifyVaultTokenString(token, now);
+  if (!verified.valid || !verified.jti || !verified.expiresAt) {
     return { isAuthorized: false };
   }
-
-  // Sliding idle session refresh
-  session.expiresAt = now + TOKEN_TTL_MS;
-  activeTokens.set(token, session);
 
   return {
     isAuthorized: true,
     token,
-    expiresIn: Math.round((session.expiresAt - now) / 1000)
+    jti: verified.jti,
+    expiresAt: verified.expiresAt,
+    expiresIn: Math.max(0, Math.round((verified.expiresAt - now) / 1000))
   };
 }
 
@@ -1072,27 +1360,32 @@ export function registerVaultRoutes(app: express.Application) {
   // Periodic server-side expiry sweep (every 15s) to enforce idle lock & close stale SSE streams
   const expirySweep = setInterval(() => {
     const now = Date.now();
-    for (const [tok, sess] of activeTokens.entries()) {
+    for (const [jti, sess] of activeTokens.entries()) {
       if (now >= sess.expiresAt) {
-        activeTokens.delete(tok);
-        revokePrivateTokensForVaultSession(tok, "Vault session timed out due to inactivity.");
-        closeAllStreamsForVaultToken(tok, "Vault session timed out due to inactivity.");
+        activeTokens.delete(jti);
+        revokePrivateTokensForVaultSession(jti, "Vault session timed out due to inactivity.");
+        closeAllStreamsForVaultJti(jti, "Vault session timed out due to inactivity.");
       }
     }
-    for (const [privTok, privSess] of activePrivateTokens.entries()) {
-      if (now >= privSess.expiresAt || !activeTokens.has(privSess.vaultToken)) {
-        activePrivateTokens.delete(privTok);
-        closePrivateStreamsForToken(privTok, "Private Folder session timed out due to inactivity.");
+    for (const [privJti, privSess] of activePrivateTokens.entries()) {
+      if (now >= privSess.expiresAt || !activeTokens.has(privSess.vaultJti)) {
+        activePrivateTokens.delete(privJti);
+        closePrivateStreamsForJti(privJti, "Private Folder session timed out due to inactivity.");
       }
     }
-    for (const [ticket, meta] of vaultStreamTickets.entries()) {
-      if (now >= meta.expiresAt || !activeTokens.has(meta.vaultToken)) {
-        vaultStreamTickets.delete(ticket);
+    for (const [ticketJti, meta] of vaultStreamTickets.entries()) {
+      if (now >= meta.expiresAt || isJtiRevoked(meta.vaultJti, now)) {
+        vaultStreamTickets.delete(ticketJti);
       }
     }
-    for (const [ticket, meta] of privateStreamTickets.entries()) {
-      if (now >= meta.expiresAt || !activeTokens.has(meta.vaultToken) || !activePrivateTokens.has(meta.privateToken)) {
-        privateStreamTickets.delete(ticket);
+    for (const [ticketJti, meta] of privateStreamTickets.entries()) {
+      if (now >= meta.expiresAt || isJtiRevoked(meta.vaultJti, now) || isJtiRevoked(meta.privateJti, now)) {
+        privateStreamTickets.delete(ticketJti);
+      }
+    }
+    for (const [jti, until] of revokedJtis.entries()) {
+      if (now >= until) {
+        revokedJtis.delete(jti);
       }
     }
     for (const [key, rec] of authRateLimitMap.entries()) {
@@ -1151,15 +1444,8 @@ export function registerVaultRoutes(app: express.Application) {
       atomicWriteJson(AUTH_FILE, authData, true);
 
       const now = Date.now();
-      const token = crypto.randomBytes(32).toString("hex");
-      const expiresAt = now + TOKEN_TTL_MS;
-      activeTokens.set(token, { createdAt: now, expiresAt });
-
-      const streamTicket = crypto.randomBytes(24).toString("hex");
-      vaultStreamTickets.set(streamTicket, {
-        vaultToken: token,
-        expiresAt: now + STREAM_TICKET_TTL_MS
-      });
+      const { token, jti, expiresAt } = issueVaultSessionToken(now);
+      const streamTicket = issueVaultStreamTicket(jti, now);
 
       const items = loadVaultItems();
       const folders = loadVaultFolders(items);
@@ -1240,27 +1526,17 @@ export function registerVaultRoutes(app: express.Application) {
       authRateLimitMap.delete(rateKey);
 
       // Clean expired tokens periodically
-      for (const [tok, sess] of activeTokens.entries()) {
+      for (const [jti, sess] of activeTokens.entries()) {
         if (now >= sess.expiresAt) {
-          activeTokens.delete(tok);
-          revokePrivateTokensForVaultSession(tok);
-          closeAllStreamsForVaultToken(tok, "Session expired");
+          activeTokens.delete(jti);
+          revokePrivateTokensForVaultSession(jti);
+          closeAllStreamsForVaultJti(jti, "Session expired");
         }
       }
 
-      // Generate cryptographically secure 256-bit session token + single-use SSE stream ticket
-      const token = crypto.randomBytes(32).toString("hex");
-      const expiresAt = now + TOKEN_TTL_MS;
-      activeTokens.set(token, {
-        createdAt: now,
-        expiresAt
-      });
-
-      const streamTicket = crypto.randomBytes(24).toString("hex");
-      vaultStreamTickets.set(streamTicket, {
-        vaultToken: token,
-        expiresAt: now + STREAM_TICKET_TTL_MS
-      });
+      // Generate HMAC-SHA256 signed session token + signed SSE stream ticket
+      const { token, jti, expiresAt } = issueVaultSessionToken(now);
+      const streamTicket = issueVaultStreamTicket(jti, now);
 
       // Return cached items & folders immediately for zero-latency unlock UX
       const items = loadVaultItems();
@@ -1310,32 +1586,38 @@ export function registerVaultRoutes(app: express.Application) {
   // 1d. Synchronized Session Keepalive Ping (keeps Main Vault & optional Private Vault TTLs synced with client clock)
   app.post("/api/vault/session/ping", requireVaultAuth, (req, res) => {
     const now = Date.now();
-    const vaultToken = (req as any).vaultSession.token as string;
-    const vaultSess = activeTokens.get(vaultToken);
-    const expiresAt = vaultSess ? vaultSess.expiresAt : now + TOKEN_TTL_MS;
+    const vaultJti = (req as any).vaultSession.jti as string;
+    const refreshedVault = issueVaultSessionToken(now, vaultJti);
+    const expiresAt = refreshedVault.expiresAt;
 
     let privateActive = false;
     let privateExpiresAt: number | null = null;
     let privateExpiresIn = 0;
+    let refreshedPrivateToken: string | undefined;
 
     const privHeader = req.headers["x-private-folder-token"];
     const privTok = typeof privHeader === "string" ? privHeader.trim() : "";
-    if (privTok && activePrivateTokens.has(privTok)) {
-      const privSess = activePrivateTokens.get(privTok)!;
-      if (privSess.vaultToken === vaultToken && now < privSess.expiresAt) {
-        privSess.expiresAt = now + TOKEN_TTL_MS;
-        activePrivateTokens.set(privTok, privSess);
+    if (privTok) {
+      const privVerified = verifyPrivateTokenString(privTok, vaultJti, now);
+      if (privVerified.valid && privVerified.jti) {
+        const refreshedPriv = issuePrivateSessionToken(vaultJti, now, privVerified.jti);
         privateActive = true;
-        privateExpiresAt = privSess.expiresAt;
-        privateExpiresIn = Math.max(0, Math.round((privSess.expiresAt - now) / 1000));
+        privateExpiresAt = refreshedPriv.expiresAt;
+        privateExpiresIn = Math.max(0, Math.round((refreshedPriv.expiresAt - now) / 1000));
+        refreshedPrivateToken = refreshedPriv.privateToken;
       } else {
-        activePrivateTokens.delete(privTok);
-        closePrivateStreamsForToken(privTok, "Private Folder session expired.");
+        const decoded = verifySignedTokenPayload(privTok, "p");
+        if (decoded?.jti) {
+          activePrivateTokens.delete(decoded.jti);
+          closePrivateStreamsForJti(decoded.jti, "Private Folder session expired.");
+        }
       }
     }
 
     return res.json({
       success: true,
+      token: refreshedVault.token,
+      ...(refreshedPrivateToken ? { privateToken: refreshedPrivateToken } : {}),
       serverTime: now,
       expiresAt,
       expiresIn: Math.max(0, Math.round((expiresAt - now) / 1000)),
@@ -1355,9 +1637,12 @@ export function registerVaultRoutes(app: express.Application) {
       token = req.body.token.trim();
     }
     if (token) {
-      activeTokens.delete(token);
-      revokePrivateTokensForVaultSession(token, "Vault locked.");
-      closeAllStreamsForVaultToken(token, "Vault locked.");
+      const payload = verifySignedTokenPayload(token, "v");
+      const jti = payload?.jti || token;
+      activeTokens.delete(jti);
+      revokeJti(jti);
+      revokePrivateTokensForVaultSession(jti, "Vault locked.");
+      closeAllStreamsForVaultJti(jti, "Vault locked.");
     }
     return res.json({ success: true, message: "Vault locked and session invalidated." });
   };
@@ -1450,15 +1735,11 @@ export function registerVaultRoutes(app: express.Application) {
     }
   });
 
-  // 4a. Single-Use SSE Stream Ticket for Main Vault (prevents putting long-lived Bearer tokens in URLs)
+  // 4a. Signed Short-Lived SSE Stream Ticket for Main Vault (prevents putting long-lived Bearer tokens in URLs)
   app.post("/api/vault/stream-ticket", requireVaultAuth, (req, res) => {
-    const vaultToken = (req as any).vaultSession.token as string;
-    const ticket = crypto.randomBytes(24).toString("hex");
+    const vaultJti = (req as any).vaultSession.jti as string;
     const now = Date.now();
-    vaultStreamTickets.set(ticket, {
-      vaultToken,
-      expiresAt: now + STREAM_TICKET_TTL_MS
-    });
+    const ticket = issueVaultStreamTicket(vaultJti, now);
     return res.json({
       success: true,
       ticket,
@@ -1466,84 +1747,84 @@ export function registerVaultRoutes(app: express.Application) {
     });
   });
 
-  // 4b. Real-Time Sync Event Stream for Main Vault (Single-Use Ticket or Auth Header)
+  // 4b. Real-Time Sync Event Stream for Main Vault (Signed Ticket or Auth Header)
   app.get("/api/vault/events", (req, res) => {
     res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate, private");
-    let vaultToken = "";
+    let vaultJti = "";
+    let sessionExpiresAt = 0;
     const now = Date.now();
 
     if (typeof req.query.ticket === "string" && req.query.ticket.trim()) {
       const ticket = req.query.ticket.trim();
-      const ticketMeta = vaultStreamTickets.get(ticket);
-      if (ticketMeta) {
-        const withinGrace = !ticketMeta.usedAt || now - ticketMeta.usedAt <= TICKET_GRACE_WINDOW_MS;
-        if (now < ticketMeta.expiresAt && withinGrace && activeTokens.has(ticketMeta.vaultToken)) {
-          const sess = activeTokens.get(ticketMeta.vaultToken)!;
-          if (now < sess.expiresAt) {
-            vaultToken = ticketMeta.vaultToken;
-            if (!ticketMeta.usedAt) {
-              ticketMeta.usedAt = now;
-              ticketMeta.expiresAt = Math.min(ticketMeta.expiresAt, now + TICKET_GRACE_WINDOW_MS);
-              vaultStreamTickets.set(ticket, ticketMeta);
-            } else {
-              vaultStreamTickets.delete(ticket);
+      const payload = verifySignedTokenPayload(ticket, "vt");
+      if (payload && payload.vJti && now < payload.exp && !isJtiRevoked(payload.vJti, now)) {
+        const localMeta = vaultStreamTickets.get(payload.jti);
+        const withinGrace = !localMeta?.usedAt || now - localMeta.usedAt <= TICKET_GRACE_WINDOW_MS;
+        if (withinGrace) {
+          const existingSess = activeTokens.get(payload.vJti);
+          if (!existingSess || now < existingSess.expiresAt) {
+            vaultJti = payload.vJti;
+            sessionExpiresAt = existingSess ? existingSess.expiresAt : now + TOKEN_TTL_MS;
+            if (!existingSess) {
+              activeTokens.set(vaultJti, { createdAt: payload.iat, expiresAt: sessionExpiresAt });
             }
-          } else {
-            vaultStreamTickets.delete(ticket);
+            if (!localMeta?.usedAt) {
+              vaultStreamTickets.set(payload.jti, {
+                vaultJti,
+                expiresAt: Math.min(payload.exp, now + TICKET_GRACE_WINDOW_MS),
+                usedAt: now
+              });
+            } else {
+              vaultStreamTickets.delete(payload.jti);
+            }
           }
-        } else {
-          vaultStreamTickets.delete(ticket);
         }
       }
     } else {
       const session = verifyVaultSession(req);
-      if (session.isAuthorized && session.token) {
-        vaultToken = session.token;
+      if (session.isAuthorized && session.jti && session.expiresAt) {
+        vaultJti = session.jti;
+        sessionExpiresAt = session.expiresAt;
       }
     }
 
-    if (!vaultToken) {
+    if (!vaultJti || now >= sessionExpiresAt) {
       return res.status(401).json({
         success: false,
         error: "Valid Vault session or stream ticket required."
       });
     }
 
-    const sess = activeTokens.get(vaultToken);
-    if (!sess || now >= sess.expiresAt) {
-      return res.status(401).json({
-        success: false,
-        error: "Vault session expired."
-      });
-    }
-
-    res.setHeader("Content-Type", "text/event-stream");
+    res.setHeader("Content-Type", "text/event-stream; charset=utf-8");
     res.setHeader("Cache-Control", "no-cache, no-transform");
     res.setHeader("Connection", "keep-alive");
     res.setHeader("X-Accel-Buffering", "no");
+    res.setHeader("Content-Encoding", "identity");
     res.flushHeaders?.();
 
-    sseClients.set(res, { vaultToken });
+    sseClients.set(res, { vaultJti });
+    res.write("retry: 3000\n\n");
     res.write(
       `event: connected\ndata: ${JSON.stringify({
         status: "connected",
         revision: vaultRevision,
-        expiresAt: sess.expiresAt,
-        expiresIn: Math.max(0, Math.round((sess.expiresAt - now) / 1000)),
+        expiresAt: sessionExpiresAt,
+        expiresIn: Math.max(0, Math.round((sessionExpiresAt - now) / 1000)),
         timestamp: now
       })}\n\n`
     );
     flushSseResponse(res);
 
     const keepAlive = setInterval(() => {
-      const currentSess = activeTokens.get(vaultToken);
-      if (!currentSess || Date.now() >= currentSess.expiresAt) {
+      const currentSess = activeTokens.get(vaultJti);
+      const ts = Date.now();
+      if (!currentSess || ts >= currentSess.expiresAt || isJtiRevoked(vaultJti, ts)) {
         clearInterval(keepAlive);
         closeVaultSseClient(res, "Vault session expired.");
         return;
       }
       try {
-        res.write(`:keepalive ${Date.now()}\n\n`);
+        res.write(`:keepalive ${ts}\n\n`);
         flushSseResponse(res);
       } catch {
         clearInterval(keepAlive);
@@ -2070,18 +2351,10 @@ export function registerVaultRoutes(app: express.Application) {
       };
       atomicWriteJson(PRIVATE_AUTH_FILE, authData, true);
 
-      const vaultToken = (req as any).vaultSession.token as string;
+      const vaultJti = (req as any).vaultSession.jti as string;
       const now = Date.now();
-      const privateToken = crypto.randomBytes(32).toString("hex");
-      const expiresAt = now + TOKEN_TTL_MS;
-      activePrivateTokens.set(privateToken, { vaultToken, createdAt: now, expiresAt });
-
-      const streamTicket = crypto.randomBytes(24).toString("hex");
-      privateStreamTickets.set(streamTicket, {
-        vaultToken,
-        privateToken,
-        expiresAt: now + STREAM_TICKET_TTL_MS
-      });
+      const { privateToken, jti: privateJti, expiresAt } = issuePrivateSessionToken(vaultJti, now);
+      const streamTicket = issuePrivateStreamTicket(vaultJti, privateJti, now);
 
       const items = loadPrivateFolderItems();
       const folders = loadPrivateFolderFolders(items);
@@ -2116,8 +2389,8 @@ export function registerVaultRoutes(app: express.Application) {
         });
       }
 
-      const vaultToken = (req as any).vaultSession.token as string;
-      const rateKey = getAuthRateLimitKey(req, `private:${vaultToken.slice(0, 12)}`);
+      const vaultJti = (req as any).vaultSession.jti as string;
+      const rateKey = getAuthRateLimitKey(req, `private:${vaultJti.slice(0, 12)}`);
       const now = Date.now();
       const existingRecord = privateAuthRateLimitMap.get(rateKey);
       const rateRecord =
@@ -2161,27 +2434,15 @@ export function registerVaultRoutes(app: express.Application) {
       privateAuthRateLimitMap.delete(rateKey);
 
       // Clean expired private tokens
-      for (const [tok, sess] of activePrivateTokens.entries()) {
-        if (now >= sess.expiresAt || !activeTokens.has(sess.vaultToken)) {
-          activePrivateTokens.delete(tok);
-          closePrivateStreamsForToken(tok, "Private session expired");
+      for (const [privJti, sess] of activePrivateTokens.entries()) {
+        if (now >= sess.expiresAt || !activeTokens.has(sess.vaultJti)) {
+          activePrivateTokens.delete(privJti);
+          closePrivateStreamsForJti(privJti, "Private session expired");
         }
       }
 
-      const privateToken = crypto.randomBytes(32).toString("hex");
-      const expiresAt = now + TOKEN_TTL_MS;
-      activePrivateTokens.set(privateToken, {
-        vaultToken,
-        createdAt: now,
-        expiresAt
-      });
-
-      const streamTicket = crypto.randomBytes(24).toString("hex");
-      privateStreamTickets.set(streamTicket, {
-        vaultToken,
-        privateToken,
-        expiresAt: now + STREAM_TICKET_TTL_MS
-      });
+      const { privateToken, jti: privateJti, expiresAt } = issuePrivateSessionToken(vaultJti, now);
+      const streamTicket = issuePrivateStreamTicket(vaultJti, privateJti, now);
 
       const items = loadPrivateFolderItems();
       const folders = loadPrivateFolderFolders(items);
@@ -2210,23 +2471,21 @@ export function registerVaultRoutes(app: express.Application) {
     const bodyTok = req.body?.privateToken;
     const tok = typeof headerTok === "string" ? headerTok.trim() : typeof bodyTok === "string" ? bodyTok.trim() : "";
     if (tok) {
-      activePrivateTokens.delete(tok);
-      closePrivateStreamsForToken(tok, "Private Folder locked.");
+      const payload = verifySignedTokenPayload(tok, "p");
+      const privJti = payload?.jti || tok;
+      activePrivateTokens.delete(privJti);
+      revokeJti(privJti);
+      closePrivateStreamsForJti(privJti, "Private Folder locked.");
     }
     return res.json({ success: true, message: "Private Folder locked." });
   });
 
-  // PF-2b. Single-Use SSE Stream Ticket for Private Folder (Dual-Layer Protected)
+  // PF-2b. Signed Short-Lived SSE Stream Ticket for Private Folder (Dual-Layer Protected)
   app.post("/api/vault/private-folder/stream-ticket", requireVaultAuth, requirePrivateFolderAuth, (req, res) => {
-    const vaultToken = (req as any).vaultSession.token as string;
-    const privateToken = (req as any).privateFolderToken as string;
-    const ticket = crypto.randomBytes(24).toString("hex");
+    const vaultJti = (req as any).vaultSession.jti as string;
+    const privateJti = (req as any).privateFolderJti as string;
     const now = Date.now();
-    privateStreamTickets.set(ticket, {
-      vaultToken,
-      privateToken,
-      expiresAt: now + STREAM_TICKET_TTL_MS
-    });
+    const ticket = issuePrivateStreamTicket(vaultJti, privateJti, now);
     return res.json({
       success: true,
       ticket,
@@ -2234,41 +2493,43 @@ export function registerVaultRoutes(app: express.Application) {
     });
   });
 
-  // PF-2c. Isolated Real-Time Event Stream for Private Folder (Short-Lived Ticket with StrictMode Grace)
+  // PF-2c. Isolated Real-Time Event Stream for Private Folder (Signed Ticket with StrictMode Grace)
   app.get("/api/vault/private-folder/events", (req, res) => {
     res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate, private");
     const now = Date.now();
     const ticket = typeof req.query.ticket === "string" ? req.query.ticket.trim() : "";
-    const ticketMeta = ticket ? privateStreamTickets.get(ticket) : undefined;
+    const payload = ticket ? verifySignedTokenPayload(ticket, "pt") : null;
 
-    if (!ticketMeta) {
-      return res.status(401).json({
-        success: false,
-        code: "PRIVATE_FOLDER_LOCKED",
-        error: "Valid Private Folder stream ticket required."
-      });
-    }
-
-    const withinGrace = !ticketMeta.usedAt || now - ticketMeta.usedAt <= TICKET_GRACE_WINDOW_MS;
-    if (now >= ticketMeta.expiresAt || !withinGrace) {
-      privateStreamTickets.delete(ticket);
-      return res.status(401).json({
-        success: false,
-        code: "PRIVATE_FOLDER_LOCKED",
-        error: "Valid Private Folder stream ticket required."
-      });
-    }
-
-    const vaultSess = activeTokens.get(ticketMeta.vaultToken);
-    const privSess = activePrivateTokens.get(ticketMeta.privateToken);
     if (
-      !vaultSess ||
-      now >= vaultSess.expiresAt ||
-      !privSess ||
-      now >= privSess.expiresAt ||
-      privSess.vaultToken !== ticketMeta.vaultToken
+      !payload ||
+      !payload.vJti ||
+      !payload.pJti ||
+      now >= payload.exp ||
+      isJtiRevoked(payload.vJti, now) ||
+      isJtiRevoked(payload.pJti, now)
     ) {
-      privateStreamTickets.delete(ticket);
+      return res.status(401).json({
+        success: false,
+        code: "PRIVATE_FOLDER_LOCKED",
+        error: "Valid Private Folder stream ticket required."
+      });
+    }
+
+    const localMeta = privateStreamTickets.get(payload.jti);
+    const withinGrace = !localMeta?.usedAt || now - localMeta.usedAt <= TICKET_GRACE_WINDOW_MS;
+    if (!withinGrace) {
+      privateStreamTickets.delete(payload.jti);
+      return res.status(401).json({
+        success: false,
+        code: "PRIVATE_FOLDER_LOCKED",
+        error: "Valid Private Folder stream ticket required."
+      });
+    }
+
+    const existingVault = activeTokens.get(payload.vJti);
+    const existingPriv = activePrivateTokens.get(payload.pJti);
+    if ((existingVault && now >= existingVault.expiresAt) || (existingPriv && now >= existingPriv.expiresAt)) {
+      privateStreamTickets.delete(payload.jti);
       return res.status(401).json({
         success: false,
         code: "PRIVATE_FOLDER_LOCKED",
@@ -2276,41 +2537,54 @@ export function registerVaultRoutes(app: express.Application) {
       });
     }
 
-    if (!ticketMeta.usedAt) {
-      ticketMeta.usedAt = now;
-      ticketMeta.expiresAt = Math.min(ticketMeta.expiresAt, now + TICKET_GRACE_WINDOW_MS);
-      privateStreamTickets.set(ticket, ticketMeta);
-    } else {
-      privateStreamTickets.delete(ticket);
+    const vaultExpiresAt = existingVault ? existingVault.expiresAt : now + TOKEN_TTL_MS;
+    const privExpiresAt = existingPriv ? existingPriv.expiresAt : now + TOKEN_TTL_MS;
+    if (!existingVault) {
+      activeTokens.set(payload.vJti, { createdAt: payload.iat, expiresAt: vaultExpiresAt });
+    }
+    if (!existingPriv) {
+      activePrivateTokens.set(payload.pJti, { vaultJti: payload.vJti, createdAt: payload.iat, expiresAt: privExpiresAt });
     }
 
-    res.setHeader("Content-Type", "text/event-stream");
+    if (!localMeta?.usedAt) {
+      privateStreamTickets.set(payload.jti, {
+        vaultJti: payload.vJti,
+        privateJti: payload.pJti,
+        expiresAt: Math.min(payload.exp, now + TICKET_GRACE_WINDOW_MS),
+        usedAt: now
+      });
+    } else {
+      privateStreamTickets.delete(payload.jti);
+    }
+
+    res.setHeader("Content-Type", "text/event-stream; charset=utf-8");
     res.setHeader("Cache-Control", "no-cache, no-transform");
     res.setHeader("Connection", "keep-alive");
     res.setHeader("X-Accel-Buffering", "no");
+    res.setHeader("Content-Encoding", "identity");
     res.flushHeaders?.();
 
-    privateSseClients.set(res, {
-      vaultToken: ticketMeta.vaultToken,
-      privateToken: ticketMeta.privateToken
-    });
+    const vaultJti = payload.vJti;
+    const privateJti = payload.pJti;
+    privateSseClients.set(res, { vaultJti, privateJti });
 
+    res.write("retry: 3000\n\n");
     res.write(
       `event: connected\ndata: ${JSON.stringify({
         status: "connected",
         revision: privateRevision,
-        expiresAt: privSess.expiresAt,
-        expiresIn: Math.max(0, Math.round((privSess.expiresAt - now) / 1000)),
+        expiresAt: privExpiresAt,
+        expiresIn: Math.max(0, Math.round((privExpiresAt - now) / 1000)),
         timestamp: now
       })}\n\n`
     );
     flushSseResponse(res);
 
     const keepAlive = setInterval(() => {
-      const vSess = activeTokens.get(ticketMeta.vaultToken);
-      const pSess = activePrivateTokens.get(ticketMeta.privateToken);
+      const vSess = activeTokens.get(vaultJti);
+      const pSess = activePrivateTokens.get(privateJti);
       const ts = Date.now();
-      if (!vSess || ts >= vSess.expiresAt || !pSess || ts >= pSess.expiresAt) {
+      if (!vSess || ts >= vSess.expiresAt || !pSess || ts >= pSess.expiresAt || isJtiRevoked(vaultJti, ts) || isJtiRevoked(privateJti, ts)) {
         clearInterval(keepAlive);
         closePrivateSseClient(res, "Private Folder session expired.");
         return;
@@ -2795,4 +3069,60 @@ export function registerVaultRoutes(app: express.Application) {
       return res.status(500).json({ success: false, error: err.message });
     }
   });
+}
+
+// Standalone Express app factory so serverless platforms (e.g. Vercel /api/vault/*) serve the exact same Vault API
+export function createVaultApp(): express.Application {
+  const vaultApp = express();
+  vaultApp.use(express.json({ limit: "50mb" }));
+  vaultApp.use(express.urlencoded({ limit: "50mb", extended: true }));
+
+  // Strict same-origin CORS matching server.ts (no wildcard CORS on authenticated Vault endpoints)
+  vaultApp.use((req, res, next) => {
+    const requestOrigin = typeof req.headers.origin === "string" ? req.headers.origin : "";
+    const forwardedHost = typeof req.headers["x-forwarded-host"] === "string"
+      ? req.headers["x-forwarded-host"].split(",")[0].trim()
+      : "";
+    const directHost = typeof req.headers.host === "string" ? req.headers.host.trim() : "";
+
+    if (requestOrigin && (forwardedHost || directHost)) {
+      try {
+        const originHost = new URL(requestOrigin).host.trim().toLowerCase().replace(/:(443|80)$/, "");
+        const allowedHosts = new Set(
+          [forwardedHost, directHost]
+            .filter(Boolean)
+            .map((h) => h.trim().toLowerCase().replace(/:(443|80)$/, ""))
+        );
+        if (originHost && allowedHosts.has(originHost)) {
+          res.header("Access-Control-Allow-Origin", requestOrigin);
+          res.header("Access-Control-Allow-Credentials", "true");
+          res.header("Vary", "Origin");
+        }
+      } catch {
+        // Ignore malformed Origin
+      }
+    }
+
+    res.header(
+      "Access-Control-Allow-Headers",
+      "Origin, X-Requested-With, Content-Type, Accept, Authorization, x-admin-key, x-private-folder-token"
+    );
+    res.header("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS");
+    if (req.method === "OPTIONS") {
+      return res.sendStatus(204);
+    }
+    return next();
+  });
+
+  registerVaultRoutes(vaultApp);
+
+  vaultApp.all("/api/vault/*", (req, res) => {
+    return res.status(404).json({
+      success: false,
+      error: `Vault API endpoint '${req.method} ${req.path}' not found.`,
+      isApi404: true
+    });
+  });
+
+  return vaultApp;
 }

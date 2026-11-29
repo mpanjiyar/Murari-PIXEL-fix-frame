@@ -1,6 +1,15 @@
 {
   "cleanUrls": true,
+  "functions": {
+    "api/vault/index.ts": {
+      "includeFiles": "vault_data/**"
+    }
+  },
   "rewrites": [
+    {
+      "source": "/api/vault/(.*)",
+      "destination": "/api/vault/index"
+    },
     {
       "source": "/api/(.*)",
       "destination": "/api/$1"

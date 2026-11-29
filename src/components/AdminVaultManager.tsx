@@ -167,10 +167,15 @@ export const AdminVaultManager: React.FC<AdminVaultManagerProps> = ({
   const lastPingRef = useRef<number>(0);
   const isPingingRef = useRef<boolean>(false);
   const adminRevisionRef = useRef<number>(0);
+  const itemsCountRef = useRef<number>(0);
 
   useEffect(() => {
     vaultTokenRef.current = vaultToken;
   }, [vaultToken]);
+
+  useEffect(() => {
+    itemsCountRef.current = items.length;
+  }, [items.length]);
 
   // Password change state
   const [currentVaultPassword, setCurrentVaultPassword] = useState('');
@@ -183,13 +188,14 @@ export const AdminVaultManager: React.FC<AdminVaultManagerProps> = ({
   const [newRecoveryEmailInput, setNewRecoveryEmailInput] = useState('');
   const [isUpdatingRecoveryEmail, setIsUpdatingRecoveryEmail] = useState(false);
 
-  // Headers (strictly Bearer session token)
+  // Headers (strictly Bearer session token from freshest ref)
   const getHeaders = useCallback(() => {
+    const activeToken = vaultTokenRef.current || vaultToken;
     const headers: Record<string, string> = {
       'Content-Type': 'application/json'
     };
-    if (vaultToken) {
-      headers['Authorization'] = `Bearer ${vaultToken}`;
+    if (activeToken) {
+      headers['Authorization'] = `Bearer ${activeToken}`;
     }
     return headers;
   }, [vaultToken]);
@@ -245,6 +251,9 @@ export const AdminVaultManager: React.FC<AdminVaultManagerProps> = ({
         return;
       }
       if (data?.success && typeof data.expiresIn === 'number') {
+        if (typeof data.token === 'string' && data.token) {
+          vaultTokenRef.current = data.token;
+        }
         const nextDeadline = Date.now() + data.expiresIn * 1000;
         deadlineRef.current = nextDeadline;
         setRemainingSeconds(Math.max(0, Math.ceil(data.expiresIn)));
@@ -285,6 +294,7 @@ export const AdminVaultManager: React.FC<AdminVaultManagerProps> = ({
         return;
       }
       if (Array.isArray(data.items)) {
+        itemsCountRef.current = data.items.length;
         setItems(data.items);
       }
       if (typeof data.revision === 'number') {
@@ -295,6 +305,7 @@ export const AdminVaultManager: React.FC<AdminVaultManagerProps> = ({
       lastPingRef.current = Date.now();
       setRemainingSeconds(ttlSeconds);
       setLiveSyncStatus('connected');
+      vaultTokenRef.current = data.token;
       setVaultToken(data.token);
       setVaultUnlockInput('');
     } catch {
@@ -319,10 +330,10 @@ export const AdminVaultManager: React.FC<AdminVaultManagerProps> = ({
           'Content-Type': 'application/json',
           Authorization: `Bearer ${vaultTokenRef.current}`
         };
-        const itemsUrl =
-          deltaOnly && adminRevisionRef.current > 0
-            ? `/api/vault/items?since=${adminRevisionRef.current}`
-            : '/api/vault/items';
+        const shouldUseDelta = deltaOnly && adminRevisionRef.current > 0 && itemsCountRef.current > 0;
+        const itemsUrl = shouldUseDelta
+          ? `/api/vault/items?since=${adminRevisionRef.current}`
+          : '/api/vault/items';
 
         const [itemsResult, statsResult, recResult] = await Promise.all([
           safeAdminFetch(itemsUrl, { headers }, !deltaOnly).catch(() => null),
@@ -331,6 +342,8 @@ export const AdminVaultManager: React.FC<AdminVaultManagerProps> = ({
         ]);
 
         if (itemsResult && (itemsResult.res.status === 401 || itemsResult.res.status === 403)) {
+          vaultTokenRef.current = null;
+          itemsCountRef.current = 0;
           setVaultToken(null);
           setItems([]);
           setStats(null);
@@ -341,10 +354,12 @@ export const AdminVaultManager: React.FC<AdminVaultManagerProps> = ({
         let ok = false;
         if (itemsResult && itemsResult.res.ok && itemsResult.data?.success) {
           ok = true;
+          setLiveSyncStatus('connected');
           if (typeof itemsResult.data.revision === 'number') {
             adminRevisionRef.current = itemsResult.data.revision;
           }
           if (!itemsResult.data.unchanged && Array.isArray(itemsResult.data.items)) {
+            itemsCountRef.current = itemsResult.data.items.length;
             setItems(itemsResult.data.items);
           }
         }
@@ -368,8 +383,15 @@ export const AdminVaultManager: React.FC<AdminVaultManagerProps> = ({
   );
 
   useEffect(() => {
-    fetchData();
-  }, [fetchData]);
+    if (vaultToken) {
+      void fetchData(false);
+    } else {
+      itemsCountRef.current = 0;
+      setItems([]);
+      setStats(null);
+      setIsLoading(false);
+    }
+  }, [vaultToken, fetchData]);
 
   // Wall-clock digital session countdown & server-synced keepalive (5 min inactivity auto-lock)
   useEffect(() => {

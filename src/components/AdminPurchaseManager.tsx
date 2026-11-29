@@ -741,10 +741,10 @@ export const AdminPurchaseManager: React.FC<AdminPurchaseManagerProps> = ({
   const renderEmailStatusBadge = (order: ReelPurchaseOrder) => {
     if (!order.customerEmail) {
       return (
-        <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-mono font-bold ${
+        <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-mono font-bold max-w-full whitespace-normal break-words text-left leading-tight ${
           isLight ? 'bg-slate-100 text-slate-600 border border-slate-200' : 'bg-white/5 text-zinc-400 border border-white/10'
         }`}>
-          <Mail size={10} />
+          <Mail size={10} className="shrink-0" />
           <span>No Email</span>
         </span>
       );
@@ -753,11 +753,11 @@ export const AdminPurchaseManager: React.FC<AdminPurchaseManagerProps> = ({
       return (
         <span
           title={order.emailSentAt ? `Delivered ${new Date(order.emailSentAt).toLocaleString('en-IN')}` : 'Approval email sent'}
-          className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-mono font-bold ${
+          className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-mono font-bold max-w-full whitespace-normal break-words text-left leading-tight ${
             isLight ? 'bg-sky-100 text-sky-900 border border-sky-300' : 'bg-sky-500/20 text-sky-300 border border-sky-500/30'
           }`}
         >
-          <Mail size={10} />
+          <Mail size={10} className="shrink-0" />
           <span>Email Sent{order.emailSendCount && order.emailSendCount > 1 ? ` (${order.emailSendCount})` : ''}</span>
         </span>
       );
@@ -766,11 +766,11 @@ export const AdminPurchaseManager: React.FC<AdminPurchaseManagerProps> = ({
       return (
         <span
           title={order.emailNotificationError || 'Configure RESEND_API_KEY or SMTP credentials in server secrets'}
-          className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-mono font-bold ${
+          className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-mono font-bold max-w-full whitespace-normal break-words text-left leading-tight ${
             isLight ? 'bg-amber-100 text-amber-900 border border-amber-300' : 'bg-amber-500/20 text-amber-300 border border-amber-500/30'
           }`}
         >
-          <Mail size={10} />
+          <Mail size={10} className="shrink-0" />
           <span>Setup SMTP/Resend</span>
         </span>
       );
@@ -779,20 +779,20 @@ export const AdminPurchaseManager: React.FC<AdminPurchaseManagerProps> = ({
       return (
         <span
           title={order.emailNotificationError || 'Email delivery failed'}
-          className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-mono font-bold ${
+          className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-mono font-bold max-w-full whitespace-normal break-words text-left leading-tight ${
             isLight ? 'bg-rose-100 text-rose-900 border border-rose-300' : 'bg-rose-500/20 text-rose-300 border border-rose-500/30'
           }`}
         >
-          <Mail size={10} />
+          <Mail size={10} className="shrink-0" />
           <span>Email Failed</span>
         </span>
       );
     }
     return (
-      <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-mono font-bold ${
+      <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-mono font-bold max-w-full whitespace-normal break-words text-left leading-tight ${
         isLight ? 'bg-slate-100 text-slate-700 border border-slate-300' : 'bg-white/5 text-zinc-300 border border-white/10'
       }`}>
-        <Mail size={10} />
+        <Mail size={10} className="shrink-0" />
         <span>Email Queued on Approval</span>
       </span>
     );
@@ -968,62 +968,62 @@ export const AdminPurchaseManager: React.FC<AdminPurchaseManagerProps> = ({
     switch (status) {
       case 'APPROVED':
         return (
-          <span className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-mono uppercase font-black tracking-wider ${
+          <span className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-mono uppercase font-black tracking-wide max-w-full whitespace-normal break-words text-left leading-tight ${
             isLight
               ? 'bg-emerald-100 text-emerald-950 border border-emerald-300'
               : 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/30'
           }`}>
-            <CheckCircle2 size={13} className={isLight ? 'text-emerald-800' : 'text-emerald-400'} />
+            <CheckCircle2 size={12} className={`shrink-0 ${isLight ? 'text-emerald-800' : 'text-emerald-400'}`} />
             <span>APPROVED</span>
           </span>
         );
       case 'PENDING_ADMIN_REVIEW':
         return (
-          <span className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-mono uppercase font-black tracking-wider ${
+          <span className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-mono uppercase font-black tracking-wide max-w-full whitespace-normal break-words text-left leading-tight ${
             isLight
               ? 'bg-amber-100 text-amber-950 border border-amber-300'
               : 'bg-amber-500/20 text-amber-300 border border-amber-500/40'
           }`}>
-            <Clock size={13} className={`animate-spin ${isLight ? 'text-amber-800' : 'text-amber-400'}`} />
+            <Clock size={12} className={`shrink-0 animate-spin ${isLight ? 'text-amber-800' : 'text-amber-400'}`} />
             <span>Awaiting Review</span>
           </span>
         );
       case 'REJECTED':
         return (
-          <span className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-mono uppercase font-black tracking-wider ${
+          <span className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-mono uppercase font-black tracking-wide max-w-full whitespace-normal break-words text-left leading-tight ${
             isLight
               ? 'bg-rose-100 text-rose-950 border border-rose-300'
               : 'bg-rose-500/20 text-rose-300 border border-rose-500/30'
           }`}>
-            <XCircle size={13} className={isLight ? 'text-rose-800' : 'text-rose-400'} />
+            <XCircle size={12} className={`shrink-0 ${isLight ? 'text-rose-800' : 'text-rose-400'}`} />
             <span>REJECTED</span>
           </span>
         );
       case 'PENDING_PAYMENT':
         return (
-          <span className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-mono uppercase font-bold tracking-wider ${
+          <span className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-mono uppercase font-bold tracking-wide max-w-full whitespace-normal break-words text-left leading-tight ${
             isLight
               ? 'bg-slate-100 text-slate-800 border border-slate-300'
               : 'bg-zinc-800 text-zinc-300 border border-zinc-700'
           }`}>
-            <Clock size={13} className={isLight ? 'text-slate-600' : 'text-zinc-400'} />
+            <Clock size={12} className={`shrink-0 ${isLight ? 'text-slate-600' : 'text-zinc-400'}`} />
             <span>Pending UPI Scan</span>
           </span>
         );
       case 'REFUNDED':
         return (
-          <span className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-mono uppercase font-black tracking-wider ${
+          <span className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-mono uppercase font-black tracking-wide max-w-full whitespace-normal break-words text-left leading-tight ${
             isLight
               ? 'bg-slate-200 text-slate-900 border border-slate-300'
               : 'bg-zinc-800 text-zinc-300 border border-zinc-600'
           }`}>
-            <Lock size={13} className={isLight ? 'text-slate-700' : 'text-zinc-400'} />
+            <Lock size={12} className={`shrink-0 ${isLight ? 'text-slate-700' : 'text-zinc-400'}`} />
             <span>Access Revoked</span>
           </span>
         );
       default:
         return (
-          <span className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-mono uppercase font-bold ${
+          <span className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-mono uppercase font-bold max-w-full whitespace-normal break-words text-left leading-tight ${
             isLight
               ? 'bg-slate-100 text-slate-800 border border-slate-300'
               : 'bg-zinc-800 text-zinc-300 border border-white/10'
@@ -1554,7 +1554,7 @@ export const AdminPurchaseManager: React.FC<AdminPurchaseManagerProps> = ({
             return (
               <div
                 key={cardKey}
-                className={`p-4 sm:p-5 rounded-2xl border transition-all space-y-3 font-mono text-xs ${
+                className={`p-4 sm:p-5 rounded-2xl border transition-all space-y-3 font-mono text-xs overflow-hidden min-w-0 max-w-full ${
                   selectedOrderIds.has(order.id)
                     ? isLight
                       ? 'bg-amber-50/80 border-amber-400 ring-2 ring-amber-400 shadow-sm'
@@ -1569,10 +1569,10 @@ export const AdminPurchaseManager: React.FC<AdminPurchaseManagerProps> = ({
                 }`}
               >
                 {/* 1. Order ID, Checkbox & Approval Status */}
-                <div className={`flex items-start justify-between gap-2 pb-3 border-b ${
+                <div className={`flex flex-wrap items-start justify-between gap-2 pb-3 border-b min-w-0 ${
                   isLight ? 'border-slate-200' : 'border-white/10'
                 }`}>
-                  <div className="flex items-start gap-2.5">
+                  <div className="flex items-start gap-2.5 min-w-0 flex-1">
                     <input
                       type="checkbox"
                       aria-label={`Select order ${order.id}`}
@@ -1580,59 +1580,59 @@ export const AdminPurchaseManager: React.FC<AdminPurchaseManagerProps> = ({
                       onChange={(e) => toggleSelectOrder(order.id, e)}
                       className="mt-1 w-5 h-5 rounded text-amber-500 cursor-pointer accent-amber-500 shrink-0"
                     />
-                    <div className="space-y-0.5">
+                    <div className="space-y-0.5 min-w-0 flex-1">
                       <span className={`text-[10px] uppercase font-bold block ${isLight ? 'text-slate-500' : 'text-zinc-500'}`}>
                         Order ID
                       </span>
-                    <div className="flex items-center gap-1.5 flex-wrap">
-                      <span className={`font-bold font-mono text-xs select-all ${isLight ? 'text-slate-950 font-black' : 'text-white'}`}>
-                        {order.id}
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() => handleCopy(order.id, `id-${order.id}`)}
-                        className={`p-1 rounded cursor-pointer ${isLight ? 'text-slate-500 hover:text-slate-900' : 'text-zinc-400 hover:text-white'}`}
-                        title="Copy Order ID"
-                      >
-                        {copiedKey === `id-${order.id}` ? (
-                          <Check size={12} className="text-emerald-500" />
-                        ) : (
-                          <Copy size={12} />
-                        )}
-                      </button>
+                      <div className="flex items-center gap-1.5 flex-wrap min-w-0">
+                        <span className={`font-bold font-mono text-xs break-all select-all ${isLight ? 'text-slate-950 font-black' : 'text-white'}`}>
+                          {order.id}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => handleCopy(order.id, `id-${order.id}`)}
+                          className={`p-1 rounded cursor-pointer shrink-0 ${isLight ? 'text-slate-500 hover:text-slate-900' : 'text-zinc-400 hover:text-white'}`}
+                          title="Copy Order ID"
+                        >
+                          {copiedKey === `id-${order.id}` ? (
+                            <Check size={12} className="text-emerald-500" />
+                          ) : (
+                            <Copy size={12} />
+                          )}
+                        </button>
+                      </div>
                     </div>
                   </div>
-                  </div>
-                  <div className="shrink-0">{getStatusBadge(order.status)}</div>
+                  <div className="shrink-0 max-w-full">{getStatusBadge(order.status)}</div>
                 </div>
 
                 {/* 2. Customer Name (Fully visible, wraps naturally) */}
-                <div className="flex items-start justify-between gap-2">
+                <div className="flex flex-wrap items-start justify-between gap-2 min-w-0">
                   <span className={`text-xs font-bold flex items-center gap-1.5 shrink-0 ${isLight ? 'text-slate-600' : 'text-zinc-400'}`}>
-                    <User size={13} className="text-[#FF5500]" />
+                    <User size={13} className="text-[#FF5500] shrink-0" />
                     <span>Customer Name:</span>
                   </span>
-                  <span className={`font-bold text-right text-xs break-words ${isLight ? 'text-slate-950 font-black' : 'text-white'}`}>
+                  <span className={`font-bold text-right text-xs break-words min-w-0 max-w-full ${isLight ? 'text-slate-950 font-black' : 'text-white'}`}>
                     {order.customerName || 'Customer'}
                   </span>
                 </div>
 
                 {/* 3. Registered Mobile Number — Full Label & Full Visibility */}
-                <div className={`flex items-start justify-between gap-2 p-2.5 rounded-xl border ${
+                <div className={`flex flex-wrap items-center justify-between gap-2 p-2.5 rounded-xl border min-w-0 overflow-hidden ${
                   isLight ? 'bg-slate-50 border-slate-200' : 'bg-black/40 border-white/10'
                 }`}>
-                  <span className={`text-xs font-bold flex items-center gap-1.5 shrink-0 ${isLight ? 'text-slate-700' : 'text-zinc-300'}`}>
-                    <Phone size={13} className="text-emerald-500" />
-                    <span>Registered Mobile Number:</span>
+                  <span className={`text-xs font-bold flex items-center gap-1.5 min-w-0 ${isLight ? 'text-slate-700' : 'text-zinc-300'}`}>
+                    <Phone size={13} className="text-emerald-500 shrink-0" />
+                    <span className="break-words">Registered Mobile Number:</span>
                   </span>
-                  <div className="flex items-center gap-2 shrink-0">
-                    <span className={`font-mono font-bold text-xs select-all ${isLight ? 'text-emerald-900 font-black' : 'text-emerald-400'}`}>
+                  <div className="flex items-center gap-1.5 flex-wrap min-w-0 max-w-full">
+                    <span className={`font-mono font-bold text-xs break-all select-all ${isLight ? 'text-emerald-900 font-black' : 'text-emerald-400'}`}>
                       {displayPhone}
                     </span>
                     <button
                       type="button"
                       onClick={() => toggleSinglePhoneMask(order.id)}
-                      className={`p-1 rounded cursor-pointer transition-colors ${
+                      className={`p-1 rounded cursor-pointer transition-colors shrink-0 ${
                         isLight ? 'text-slate-500 hover:text-slate-900 hover:bg-slate-200' : 'text-zinc-400 hover:text-white hover:bg-white/10'
                       }`}
                       title={isPhoneHidden ? 'Show full phone number' : 'Mask phone number'}
@@ -1642,7 +1642,7 @@ export const AdminPurchaseManager: React.FC<AdminPurchaseManagerProps> = ({
                     <button
                       type="button"
                       onClick={() => handleCopy(order.customerPhone, `ph-${order.id}`)}
-                      className={`p-1 rounded cursor-pointer transition-colors ${
+                      className={`p-1 rounded cursor-pointer transition-colors shrink-0 ${
                         isLight ? 'text-slate-500 hover:text-slate-900 hover:bg-slate-200' : 'text-zinc-400 hover:text-white hover:bg-white/10'
                       }`}
                       title="Copy Mobile Number"
@@ -1652,7 +1652,7 @@ export const AdminPurchaseManager: React.FC<AdminPurchaseManagerProps> = ({
                     {order.customerPhone && (
                       <a
                         href={`tel:${order.customerPhone.replace(/[^\d+]/g, '')}`}
-                        className={`p-1 rounded cursor-pointer transition-colors ${
+                        className={`p-1 rounded cursor-pointer transition-colors shrink-0 ${
                           isLight ? 'text-emerald-700 hover:text-emerald-950' : 'text-emerald-400 hover:text-emerald-300'
                         }`}
                         title="Call Customer"
@@ -1664,12 +1664,12 @@ export const AdminPurchaseManager: React.FC<AdminPurchaseManagerProps> = ({
                 </div>
 
                 {/* 3B. Customer Email & Automated Delivery Status */}
-                <div className="flex items-start justify-between gap-2">
+                <div className="flex flex-wrap items-start justify-between gap-2 min-w-0">
                   <span className={`text-xs font-bold flex items-center gap-1.5 shrink-0 ${isLight ? 'text-slate-600' : 'text-zinc-400'}`}>
-                    <Mail size={13} className="text-sky-500" />
+                    <Mail size={13} className="text-sky-500 shrink-0" />
                     <span>Delivery Email:</span>
                   </span>
-                  <div className="text-right space-y-1 min-w-0">
+                  <div className="text-right space-y-1 min-w-0 max-w-full">
                     {order.customerEmail ? (
                       <div className={`font-mono font-bold text-xs break-all select-all ${isLight ? 'text-sky-900' : 'text-sky-400'}`}>
                         {order.customerEmail}
@@ -1677,34 +1677,34 @@ export const AdminPurchaseManager: React.FC<AdminPurchaseManagerProps> = ({
                     ) : (
                       <div className="text-[11px] text-zinc-500">Not provided</div>
                     )}
-                    <div>{renderEmailStatusBadge(order)}</div>
+                    <div className="max-w-full">{renderEmailStatusBadge(order)}</div>
                   </div>
                 </div>
 
                 {/* 4. Payment Status & UTR */}
-                <div className="flex items-start justify-between gap-2">
+                <div className="flex flex-wrap items-start justify-between gap-2 min-w-0">
                   <span className={`text-xs font-bold flex items-center gap-1.5 shrink-0 ${isLight ? 'text-slate-600' : 'text-zinc-400'}`}>
-                    <CreditCard size={13} className="text-amber-500" />
+                    <CreditCard size={13} className="text-amber-500 shrink-0" />
                     <span>Payment Status:</span>
                   </span>
-                  <div className="text-right space-y-1">
+                  <div className="text-right space-y-1 min-w-0 max-w-full">
                     {order.paymentVerifiedAt || order.verificationSource === 'manual_admin' ? (
-                      <span className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold ${
+                      <span className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold max-w-full whitespace-normal break-words leading-tight ${
                         isLight ? 'bg-emerald-100 text-emerald-900 border border-emerald-300' : 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/30'
                       }`}>
-                        <CheckCircle2 size={11} />
+                        <CheckCircle2 size={11} className="shrink-0" />
                         <span>Verified in BharatPe</span>
                       </span>
                     ) : (
-                      <span className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold ${
+                      <span className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold max-w-full whitespace-normal break-words leading-tight ${
                         isLight ? 'bg-amber-100 text-amber-950 border border-amber-300' : 'bg-amber-500/20 text-amber-300 border border-amber-500/30'
                       }`}>
-                        <Clock size={11} />
+                        <Clock size={11} className="shrink-0" />
                         <span>Pending Verification</span>
                       </span>
                     )}
                     {order.utrReference ? (
-                      <div className="text-xs font-mono">
+                      <div className="text-xs font-mono break-all">
                         <span className={isLight ? 'text-slate-500' : 'text-zinc-400'}>UTR: </span>
                         <strong className={`select-all ${isLight ? 'text-amber-950 font-black' : 'text-amber-400'}`}>
                           {order.utrReference}
@@ -1717,16 +1717,16 @@ export const AdminPurchaseManager: React.FC<AdminPurchaseManagerProps> = ({
                 </div>
 
                 {/* 5. Amount & Date */}
-                <div className={`flex items-center justify-between text-xs pt-2.5 border-t ${
+                <div className={`flex flex-wrap items-center justify-between gap-2 text-xs pt-2.5 border-t min-w-0 ${
                   isLight ? 'border-slate-200' : 'border-white/10'
                 }`}>
-                  <div>
+                  <div className="min-w-0">
                     <span className={isLight ? 'text-slate-500' : 'text-zinc-500'}>Amount: </span>
                     <strong className={`font-mono text-xs ${isLight ? 'text-emerald-900 font-black' : 'text-emerald-400'}`}>
                       ₹{order.amount || 199} INR
                     </strong>
                   </div>
-                  <div className={`text-right text-[11px] ${isLight ? 'text-slate-600' : 'text-zinc-400'}`}>
+                  <div className={`text-right text-[11px] break-words min-w-0 ${isLight ? 'text-slate-600' : 'text-zinc-400'}`}>
                     {new Date(order.submittedAt || order.createdAt).toLocaleString('en-IN', {
                       dateStyle: 'medium',
                       timeStyle: 'short',
@@ -1846,17 +1846,17 @@ export const AdminPurchaseManager: React.FC<AdminPurchaseManagerProps> = ({
         )}
       </div>
 
-      {/* 5. Desktop Orders Table (>= 768px): Flat, High-Contrast, No Restricted Widths */}
-      <div className={`hidden md:block rounded-2xl border overflow-hidden transition-all ${
+      {/* 5. Desktop Orders Table (>= 768px): Flat, High-Contrast, Strictly Contained Inside Box */}
+      <div className={`hidden md:block w-full max-w-full rounded-2xl border overflow-hidden transition-all ${
         isLight ? 'bg-white border-slate-200 shadow-sm' : 'bg-zinc-900/80 border-white/10'
       }`}>
-        <div className="overflow-x-auto scrollbar-thin">
-          <table className="w-full text-left text-xs min-w-[1080px]">
-            <thead className={`text-[11px] font-mono uppercase tracking-wider border-b ${
+        <div className="w-full max-w-full overflow-x-auto scrollbar-thin">
+          <table className="w-full table-fixed text-left text-xs border-collapse">
+            <thead className={`text-[10px] lg:text-[11px] font-mono uppercase tracking-wide border-b ${
               isLight ? 'bg-slate-50 text-slate-700 border-slate-200 font-bold' : 'bg-zinc-900/90 text-zinc-300 border-white/10 font-bold'
             }`}>
               <tr>
-                <th className="py-3.5 px-3 w-12 text-center">
+                <th className="py-3 px-2 w-[4%] text-center align-middle">
                   <input
                     type="checkbox"
                     aria-label="Select all orders"
@@ -1869,19 +1869,19 @@ export const AdminPurchaseManager: React.FC<AdminPurchaseManagerProps> = ({
                     title={isAllFilteredSelected ? "Deselect all filtered orders" : "Select all filtered orders"}
                   />
                 </th>
-                <th className="py-3.5 px-4 min-w-[170px]">Order ID</th>
-                <th className="py-3.5 px-4 min-w-[160px]">Customer Name</th>
-                <th className="py-3.5 px-4 min-w-[210px]">Registered Mobile Number</th>
-                <th className="py-3.5 px-4 min-w-[190px]">Payment Verification Status</th>
-                <th className="py-3.5 px-4 min-w-[140px]">Order Submission Date</th>
-                <th className="py-3.5 px-4 min-w-[150px]">Admin Approval Status</th>
-                <th className="py-3.5 px-4 text-right min-w-[180px]">Actions</th>
+                <th className="py-3 px-2.5 lg:px-3 w-[13%] whitespace-normal break-words leading-snug">Order ID</th>
+                <th className="py-3 px-2.5 lg:px-3 w-[12%] whitespace-normal break-words leading-snug">Customer Name</th>
+                <th className="py-3 px-2.5 lg:px-3 w-[18%] whitespace-normal break-words leading-snug">Registered Mobile</th>
+                <th className="py-3 px-2.5 lg:px-3 w-[16%] whitespace-normal break-words leading-snug">Payment Status</th>
+                <th className="py-3 px-2.5 lg:px-3 w-[10%] whitespace-normal break-words leading-snug">Order Date</th>
+                <th className="py-3 px-2.5 lg:px-3 w-[13%] whitespace-normal break-words leading-snug">Approval Status</th>
+                <th className="py-3 px-2.5 lg:px-3 w-[14%] text-right whitespace-normal break-words leading-snug">Actions</th>
               </tr>
             </thead>
             <tbody className={`divide-y font-mono ${isLight ? 'divide-slate-200' : 'divide-white/5'}`}>
               {filteredOrders.length === 0 ? (
                 <tr>
-                  <td colSpan={8} className={`py-12 text-center text-xs ${isLight ? 'text-slate-500' : 'text-zinc-400'}`}>
+                  <td colSpan={8} className={`py-12 px-4 text-center text-xs break-words ${isLight ? 'text-slate-500' : 'text-zinc-400'}`}>
                     No orders found matching your search.
                   </td>
                 </tr>
@@ -1911,57 +1911,57 @@ export const AdminPurchaseManager: React.FC<AdminPurchaseManagerProps> = ({
                       }`}
                     >
                       {/* Column 0: Selection Checkbox */}
-                      <td className="py-3.5 px-3 text-center" onClick={(e) => e.stopPropagation()}>
+                      <td className="py-3 px-2 text-center align-top" onClick={(e) => e.stopPropagation()}>
                         <input
                           type="checkbox"
                           aria-label={`Select order ${order.id}`}
                           checked={selectedOrderIds.has(order.id)}
                           onChange={(e) => toggleSelectOrder(order.id, e)}
-                          className="w-4 h-4 rounded text-amber-500 cursor-pointer accent-amber-500"
+                          className="mt-0.5 w-4 h-4 rounded text-amber-500 cursor-pointer accent-amber-500"
                         />
                       </td>
 
                       {/* Column 1: Order ID */}
-                      <td className="py-3.5 px-4">
-                        <div className="flex items-center gap-1.5 flex-wrap">
-                          <span className={`font-mono font-black select-all ${isLight ? 'text-slate-950 font-black' : 'text-white font-bold'}`}>
+                      <td className="py-3 px-2.5 lg:px-3 align-top overflow-hidden">
+                        <div className="flex items-start gap-1 flex-wrap min-w-0">
+                          <span className={`font-mono font-black break-all leading-snug select-all ${isLight ? 'text-slate-950 font-black' : 'text-white font-bold'}`}>
                             {order.id}
                           </span>
                           <button
                             type="button"
                             onClick={() => handleCopy(order.id, `id-${order.id}`)}
-                            className={`p-1 rounded cursor-pointer ${isLight ? 'text-slate-500 hover:text-slate-900' : 'text-zinc-400 hover:text-white'}`}
+                            className={`p-1 rounded cursor-pointer shrink-0 ${isLight ? 'text-slate-500 hover:text-slate-900' : 'text-zinc-400 hover:text-white'}`}
                             title="Copy Order ID"
                           >
                             {copiedKey === `id-${order.id}` ? <Check size={12} className="text-emerald-500" /> : <Copy size={12} />}
                           </button>
                         </div>
-                        <span className={`text-[11px] font-bold block mt-0.5 ${isLight ? 'text-emerald-800' : 'text-emerald-400'}`}>
+                        <span className={`text-[11px] font-bold block mt-0.5 break-words ${isLight ? 'text-emerald-800' : 'text-emerald-400'}`}>
                           ₹{order.amount || 199} INR
                         </span>
                       </td>
 
-                      {/* Column 2: Customer Name (Natural wrapping allowed) */}
-                      <td className="py-3.5 px-4">
-                        <div className="flex items-center gap-1.5">
-                          <User size={13} className="text-[#FF5500] shrink-0" />
-                          <span className={`font-bold break-words ${isLight ? 'text-slate-950 font-black' : 'text-white'}`}>
+                      {/* Column 2: Customer Name (Natural wrapping inside cell) */}
+                      <td className="py-3 px-2.5 lg:px-3 align-top overflow-hidden">
+                        <div className="flex items-start gap-1.5 min-w-0">
+                          <User size={13} className="text-[#FF5500] shrink-0 mt-0.5" />
+                          <span className={`font-bold break-words min-w-0 leading-snug ${isLight ? 'text-slate-950 font-black' : 'text-white'}`}>
                             {order.customerName || 'Customer'}
                           </span>
                         </div>
                       </td>
 
                       {/* Column 3: Registered Mobile Number — Full Label & Full Visibility */}
-                      <td className="py-3.5 px-4">
-                        <div className="space-y-1">
-                          <div className="flex items-center gap-1.5 flex-wrap">
-                            <span className={`text-xs font-mono font-bold select-all ${isLight ? 'text-emerald-900 font-black' : 'text-emerald-400'}`}>
+                      <td className="py-3 px-2.5 lg:px-3 align-top overflow-hidden">
+                        <div className="space-y-1 min-w-0">
+                          <div className="flex items-center gap-1 flex-wrap min-w-0">
+                            <span className={`text-xs font-mono font-bold break-all select-all ${isLight ? 'text-emerald-900 font-black' : 'text-emerald-400'}`}>
                               {displayPhone}
                             </span>
                             <button
                               type="button"
                               onClick={() => toggleSinglePhoneMask(order.id)}
-                              className={`p-1 rounded cursor-pointer transition-colors ${
+                              className={`p-1 rounded cursor-pointer transition-colors shrink-0 ${
                                 isLight ? 'text-slate-500 hover:text-slate-900 hover:bg-slate-100' : 'text-zinc-400 hover:text-white hover:bg-white/10'
                               }`}
                               title={isPhoneHidden ? 'Show full phone number' : 'Mask phone number'}
@@ -1971,7 +1971,7 @@ export const AdminPurchaseManager: React.FC<AdminPurchaseManagerProps> = ({
                             <button
                               type="button"
                               onClick={() => handleCopy(order.customerPhone, `ph-${order.id}`)}
-                              className={`p-1 rounded cursor-pointer transition-colors ${
+                              className={`p-1 rounded cursor-pointer transition-colors shrink-0 ${
                                 isLight ? 'text-slate-500 hover:text-slate-900 hover:bg-slate-100' : 'text-zinc-400 hover:text-white hover:bg-white/10'
                               }`}
                               title="Copy Registered Mobile Number"
@@ -1980,7 +1980,7 @@ export const AdminPurchaseManager: React.FC<AdminPurchaseManagerProps> = ({
                             </button>
                           </div>
                           {order.customerEmail && (
-                            <div className={`text-[11px] font-mono break-all select-all ${isLight ? 'text-sky-800 font-semibold' : 'text-sky-400'}`}>
+                            <div className={`text-[11px] font-mono break-all leading-snug select-all ${isLight ? 'text-sky-800 font-semibold' : 'text-sky-400'}`}>
                               {order.customerEmail}
                             </div>
                           )}
@@ -1988,50 +1988,50 @@ export const AdminPurchaseManager: React.FC<AdminPurchaseManagerProps> = ({
                       </td>
 
                       {/* Column 4: Payment Verification Status */}
-                      <td className="py-3.5 px-4">
+                      <td className="py-3 px-2.5 lg:px-3 align-top overflow-hidden">
                         {order.paymentVerifiedAt || order.verificationSource === 'manual_admin' ? (
-                          <div className="space-y-1">
-                            <span className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold ${
+                          <div className="space-y-1 min-w-0">
+                            <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] lg:text-[11px] font-bold max-w-full whitespace-normal break-words text-left leading-tight ${
                               isLight ? 'bg-emerald-100 text-emerald-950 border border-emerald-300' : 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/30'
                             }`}>
-                              <CheckCircle2 size={11} />
+                              <CheckCircle2 size={11} className="shrink-0" />
                               <span>Verified in BharatPe</span>
                             </span>
                             {order.utrReference && (
-                              <div className={`text-[11px] font-mono ${isLight ? 'text-slate-600' : 'text-zinc-400'}`}>
+                              <div className={`text-[11px] font-mono break-all leading-snug ${isLight ? 'text-slate-600' : 'text-zinc-400'}`}>
                                 UTR: <strong className={`select-all ${isLight ? 'text-amber-950 font-black' : 'text-amber-400'}`}>{order.utrReference}</strong>
                               </div>
                             )}
                           </div>
                         ) : (
-                          <div className="space-y-1">
-                            <span className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold ${
+                          <div className="space-y-1 min-w-0">
+                            <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] lg:text-[11px] font-bold max-w-full whitespace-normal break-words text-left leading-tight ${
                               isLight ? 'bg-amber-100 text-amber-950 border border-amber-300' : 'bg-amber-500/20 text-amber-300 border border-amber-500/30'
                             }`}>
-                              <Clock size={11} />
+                              <Clock size={11} className="shrink-0" />
                               <span>Pending Verification</span>
                             </span>
                             {order.utrReference ? (
-                              <div className={`text-[11px] font-mono ${isLight ? 'text-slate-600' : 'text-zinc-400'}`}>
+                              <div className={`text-[11px] font-mono break-all leading-snug ${isLight ? 'text-slate-600' : 'text-zinc-400'}`}>
                                 UTR: <strong className={`select-all ${isLight ? 'text-amber-950 font-black' : 'text-amber-400'}`}>{order.utrReference}</strong>
                               </div>
                             ) : (
-                              <div className="text-[11px] text-zinc-500 font-mono">No UTR submitted</div>
+                              <div className="text-[11px] text-zinc-500 font-mono break-words">No UTR submitted</div>
                             )}
                           </div>
                         )}
                       </td>
 
                       {/* Column 5: Order Submission Date */}
-                      <td className="py-3.5 px-4">
-                        <div className={`text-xs font-bold ${isLight ? 'text-slate-900 font-bold' : 'text-zinc-200'}`}>
+                      <td className="py-3 px-2.5 lg:px-3 align-top overflow-hidden">
+                        <div className={`text-[11px] lg:text-xs font-bold break-words leading-snug ${isLight ? 'text-slate-900 font-bold' : 'text-zinc-200'}`}>
                           {new Date(order.submittedAt || order.createdAt).toLocaleDateString('en-IN', {
                             day: '2-digit',
                             month: 'short',
                             year: 'numeric',
                           })}
                         </div>
-                        <div className={`text-[11px] ${isLight ? 'text-slate-500' : 'text-zinc-500'}`}>
+                        <div className={`text-[10px] lg:text-[11px] break-words ${isLight ? 'text-slate-500' : 'text-zinc-500'}`}>
                           {new Date(order.submittedAt || order.createdAt).toLocaleTimeString('en-IN', {
                             hour: '2-digit',
                             minute: '2-digit',
@@ -2040,22 +2040,22 @@ export const AdminPurchaseManager: React.FC<AdminPurchaseManagerProps> = ({
                       </td>
 
                       {/* Column 6: Admin Approval Status */}
-                      <td className="py-3.5 px-4">
-                        <div className="space-y-1.5">
-                          <div>{getStatusBadge(order.status)}</div>
-                          <div>{renderEmailStatusBadge(order)}</div>
+                      <td className="py-3 px-2.5 lg:px-3 align-top overflow-hidden">
+                        <div className="space-y-1.5 min-w-0 max-w-full">
+                          <div className="max-w-full">{getStatusBadge(order.status)}</div>
+                          <div className="max-w-full">{renderEmailStatusBadge(order)}</div>
                         </div>
                       </td>
 
                       {/* Column 7: Actions */}
-                      <td className="py-3.5 px-4 text-right">
-                        <div className="flex items-center justify-end gap-1.5 flex-wrap">
+                      <td className="py-3 px-2.5 lg:px-3 text-right align-top overflow-hidden">
+                        <div className="flex items-center justify-end gap-1 flex-wrap max-w-full">
                           {/* Quick Decision Buttons */}
                           {!isApproved ? (
                             <button
                               type="button"
                               onClick={() => handleDecideOrder('approve', order)}
-                              className="py-1.5 px-3 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-mono font-bold text-xs shadow-xs transition-colors cursor-pointer"
+                              className="py-1 px-2.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-mono font-bold text-[11px] shadow-xs transition-colors cursor-pointer max-w-full"
                               title="Approve Order & Grant Access"
                             >
                               Approve
@@ -2066,16 +2066,16 @@ export const AdminPurchaseManager: React.FC<AdminPurchaseManagerProps> = ({
                                 type="button"
                                 disabled={sendingEmailOrderId === order.id}
                                 onClick={() => handleSendApprovalEmail(order)}
-                                className="py-1.5 px-2.5 rounded-lg bg-sky-600 hover:bg-sky-500 text-white font-mono font-bold text-xs shadow-xs transition-colors cursor-pointer inline-flex items-center gap-1 disabled:opacity-50"
+                                className="py-1 px-2 rounded-lg bg-sky-600 hover:bg-sky-500 text-white font-mono font-bold text-[11px] shadow-xs transition-colors cursor-pointer inline-flex items-center gap-1 disabled:opacity-50 max-w-full"
                                 title={order.customerEmail ? `Send Google Drive link email to ${order.customerEmail}` : 'Add email & send Drive link'}
                               >
-                                {sendingEmailOrderId === order.id ? <RefreshCw size={12} className="animate-spin" /> : <Send size={12} />}
+                                {sendingEmailOrderId === order.id ? <RefreshCw size={11} className="animate-spin shrink-0" /> : <Send size={11} className="shrink-0" />}
                                 <span>{order.emailNotificationStatus === 'sent' ? 'Resend' : 'Email'}</span>
                               </button>
                               <button
                                 type="button"
                                 onClick={() => handleDecideOrder('revoke', order)}
-                                className="py-1.5 px-2.5 rounded-lg bg-rose-600 hover:bg-rose-500 text-white font-mono font-bold text-xs shadow-xs transition-colors cursor-pointer"
+                                className="py-1 px-2 rounded-lg bg-rose-600 hover:bg-rose-500 text-white font-mono font-bold text-[11px] shadow-xs transition-colors cursor-pointer max-w-full"
                                 title="Revoke Approval & Lock Access"
                               >
                                 Revoke
@@ -2087,7 +2087,7 @@ export const AdminPurchaseManager: React.FC<AdminPurchaseManagerProps> = ({
                             <button
                               type="button"
                               onClick={() => handleDecideOrder('reject', order)}
-                              className={`py-1.5 px-2.5 rounded-lg font-mono font-bold text-xs border transition-colors cursor-pointer ${
+                              className={`py-1 px-2 rounded-lg font-mono font-bold text-[11px] border transition-colors cursor-pointer max-w-full ${
                                 isLight
                                   ? 'border-rose-300 text-rose-900 bg-rose-50 hover:bg-rose-100'
                                   : 'border-rose-500/30 text-rose-300 bg-rose-500/10 hover:bg-rose-500/20'
@@ -2102,7 +2102,7 @@ export const AdminPurchaseManager: React.FC<AdminPurchaseManagerProps> = ({
                           <button
                             type="button"
                             onClick={() => setActiveReviewOrder(order)}
-                            className={`p-1.5 rounded-lg border cursor-pointer transition-colors ${
+                            className={`p-1.5 rounded-lg border cursor-pointer transition-colors shrink-0 ${
                               isLight
                                 ? 'bg-slate-100 hover:bg-slate-200 border-slate-300 text-slate-800'
                                 : 'bg-white/5 hover:bg-white/10 border-white/10 text-zinc-300'
@@ -2115,7 +2115,7 @@ export const AdminPurchaseManager: React.FC<AdminPurchaseManagerProps> = ({
                           <button
                             type="button"
                             onClick={() => handleStartEdit(order)}
-                            className={`p-1.5 rounded-lg border cursor-pointer transition-colors ${
+                            className={`p-1.5 rounded-lg border cursor-pointer transition-colors shrink-0 ${
                               isLight
                                 ? 'bg-slate-100 hover:bg-slate-200 border-slate-300 text-slate-800'
                                 : 'bg-white/5 hover:bg-white/10 border-white/10 text-zinc-300'
@@ -2128,7 +2128,7 @@ export const AdminPurchaseManager: React.FC<AdminPurchaseManagerProps> = ({
                           <button
                             type="button"
                             onClick={() => setDeletingOrder(order)}
-                            className={`p-1.5 rounded-lg border cursor-pointer transition-colors ${
+                            className={`p-1.5 rounded-lg border cursor-pointer transition-colors shrink-0 ${
                               isLight
                                 ? 'bg-rose-50 hover:bg-rose-100 border-rose-300 text-rose-900'
                                 : 'bg-rose-500/10 hover:bg-rose-500/20 border-rose-500/20 text-rose-400'
@@ -2141,7 +2141,7 @@ export const AdminPurchaseManager: React.FC<AdminPurchaseManagerProps> = ({
                           <button
                             type="button"
                             onClick={() => setActiveAuditOrder(order)}
-                            className={`p-1.5 rounded-lg border cursor-pointer transition-colors ${
+                            className={`p-1.5 rounded-lg border cursor-pointer transition-colors shrink-0 ${
                               isLight
                                 ? 'bg-slate-100 hover:bg-slate-200 border-slate-300 text-slate-800'
                                 : 'bg-white/5 hover:bg-white/10 border-white/10 text-zinc-300'

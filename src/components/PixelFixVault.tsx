@@ -239,6 +239,8 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
   const privateRevisionRef = useRef<number>(0);
 
   const tokenRef = useRef<string | null>(null);
+  const itemsCountRef = useRef<number>(0);
+  const privateItemsCountRef = useRef<number>(0);
 
   const [passwordInput, setPasswordInput] = useState<string>('');
   const [confirmSetupPasswordInput, setConfirmSetupPasswordInput] = useState<string>('');
@@ -355,6 +357,14 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
   const [syncStatus, setSyncStatus] = useState<'connected' | 'connecting' | 'offline' | 'syncing'>('offline');
   const [lastSyncTime, setLastSyncTime] = useState<string>('Just now');
 
+  useEffect(() => {
+    itemsCountRef.current = items.length;
+  }, [items.length]);
+
+  useEffect(() => {
+    privateItemsCountRef.current = privateItems.length;
+  }, [privateItems.length]);
+
   // Navigation & View Mode
   const [activeTab, setActiveTab] = useState<'files' | 'links' | 'kb'>('files');
   const [selectedFolder, setSelectedFolder] = useState<string>('All');
@@ -428,27 +438,30 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
   const isPrivateFolderSelected = selectedFolder === PRIVATE_FOLDER_KEY;
   const isPrivateFolderUnlocked = Boolean(token && privateToken);
 
-  // Helper Headers for Server Requests (strictly Bearer session token)
+  // Helper Headers for Server Requests (strictly Bearer session token from freshest ref)
   const getAuthHeaders = useCallback(() => {
+    const activeToken = tokenRef.current || token;
     const headers: Record<string, string> = {
       'Content-Type': 'application/json'
     };
-    if (token) {
-      headers['Authorization'] = `Bearer ${token}`;
+    if (activeToken) {
+      headers['Authorization'] = `Bearer ${activeToken}`;
     }
     return headers;
   }, [token]);
 
-  // Helper Headers for Private Folder Requests (strictly dual-token authenticated)
+  // Helper Headers for Private Folder Requests (strictly dual-token authenticated from freshest refs)
   const getPrivateAuthHeaders = useCallback(() => {
+    const activeToken = tokenRef.current || token;
+    const activePrivateToken = privateTokenRef.current || privateToken;
     const headers: Record<string, string> = {
       'Content-Type': 'application/json'
     };
-    if (token) {
-      headers['Authorization'] = `Bearer ${token}`;
+    if (activeToken) {
+      headers['Authorization'] = `Bearer ${activeToken}`;
     }
-    if (privateToken) {
-      headers['x-private-folder-token'] = privateToken;
+    if (activePrivateToken) {
+      headers['x-private-folder-token'] = activePrivateToken;
     }
     return headers;
   }, [token, privateToken]);
@@ -508,7 +521,9 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
     if (!vTok || !pTok) return false;
     if (showSpinner) setIsLoadingPrivateItems(true);
     try {
-      const qs = deltaOnly && privateRevisionRef.current > 0 ? `?since=${privateRevisionRef.current}` : '';
+      // Never request a revision-only delta if local items are empty
+      const shouldUseDelta = deltaOnly && privateRevisionRef.current > 0 && privateItemsCountRef.current > 0;
+      const qs = shouldUseDelta ? `?since=${privateRevisionRef.current}` : '';
       const { res, data } = await safeVaultFetch(`/api/vault/private-folder/items${qs}`, {
         method: 'GET',
         headers: {
@@ -532,6 +547,7 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
       setPrivateSyncStatus('connected');
 
       if (!data.unchanged && Array.isArray(data.items)) {
+        privateItemsCountRef.current = data.items.length;
         setPrivateItems(data.items);
         if (Array.isArray(data.folders) && data.folders.length > 0) {
           setPrivateFolders(data.folders);
@@ -555,19 +571,21 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
   useEffect(() => {
     if (!token || !privateToken || !isPrivateFolderSelected) {
       if (!privateToken) {
+        privateItemsCountRef.current = 0;
         setPrivateItems([]);
       }
       setIsLoadingPrivateItems(false);
       return;
     }
 
-    if (skipNextPrivateFetchRef.current) {
+    if (skipNextPrivateFetchRef.current && privateItemsCountRef.current > 0) {
       skipNextPrivateFetchRef.current = false;
       setIsLoadingPrivateItems(false);
       return;
     }
+    skipNextPrivateFetchRef.current = false;
 
-    void fetchPrivateState(true);
+    void fetchPrivateState(true, false);
   }, [token, privateToken, isPrivateFolderSelected, fetchPrivateState]);
 
   // Load authenticated blob preview for uploaded image files inside view_item modal
@@ -625,7 +643,8 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
   // Authenticate Private Folder (Independent Server-Side Verification + Zero-Latency Hydration)
   const handleUnlockPrivateFolder = async (e?: React.FormEvent) => {
     if (e) e.preventDefault();
-    if (!token) {
+    const activeVaultToken = tokenRef.current || token;
+    if (!activeVaultToken) {
       setPrivateAuthError('Please unlock the Vault first.');
       return;
     }
@@ -661,16 +680,29 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
           method: 'POST',
           credentials: 'include',
           cache: 'no-store',
-          headers: getAuthHeaders(),
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${tokenRef.current || activeVaultToken}`
+          },
           body: JSON.stringify({ password: effectivePassword }),
           signal: controller.signal
         });
 
-      let res = await sendRequest();
-      let parsed = await parseVaultResponse(res);
+      let res: Response;
+      let parsed: Awaited<ReturnType<typeof parseVaultResponse>>;
+      try {
+        res = await sendRequest();
+        parsed = await parseVaultResponse(res);
+      } catch (firstErr: any) {
+        if (firstErr?.name === 'AbortError') throw firstErr;
+        // Retry once on transient network drop
+        await new Promise((resolve) => setTimeout(resolve, 600));
+        res = await sendRequest();
+        parsed = await parseVaultResponse(res);
+      }
 
-      // Retry once automatically if server is briefly warming up
-      if (!parsed.data && parsed.isWarmup) {
+      // Retry once automatically if server is briefly warming up or returned a transient 5xx
+      if (!parsed.data && (parsed.isWarmup || res.status >= 500)) {
         await new Promise((resolve) => setTimeout(resolve, 800));
         res = await sendRequest();
         parsed = await parseVaultResponse(res);
@@ -691,7 +723,7 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
           setPrivateAuthError('The Vault server is waking up. Please click Unlock again in a moment.');
           return;
         }
-        throw new Error('Unexpected server response');
+        throw new Error(`Unexpected server response (${res.status})`);
       }
 
       const data = parsed.data;
@@ -702,6 +734,10 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
       }
 
       if (res.status === 401 && data.code === 'VAULT_AUTH_REQUIRED') {
+        tokenRef.current = null;
+        privateTokenRef.current = null;
+        itemsCountRef.current = 0;
+        privateItemsCountRef.current = 0;
         setToken(null);
         setItems([]);
         setPrivateToken(null);
@@ -728,13 +764,16 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
         privateRevisionRef.current = data.revision;
       }
       if (Array.isArray(data.items)) {
+        privateItemsCountRef.current = data.items.length;
         setPrivateItems(data.items);
         if (Array.isArray(data.folders) && data.folders.length > 0) {
           setPrivateFolders(data.folders);
         }
-        skipNextPrivateFetchRef.current = true;
+        skipNextPrivateFetchRef.current = data.items.length > 0;
         setPrivateSyncStatus('connected');
         setLastSyncTime(new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }));
+      } else {
+        skipNextPrivateFetchRef.current = false;
       }
 
       setPrivateToken(data.privateToken);
@@ -831,7 +870,9 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
       setIsLoadingItems(true);
     }
     try {
-      const qs = deltaOnly && vaultRevisionRef.current > 0 ? `?since=${vaultRevisionRef.current}` : '';
+      // Never request a revision-only delta if local items are empty
+      const shouldUseDelta = deltaOnly && vaultRevisionRef.current > 0 && itemsCountRef.current > 0;
+      const qs = shouldUseDelta ? `?since=${vaultRevisionRef.current}` : '';
       const { res, data } = await safeVaultFetch(`/api/vault/items${qs}`, {
         method: 'GET',
         headers: {
@@ -841,6 +882,8 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
       });
 
       if (res.status === 401 || res.status === 403) {
+        tokenRef.current = null;
+        itemsCountRef.current = 0;
         setToken(null);
         setItems([]);
         setTechnicalLinks([]);
@@ -856,6 +899,7 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
       setSyncStatus('connected');
 
       if (!data.unchanged && Array.isArray(data.items)) {
+        itemsCountRef.current = data.items.length;
         setItems(data.items);
         if (Array.isArray(data.folders) && data.folders.length > 0) {
           setFolders(data.folders);
@@ -879,17 +923,19 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
 
   useEffect(() => {
     if (!token) {
+      itemsCountRef.current = 0;
       setItems([]);
       setTechnicalLinks([]);
       setIsLoadingItems(false);
       return;
     }
-    if (skipNextVaultFetchRef.current) {
+    if (skipNextVaultFetchRef.current && itemsCountRef.current > 0) {
       skipNextVaultFetchRef.current = false;
       setIsLoadingItems(false);
       return;
     }
-    void fetchVaultState(true);
+    skipNextVaultFetchRef.current = false;
+    void fetchVaultState(true, false);
   }, [token, fetchVaultState]);
 
   // Strict Server-Side Password Authentication (with instant payload hydration & first-run setup support)
@@ -983,14 +1029,18 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
         vaultRevisionRef.current = data.revision;
       }
       if (Array.isArray(data.items)) {
+        itemsCountRef.current = data.items.length;
         setItems(data.items);
         if (Array.isArray(data.folders) && data.folders.length > 0) {
           setFolders(data.folders);
         }
         setTechnicalLinks(INITIAL_TECHNICAL_LINKS);
-        skipNextVaultFetchRef.current = true;
+        skipNextVaultFetchRef.current = data.items.length > 0;
         setSyncStatus('connected');
         setLastSyncTime(new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }));
+      } else {
+        skipNextVaultFetchRef.current = false;
+        setSyncStatus('connecting');
       }
 
       const ttlMs = typeof data.expiresIn === 'number' && data.expiresIn > 0 ? data.expiresIn * 1000 : VAULT_INACTIVITY_TIMEOUT_MS;
@@ -1123,6 +1173,12 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
       }
 
       if (res.ok && data && data.success && typeof data.expiresIn === 'number') {
+        if (typeof data.token === 'string' && data.token) {
+          tokenRef.current = data.token;
+        }
+        if (typeof data.privateToken === 'string' && data.privateToken) {
+          privateTokenRef.current = data.privateToken;
+        }
         const ttlMs = Math.max(0, data.expiresIn * 1000);
         vaultDeadlineRef.current = Date.now() + ttlMs;
         setRemainingSeconds(Math.ceil(ttlMs / 1000));
@@ -1348,6 +1404,14 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
         });
         eventSource = es;
 
+        es.onopen = () => {
+          if (disposed) return;
+          reconnectDelay = 1500;
+          consecutivePollFailures = 0;
+          stopFallbackPolling();
+          setSyncStatus('connected');
+        };
+
         es.addEventListener('connected', (evt) => {
           if (disposed) return;
           reconnectDelay = 1500;
@@ -1365,7 +1429,7 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
               serverRev = payload.revision;
             }
           } catch {}
-          if (isReconnect || (serverRev > 0 && serverRev !== vaultRevisionRef.current)) {
+          if (isReconnect || itemsCountRef.current === 0 || (serverRev > 0 && serverRev !== vaultRevisionRef.current)) {
             void fetchVaultState(false, false);
           }
         });
@@ -1614,6 +1678,14 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
         });
         eventSource = es;
 
+        es.onopen = () => {
+          if (disposed) return;
+          reconnectDelay = 1500;
+          consecutivePollFailures = 0;
+          stopFallbackPolling();
+          setPrivateSyncStatus('connected');
+        };
+
         es.addEventListener('connected', (evt) => {
           if (disposed) return;
           reconnectDelay = 1500;
@@ -1628,7 +1700,7 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
               serverRev = payload.revision;
             }
           } catch {}
-          if (isReconnect || (serverRev > 0 && serverRev !== privateRevisionRef.current)) {
+          if (isReconnect || privateItemsCountRef.current === 0 || (serverRev > 0 && serverRev !== privateRevisionRef.current)) {
             void fetchPrivateState(false, false);
           }
         });
@@ -2916,7 +2988,18 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
           {/* Sync, Digital Session Clock & Action Header Controls */}
           <div className="flex items-center gap-1.5 sm:gap-2.5 shrink-0">
             {isUnlocked && (
-              <div className="flex items-center gap-1 sm:gap-1.5 px-2 sm:px-2.5 py-1 rounded-full bg-white/5 border border-white/10 text-[9px] sm:text-[10px] font-mono shrink-0">
+              <button
+                type="button"
+                onClick={() => {
+                  if (isPrivateFolderSelected && isPrivateFolderUnlocked) {
+                    void fetchPrivateState(false, false);
+                  } else {
+                    void fetchVaultState(false, false);
+                  }
+                }}
+                title="Live sync status — click to refresh now"
+                className="flex items-center gap-1 sm:gap-1.5 px-2 sm:px-2.5 py-1 rounded-full bg-white/5 hover:bg-white/10 border border-white/10 text-[9px] sm:text-[10px] font-mono shrink-0 cursor-pointer transition-colors"
+              >
                 {syncStatus === 'syncing' ? (
                   <>
                     <RefreshCw size={10} className="text-[#FF5500] animate-spin shrink-0" />
@@ -2960,7 +3043,7 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
                     </span>
                   </>
                 )}
-              </div>
+              </button>
             )}
 
             {!isUnlocked ? (
