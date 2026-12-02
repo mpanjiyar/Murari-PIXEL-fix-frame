@@ -337,66 +337,67 @@ function timingSafeStringEqual(a: string, b: string): boolean {
   return crypto.timingSafeEqual(hashA, hashB);
 }
 
+function collectNormalizedEnvSecrets(candidates: Array<string | undefined>): string[] {
+  const seen = new Set<string>();
+  const result: string[] = [];
+  const pushUnique = (val: string) => {
+    if (val && !seen.has(val)) {
+      seen.add(val);
+      result.push(val);
+    }
+  };
+  for (const raw of candidates) {
+    if (typeof raw !== "string") continue;
+    const normalized = normalizePasswordInput(raw);
+    pushUnique(normalized);
+    if (raw !== normalized) {
+      pushUnique(raw);
+    }
+    // Also tolerate values accidentally pasted with surrounding quotes in cloud secret managers
+    if (
+      normalized.length >= 2 &&
+      ((normalized.startsWith('"') && normalized.endsWith('"')) ||
+        (normalized.startsWith("'") && normalized.endsWith("'")))
+    ) {
+      const unquoted = normalizePasswordInput(normalized.slice(1, -1));
+      pushUnique(unquoted);
+    }
+  }
+  return result;
+}
+
 function getConfiguredEnvVaultPasswords(): string[] {
-  const candidates = [
+  return collectNormalizedEnvSecrets([
     process.env.VAULT_PASSWORD,
     process.env.PIXELFIX_VAULT_PASSWORD,
     process.env.VAULT_INITIAL_PASSWORD
-  ];
-  const seen = new Set<string>();
-  const result: string[] = [];
-  for (const raw of candidates) {
-    if (typeof raw !== "string") continue;
-    const normalized = normalizePasswordInput(raw);
-    if (normalized && !seen.has(normalized)) {
-      seen.add(normalized);
-      result.push(normalized);
-    }
-    if (raw && raw !== normalized && !seen.has(raw)) {
-      seen.add(raw);
-      result.push(raw);
-    }
-  }
-  return result;
+  ]);
 }
 
 function getConfiguredEnvPrivatePasswords(): string[] {
-  const candidates = [
+  return collectNormalizedEnvSecrets([
     process.env.PRIVATE_FOLDER_PASSWORD,
     process.env.PIXELFIX_PRIVATE_FOLDER_PASSWORD,
     process.env.PIXELFIX_PROTECTED_FILE_PASSWORD
-  ];
-  const seen = new Set<string>();
-  const result: string[] = [];
-  for (const raw of candidates) {
-    if (typeof raw !== "string") continue;
-    const normalized = normalizePasswordInput(raw);
-    if (normalized && !seen.has(normalized)) {
-      seen.add(normalized);
-      result.push(normalized);
-    }
-    if (raw && raw !== normalized && !seen.has(raw)) {
-      seen.add(raw);
-      result.push(raw);
-    }
-  }
-  return result;
+  ]);
 }
 
-function getConfiguredAdminKey(): string {
-  const raw = process.env.ADMIN_KEY;
-  if (typeof raw !== "string") return "";
-  return normalizePasswordInput(raw);
+function getConfiguredAdminKeys(): string[] {
+  return collectNormalizedEnvSecrets([
+    process.env.ADMIN_KEY,
+    process.env.PIXELFIX_ADMIN_KEY,
+    process.env.ADMIN_SECRET
+  ]);
 }
 
-// Synchronize configured server env password into salted scrypt auth file when not overridden by in-app password change.
-// Ensures cross-environment consistency (dev, shared preview, serverless) without ever writing plaintext passwords.
+// Synchronize configured server env password into salted scrypt auth file ONLY when uninitialized or previously env-synced.
+// Ensures cross-environment consistency without ever overwriting user-updated passwords or writing plaintext.
 function syncConfiguredEnvAuthHashes(): void {
   try {
     const primaryVaultEnv = getConfiguredEnvVaultPassword();
     if (primaryVaultEnv) {
       const existingVault = loadStoredAuthData();
-      if (!existingVault?.userUpdated) {
+      if (!existingVault || existingVault.userUpdated === false) {
         const matchesExisting =
           existingVault && verifyPasswordHash(primaryVaultEnv, existingVault.salt, existingVault.hash, existingVault.params);
         if (!matchesExisting) {
@@ -424,7 +425,7 @@ function syncConfiguredEnvAuthHashes(): void {
     const primaryPrivateEnv = getConfiguredEnvPrivatePassword();
     if (primaryPrivateEnv) {
       const existingPriv = loadStoredPrivateFolderAuthData();
-      if (!existingPriv?.userUpdated) {
+      if (!existingPriv || existingPriv.userUpdated === false) {
         const matchesExisting =
           existingPriv && verifyPasswordHash(primaryPrivateEnv, existingPriv.salt, existingPriv.hash, existingPriv.params);
         if (!matchesExisting) {
@@ -1545,7 +1546,7 @@ export function registerVaultRoutes(app: express.Application) {
       success: true,
       initialized: isVaultAuthInitialized(),
       privateInitialized: isPrivateFolderAuthInitialized(),
-      adminResetAvailable: Boolean(getConfiguredAdminKey())
+      adminResetAvailable: getConfiguredAdminKeys().length > 0
     });
   });
 
@@ -1553,8 +1554,8 @@ export function registerVaultRoutes(app: express.Application) {
   app.post("/api/vault/admin-reset-password", async (req, res) => {
     res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate, private");
     try {
-      const configuredAdminKey = getConfiguredAdminKey();
-      if (!configuredAdminKey) {
+      const configuredAdminKeys = getConfiguredAdminKeys();
+      if (configuredAdminKeys.length === 0) {
         return res.status(503).json({
           success: false,
           error: "Admin password reset is not enabled on this server."
@@ -1594,9 +1595,11 @@ export function registerVaultRoutes(app: express.Application) {
         return res.status(400).json({ success: false, error: "Admin Key is required." });
       }
 
-      const adminKeyValid =
-        timingSafeStringEqual(normalizedAdminKey, configuredAdminKey) ||
-        (rawAdminKey !== normalizedAdminKey && timingSafeStringEqual(rawAdminKey, configuredAdminKey));
+      const adminKeyValid = configuredAdminKeys.some(
+        (key) =>
+          timingSafeStringEqual(normalizedAdminKey, key) ||
+          (rawAdminKey !== normalizedAdminKey && timingSafeStringEqual(rawAdminKey, key))
+      );
 
       if (!adminKeyValid) {
         const currentAttempts = (rateLimitRecord ? rateLimitRecord.attempts : 0) + 1;
@@ -1727,7 +1730,8 @@ export function registerVaultRoutes(app: express.Application) {
         hash,
         algorithm: "scrypt",
         params: SCRYPT_PARAMS,
-        lastUpdated: new Date().toISOString()
+        lastUpdated: new Date().toISOString(),
+        userUpdated: true
       };
       atomicWriteJson(AUTH_FILE, authData, true);
 
@@ -2643,7 +2647,8 @@ export function registerVaultRoutes(app: express.Application) {
         hash,
         algorithm: "scrypt",
         params: SCRYPT_PARAMS,
-        lastUpdated: new Date().toISOString()
+        lastUpdated: new Date().toISOString(),
+        userUpdated: true
       };
       atomicWriteJson(PRIVATE_AUTH_FILE, authData, true);
 

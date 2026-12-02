@@ -174,6 +174,14 @@ export const AdminVaultManager: React.FC<AdminVaultManagerProps> = ({
   const [showAdminVaultPassword, setShowAdminVaultPassword] = useState(false);
   const [vaultUnlockError, setVaultUnlockError] = useState<string | null>(null);
   const [isUnlockingVault, setIsUnlockingVault] = useState(false);
+  const [adminResetAvailable, setAdminResetAvailable] = useState(false);
+  const [showAdminKeyReset, setShowAdminKeyReset] = useState(false);
+  const [resetAdminKeyInput, setResetAdminKeyInput] = useState('');
+  const [resetNewVaultPw, setResetNewVaultPw] = useState('');
+  const [resetConfirmVaultPw, setResetConfirmVaultPw] = useState('');
+  const [showResetPw, setShowResetPw] = useState(false);
+  const [isResettingVaultPw, setIsResettingVaultPw] = useState(false);
+  const [resetVaultPwError, setResetVaultPwError] = useState<string | null>(null);
   const [liveSyncStatus, setLiveSyncStatus] = useState<'connected' | 'connecting' | 'offline'>('offline');
   const [remainingSeconds, setRemainingSeconds] = useState<number>(Math.round(ADMIN_VAULT_INACTIVITY_MS / 1000));
   const deadlineRef = useRef<number>(0);
@@ -181,6 +189,19 @@ export const AdminVaultManager: React.FC<AdminVaultManagerProps> = ({
   const isPingingRef = useRef<boolean>(false);
   const adminRevisionRef = useRef<number>(0);
   const itemsCountRef = useRef<number>(0);
+
+  useEffect(() => {
+    let active = true;
+    safeAdminFetch('/api/vault/auth-status', { method: 'GET' }, false)
+      .then(({ res, data }) => {
+        if (!active || !res.ok || !data?.success) return;
+        setAdminResetAvailable(Boolean(data.adminResetAvailable));
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, []);
 
   useEffect(() => {
     vaultTokenRef.current = vaultToken;
@@ -329,6 +350,72 @@ export const AdminVaultManager: React.FC<AdminVaultManagerProps> = ({
       setVaultUnlockError('Unable to reach the Vault server right now. Please try again.');
     } finally {
       setIsUnlockingVault(false);
+    }
+  };
+
+  const handleAdminVaultReset = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleanedKey = sanitizeAdminPasswordInput(resetAdminKeyInput);
+    const cleanedNew = sanitizeAdminPasswordInput(resetNewVaultPw);
+    const cleanedConfirm = sanitizeAdminPasswordInput(resetConfirmVaultPw);
+
+    if (!cleanedKey) {
+      setResetVaultPwError('Please enter your Admin Key.');
+      return;
+    }
+    if (cleanedNew.length < 8) {
+      setResetVaultPwError('New password must be at least 8 characters long.');
+      return;
+    }
+    if (cleanedNew !== cleanedConfirm) {
+      setResetVaultPwError('New passwords do not match.');
+      return;
+    }
+
+    setIsResettingVaultPw(true);
+    setResetVaultPwError(null);
+    try {
+      const { res, data } = await safeAdminFetch(
+        '/api/vault/admin-reset-password',
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            adminKey: cleanedKey,
+            target: 'vault',
+            newPassword: cleanedNew
+          })
+        },
+        true
+      );
+      if (!res.ok || !data?.success || !data?.token) {
+        setResetVaultPwError(data?.error || 'Could not reset Vault password. Please check your Admin Key.');
+        return;
+      }
+      if (Array.isArray(data.items)) {
+        itemsCountRef.current = data.items.length;
+        setItems(data.items);
+      }
+      if (typeof data.revision === 'number') {
+        adminRevisionRef.current = data.revision;
+      }
+      const ttlSeconds = typeof data.expiresIn === 'number' ? data.expiresIn : Math.round(ADMIN_VAULT_INACTIVITY_MS / 1000);
+      deadlineRef.current = Date.now() + ttlSeconds * 1000;
+      lastPingRef.current = Date.now();
+      setRemainingSeconds(ttlSeconds);
+      setLiveSyncStatus('connected');
+      vaultTokenRef.current = data.token;
+      setVaultToken(data.token);
+      setShowAdminKeyReset(false);
+      setResetAdminKeyInput('');
+      setResetNewVaultPw('');
+      setResetConfirmVaultPw('');
+      setResetVaultPwError(null);
+      setVaultUnlockError(null);
+    } catch {
+      setResetVaultPwError('Unable to reach server while resetting password. Please try again.');
+    } finally {
+      setIsResettingVaultPw(false);
     }
   };
 
@@ -942,41 +1029,137 @@ export const AdminVaultManager: React.FC<AdminVaultManagerProps> = ({
           </div>
         )}
 
-        <form onSubmit={handleUnlockAdminVault} className="space-y-3">
-          <div className="relative">
-            <input
-              ref={vaultUnlockInputRef}
-              type={showAdminVaultPassword ? 'text' : 'password'}
-              value={vaultUnlockInput}
-              onChange={(e) => {
-                setVaultUnlockInput(e.target.value);
-                setVaultUnlockError(null);
-              }}
-              placeholder="Enter Vault password..."
-              autoComplete="current-password"
-              autoCapitalize="none"
-              autoCorrect="off"
-              spellCheck={false}
-              className="w-full bg-[#0d0e17] border border-white/15 focus:border-[#FF5500] rounded-xl pl-3.5 pr-10 py-2.5 text-xs text-white outline-none font-mono"
-            />
+        {!showAdminKeyReset ? (
+          <form onSubmit={handleUnlockAdminVault} className="space-y-3">
+            <div className="relative">
+              <input
+                ref={vaultUnlockInputRef}
+                type={showAdminVaultPassword ? 'text' : 'password'}
+                value={vaultUnlockInput}
+                onChange={(e) => {
+                  setVaultUnlockInput(e.target.value);
+                  setVaultUnlockError(null);
+                }}
+                placeholder="Enter Vault password..."
+                autoComplete="current-password"
+                autoCapitalize="none"
+                autoCorrect="off"
+                spellCheck={false}
+                className="w-full bg-[#0d0e17] border border-white/15 focus:border-[#FF5500] rounded-xl pl-3.5 pr-10 py-2.5 text-xs text-white outline-none font-mono"
+              />
+              <button
+                type="button"
+                onClick={() => setShowAdminVaultPassword((prev) => !prev)}
+                aria-label={showAdminVaultPassword ? 'Hide password' : 'Show password'}
+                className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-white p-1 cursor-pointer"
+              >
+                <Eye size={15} />
+              </button>
+            </div>
             <button
-              type="button"
-              onClick={() => setShowAdminVaultPassword((prev) => !prev)}
-              aria-label={showAdminVaultPassword ? 'Hide password' : 'Show password'}
-              className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-white p-1 cursor-pointer"
+              type="submit"
+              disabled={isUnlockingVault}
+              className="w-full py-2.5 rounded-xl bg-[#FF5500] hover:bg-[#FF4400] text-white text-xs font-mono font-bold uppercase flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
             >
-              <Eye size={15} />
+              <Unlock size={14} />
+              <span>{isUnlockingVault ? 'Verifying...' : 'Unlock Vault Manager'}</span>
             </button>
-          </div>
-          <button
-            type="submit"
-            disabled={isUnlockingVault}
-            className="w-full py-2.5 rounded-xl bg-[#FF5500] hover:bg-[#FF4400] text-white text-xs font-mono font-bold uppercase flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
-          >
-            <Unlock size={14} />
-            <span>{isUnlockingVault ? 'Verifying...' : 'Unlock Vault Manager'}</span>
-          </button>
-        </form>
+
+            {adminResetAvailable && (
+              <div className="text-center pt-1">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowAdminKeyReset(true);
+                    setResetAdminKeyInput('');
+                    setResetNewVaultPw('');
+                    setResetConfirmVaultPw('');
+                    setResetVaultPwError(null);
+                    setVaultUnlockError(null);
+                  }}
+                  className="text-[11px] font-mono text-slate-400 hover:text-[#FF5500] underline underline-offset-4 transition-colors cursor-pointer"
+                >
+                  Forgot password? Reset with Admin Key
+                </button>
+              </div>
+            )}
+          </form>
+        ) : (
+          <form onSubmit={handleAdminVaultReset} className="space-y-3">
+            {resetVaultPwError && (
+              <div className="p-3 rounded-xl bg-rose-500/10 border border-rose-500/30 text-rose-400 text-xs flex items-center gap-2 font-mono">
+                <AlertCircle size={14} className="shrink-0" />
+                <span>{resetVaultPwError}</span>
+              </div>
+            )}
+            <div className="relative">
+              <input
+                type={showResetPw ? 'text' : 'password'}
+                value={resetAdminKeyInput}
+                onChange={(e) => {
+                  setResetAdminKeyInput(e.target.value);
+                  setResetVaultPwError(null);
+                }}
+                placeholder="Enter Admin Key..."
+                autoComplete="off"
+                disabled={isResettingVaultPw}
+                className="w-full bg-[#0d0e17] border border-white/15 focus:border-[#FF5500] rounded-xl pl-3.5 pr-10 py-2.5 text-xs text-white outline-none font-mono"
+              />
+              <button
+                type="button"
+                onClick={() => setShowResetPw((prev) => !prev)}
+                aria-label={showResetPw ? 'Hide passwords' : 'Show passwords'}
+                className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-white p-1 cursor-pointer"
+              >
+                <Eye size={15} />
+              </button>
+            </div>
+            <input
+              type={showResetPw ? 'text' : 'password'}
+              value={resetNewVaultPw}
+              onChange={(e) => {
+                setResetNewVaultPw(e.target.value);
+                setResetVaultPwError(null);
+              }}
+              placeholder="New Vault password (min 8 chars)..."
+              autoComplete="new-password"
+              disabled={isResettingVaultPw}
+              className="w-full bg-[#0d0e17] border border-white/15 focus:border-[#FF5500] rounded-xl px-3.5 py-2.5 text-xs text-white outline-none font-mono"
+            />
+            <input
+              type={showResetPw ? 'text' : 'password'}
+              value={resetConfirmVaultPw}
+              onChange={(e) => {
+                setResetConfirmVaultPw(e.target.value);
+                setResetVaultPwError(null);
+              }}
+              placeholder="Confirm new Vault password..."
+              autoComplete="new-password"
+              disabled={isResettingVaultPw}
+              className="w-full bg-[#0d0e17] border border-white/15 focus:border-[#FF5500] rounded-xl px-3.5 py-2.5 text-xs text-white outline-none font-mono"
+            />
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setShowAdminKeyReset(false);
+                  setResetVaultPwError(null);
+                }}
+                className="px-3.5 py-2.5 rounded-xl bg-white/5 hover:bg-white/10 text-slate-300 text-xs font-mono font-bold cursor-pointer"
+              >
+                Back
+              </button>
+              <button
+                type="submit"
+                disabled={isResettingVaultPw}
+                className="flex-1 py-2.5 rounded-xl bg-[#FF5500] hover:bg-[#FF4400] text-white text-xs font-mono font-bold uppercase flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
+              >
+                <KeyRound size={14} />
+                <span>{isResettingVaultPw ? 'Resetting...' : 'Reset & Unlock'}</span>
+              </button>
+            </div>
+          </form>
+        )}
       </div>
     );
   }

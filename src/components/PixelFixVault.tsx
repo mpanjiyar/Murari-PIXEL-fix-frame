@@ -576,7 +576,7 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
         }
       });
 
-      if (res.status === 401 || res.status === 403) {
+      if (res.status === 401 && (data?.code === 'PRIVATE_FOLDER_LOCKED' || data?.code === 'VAULT_AUTH_REQUIRED')) {
         lockPrivateFolder(true);
         setPrivateAuthError('Private Folder session expired. Please enter your password again.');
         return false;
@@ -1804,7 +1804,7 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
 
           if (disposed) return;
 
-          if (ticketRes.status === 401 || ticketRes.status === 403) {
+          if (ticketRes.status === 401 && (ticketData?.code === 'PRIVATE_FOLDER_LOCKED' || ticketData?.code === 'VAULT_AUTH_REQUIRED')) {
             lockPrivateFolder(true);
             setPrivateAuthError('Private Folder session expired. Please unlock again.');
             return;
@@ -3421,25 +3421,39 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
                     <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-300 font-mono">
                       Admin Key
                     </label>
-                    <input
-                      type="password"
-                      value={resetAdminKeyInput}
-                      onChange={(e) => {
-                        setResetAdminKeyInput(e.target.value);
-                        setResetError(null);
-                      }}
-                      placeholder="Enter Admin Key..."
-                      autoComplete="off"
-                      disabled={isResettingPw}
-                      className="w-full bg-[#08090f] border border-white/15 focus:border-[#FF5500] rounded-xl px-4 py-2.5 text-xs text-white placeholder-slate-500 outline-none font-mono"
-                    />
+                    <div className="relative">
+                      <input
+                        type={showPassword ? 'text' : 'password'}
+                        value={resetAdminKeyInput}
+                        onChange={(e) => {
+                          setResetAdminKeyInput(e.target.value);
+                          setResetError(null);
+                        }}
+                        placeholder="Enter Admin Key..."
+                        autoComplete="off"
+                        autoCapitalize="none"
+                        autoCorrect="off"
+                        spellCheck={false}
+                        disabled={isResettingPw}
+                        className="w-full bg-[#08090f] border border-white/15 focus:border-[#FF5500] rounded-xl pl-4 pr-10 py-2.5 text-xs text-white placeholder-slate-500 outline-none font-mono"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setShowPassword(!showPassword)}
+                        className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-white p-1 cursor-pointer"
+                        title={showPassword ? 'Hide values' : 'Show values'}
+                        aria-label={showPassword ? 'Hide values' : 'Show values'}
+                      >
+                        {showPassword ? <EyeOff size={15} /> : <Eye size={15} />}
+                      </button>
+                    </div>
                   </div>
                   <div className="space-y-1">
                     <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-300 font-mono">
                       New Vault Password (min 8 chars)
                     </label>
                     <input
-                      type="password"
+                      type={showPassword ? 'text' : 'password'}
                       value={resetNewPwInput}
                       onChange={(e) => {
                         setResetNewPwInput(e.target.value);
@@ -3447,6 +3461,9 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
                       }}
                       placeholder="Enter new Vault password..."
                       autoComplete="new-password"
+                      autoCapitalize="none"
+                      autoCorrect="off"
+                      spellCheck={false}
                       disabled={isResettingPw}
                       className="w-full bg-[#08090f] border border-white/15 focus:border-[#FF5500] rounded-xl px-4 py-2.5 text-xs text-white placeholder-slate-500 outline-none font-mono"
                     />
@@ -3456,7 +3473,7 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
                       Confirm New Password
                     </label>
                     <input
-                      type="password"
+                      type={showPassword ? 'text' : 'password'}
                       value={resetConfirmPwInput}
                       onChange={(e) => {
                         setResetConfirmPwInput(e.target.value);
@@ -3464,6 +3481,9 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
                       }}
                       placeholder="Re-enter new Vault password..."
                       autoComplete="new-password"
+                      autoCapitalize="none"
+                      autoCorrect="off"
+                      spellCheck={false}
                       disabled={isResettingPw}
                       className="w-full bg-[#08090f] border border-white/15 focus:border-[#FF5500] rounded-xl px-4 py-2.5 text-xs text-white placeholder-slate-500 outline-none font-mono"
                     />
@@ -4178,25 +4198,39 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
                             <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-300 font-mono">
                               Admin Key
                             </label>
-                            <input
-                              type="password"
-                              value={resetAdminKeyInput}
-                              onChange={(e) => {
-                                setResetAdminKeyInput(e.target.value);
-                                setResetError(null);
-                              }}
-                              placeholder="Enter Admin Key..."
-                              autoComplete="off"
-                              disabled={isResettingPw}
-                              className="w-full bg-[#08090f] border border-white/15 focus:border-rose-500 rounded-xl px-4 py-2.5 text-xs text-white placeholder-slate-500 outline-none font-mono"
-                            />
+                            <div className="relative">
+                              <input
+                                type={showPrivatePassword ? 'text' : 'password'}
+                                value={resetAdminKeyInput}
+                                onChange={(e) => {
+                                  setResetAdminKeyInput(e.target.value);
+                                  setResetError(null);
+                                }}
+                                placeholder="Enter Admin Key..."
+                                autoComplete="off"
+                                autoCapitalize="none"
+                                autoCorrect="off"
+                                spellCheck={false}
+                                disabled={isResettingPw}
+                                className="w-full bg-[#08090f] border border-white/15 focus:border-rose-500 rounded-xl pl-4 pr-10 py-2.5 text-xs text-white placeholder-slate-500 outline-none font-mono"
+                              />
+                              <button
+                                type="button"
+                                onClick={() => setShowPrivatePassword(!showPrivatePassword)}
+                                className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-white p-1 cursor-pointer"
+                                title={showPrivatePassword ? 'Hide values' : 'Show values'}
+                                aria-label={showPrivatePassword ? 'Hide values' : 'Show values'}
+                              >
+                                {showPrivatePassword ? <EyeOff size={15} /> : <Eye size={15} />}
+                              </button>
+                            </div>
                           </div>
                           <div className="space-y-1">
                             <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-300 font-mono">
                               New Private Folder Password (min 8 chars)
                             </label>
                             <input
-                              type="password"
+                              type={showPrivatePassword ? 'text' : 'password'}
                               value={resetNewPwInput}
                               onChange={(e) => {
                                 setResetNewPwInput(e.target.value);
@@ -4204,6 +4238,9 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
                               }}
                               placeholder="Enter new Private Folder password..."
                               autoComplete="new-password"
+                              autoCapitalize="none"
+                              autoCorrect="off"
+                              spellCheck={false}
                               disabled={isResettingPw}
                               className="w-full bg-[#08090f] border border-white/15 focus:border-rose-500 rounded-xl px-4 py-2.5 text-xs text-white placeholder-slate-500 outline-none font-mono"
                             />
@@ -4213,7 +4250,7 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
                               Confirm New Password
                             </label>
                             <input
-                              type="password"
+                              type={showPrivatePassword ? 'text' : 'password'}
                               value={resetConfirmPwInput}
                               onChange={(e) => {
                                 setResetConfirmPwInput(e.target.value);
@@ -4221,6 +4258,9 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
                               }}
                               placeholder="Re-enter new Private Folder password..."
                               autoComplete="new-password"
+                              autoCapitalize="none"
+                              autoCorrect="off"
+                              spellCheck={false}
                               disabled={isResettingPw}
                               className="w-full bg-[#08090f] border border-white/15 focus:border-rose-500 rounded-xl px-4 py-2.5 text-xs text-white placeholder-slate-500 outline-none font-mono"
                             />
