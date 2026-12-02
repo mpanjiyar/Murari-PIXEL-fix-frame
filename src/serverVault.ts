@@ -3408,6 +3408,7 @@ export function createVaultApp(): express.Application {
 
   vaultApp.use(express.json({ limit: "50mb" }));
   vaultApp.use(express.urlencoded({ limit: "50mb", extended: true }));
+  vaultApp.use(express.text({ type: "text/plain", limit: "1mb" }));
 
   // Return clean JSON instead of Express HTML on malformed JSON payloads
   vaultApp.use((err: any, _req: express.Request, res: express.Response, next: express.NextFunction) => {

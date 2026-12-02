@@ -1,27 +1,27 @@
 [
   {
-    "currency": "INR",
-    "customerName": "gdfdg",
-    "masterDriveLink": "/api/reels/vault-access/RP-MVCNR61I-624",
-    "status": "APPROVED",
-    "approvedAt": "2026-10-28T15:48:36.906Z",
-    "customerPhone": "7798787878",
+    "downloadToken": "d710763e6cd8465ebb7f348f16920ae2",
+    "productName": "150K+ MEGA PACK — REELS & SHORTS",
     "paymentVerifiedAt": "2026-10-28T15:48:36.906Z",
     "campaign": "Puja Special Offer",
-    "submittedAt": "2026-10-28T15:48:15.235Z",
-    "verificationSource": "manual_admin",
-    "downloadToken": "d710763e6cd8465ebb7f348f16920ae2",
-    "productId": "150k-mega-reels-pack",
-    "updatedAt": "2026-10-28T15:48:36.906Z",
-    "id": "RP-MVCNR61I-624",
     "amount": 199,
-    "utrReference": "131234242343",
+    "approvedAt": "2026-10-28T15:48:36.906Z",
     "links": {
-      "masterGoogleDrive": "/api/reels/vault-access/RP-MVCNR61I-624",
-      "directTokenDownload": "/api/reels/download/d710763e6cd8465ebb7f348f16920ae2?category=all"
+      "directTokenDownload": "/api/reels/download/d710763e6cd8465ebb7f348f16920ae2?category=all",
+      "masterGoogleDrive": "/api/reels/vault-access/RP-MVCNR61I-624"
     },
+    "verificationSource": "manual_admin",
+    "id": "RP-MVCNR61I-624",
+    "customerPhone": "7798787878",
     "reviewedByAdminId": "Murari Panjiyar (Mpanjiyar100@gmail.com)",
-    "productName": "150K+ MEGA PACK — REELS & SHORTS",
+    "updatedAt": "2026-10-28T15:48:36.906Z",
+    "status": "APPROVED",
+    "productId": "150k-mega-reels-pack",
+    "masterDriveLink": "/api/reels/vault-access/RP-MVCNR61I-624",
+    "submittedAt": "2026-10-28T15:48:15.235Z",
+    "utrReference": "131234242343",
+    "customerName": "gdfdg",
+    "currency": "INR",
     "auditLogs": [],
     "downloadCount": 0
   }

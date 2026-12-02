@@ -83,33 +83,45 @@ async function safeAdminFetch(
   init: RequestInit = {},
   retryWarmup = true
 ): Promise<{ res: Response; data: any; rawText: string }> {
-  const send = () =>
-    fetch(url, {
-      credentials: 'include',
-      cache: 'no-store',
-      ...init
-    });
+  const attemptDelays = retryWarmup ? [0, 750, 1600] : [0];
+  let lastError: any = null;
+  let lastResult: { res: Response; data: any; rawText: string } | null = null;
 
-  let res = await send();
-  let parsed = await parseAdminJson(res);
-  const looksLikeProxyPage =
-    !parsed.data &&
-    (res.status === 502 ||
-      res.status === 503 ||
-      res.status === 504 ||
-      res.status === 520 ||
-      res.status === 521 ||
-      res.status === 522 ||
-      res.status === 524 ||
-      res.status === 404 ||
-      /<!doctype|<html|the page c|loading|starting/i.test(parsed.rawText.slice(0, 200)));
-
-  if (retryWarmup && looksLikeProxyPage) {
-    await new Promise((r) => setTimeout(r, 700));
-    res = await send();
-    parsed = await parseAdminJson(res);
+  for (let i = 0; i < attemptDelays.length; i++) {
+    if (attemptDelays[i] > 0) {
+      await new Promise((r) => setTimeout(r, attemptDelays[i]));
+    }
+    const creds: RequestCredentials = i === 1 ? 'same-origin' : 'include';
+    try {
+      const res = await fetch(url, {
+        credentials: creds,
+        cache: 'no-store',
+        ...init
+      });
+      const parsed = await parseAdminJson(res);
+      lastResult = { res, ...parsed };
+      const looksLikeTransientProxy =
+        !parsed.data &&
+        (res.status === 500 ||
+          res.status === 502 ||
+          res.status === 503 ||
+          res.status === 504 ||
+          res.status === 520 ||
+          res.status === 521 ||
+          res.status === 522 ||
+          res.status === 524 ||
+          /warmup|bad gateway|service unavailable|starting/i.test(parsed.rawText.slice(0, 200)));
+      if (parsed.data || !looksLikeTransientProxy) {
+        return lastResult;
+      }
+    } catch (err: any) {
+      if (err?.name === 'AbortError') throw err;
+      lastError = err;
+    }
   }
-  return { res, ...parsed };
+
+  if (lastResult) return lastResult;
+  throw lastError || new Error('Network error');
 }
 
 function upsertAdminVaultItem(list: VaultItem[], incoming: VaultItem): VaultItem[] {

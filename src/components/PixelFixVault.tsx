@@ -143,7 +143,7 @@ const INVALID_PASSWORD_TEXT = 'Incorrect Password. Please Try Again.';
 const parseVaultResponse = async (
   res: Response
 ): Promise<{ data: any | null; isHtml: boolean; isCookieRedirect: boolean; isWarmup: boolean; rawSnippet: string }> => {
-  const rawText = await res.text();
+  const rawText = await res.text().catch(() => '');
   const trimmed = rawText.trim();
   if (trimmed.startsWith('{') || trimmed.startsWith('[')) {
     try {
@@ -159,16 +159,25 @@ const parseVaultResponse = async (
     }
   }
   const lower = trimmed.toLowerCase();
+  const urlLower = (res.url || '').toLowerCase();
   const isCookieRedirect =
     res.redirected ||
+    urlLower.includes('__cookie_check') ||
+    urlLower.includes('accounts.google.com') ||
     lower.includes('__cookie_check') ||
-    lower.includes('_aistudio-iframe');
+    lower.includes('_aistudio-iframe') ||
+    lower.includes('accounts.google.com');
   const isWarmup =
     res.status === 502 ||
     res.status === 503 ||
     res.status === 504 ||
-    lower.includes('warmup');
-  const isHtml = lower.startsWith('<!doctype') || lower.startsWith('<html');
+    res.status === 520 ||
+    res.status === 522 ||
+    res.status === 524 ||
+    lower.includes('warmup') ||
+    lower.includes('bad gateway') ||
+    lower.includes('service unavailable');
+  const isHtml = lower.startsWith('<!doctype') || lower.startsWith('<html') || lower.includes('<head');
   return { data: null, isHtml, isCookieRedirect, isWarmup, rawSnippet: trimmed.slice(0, 120) };
 };
 
@@ -184,19 +193,42 @@ const safeVaultFetch = async (
   isWarmup: boolean;
   rawSnippet: string;
 }> => {
-  const requestInit: RequestInit = {
-    credentials: 'include',
-    cache: 'no-store',
-    ...init
-  };
-  let res = await fetch(url, requestInit);
-  let parsed = await parseVaultResponse(res);
-  if (retryWarmup && !parsed.data && parsed.isWarmup) {
-    await new Promise((resolve) => setTimeout(resolve, 750));
-    res = await fetch(url, requestInit);
-    parsed = await parseVaultResponse(res);
+  const attemptDelays = retryWarmup ? [0, 750, 1600] : [0];
+  let lastError: any = null;
+  let lastResult: {
+    res: Response;
+    data: any | null;
+    isHtml: boolean;
+    isCookieRedirect: boolean;
+    isWarmup: boolean;
+    rawSnippet: string;
+  } | null = null;
+
+  for (let i = 0; i < attemptDelays.length; i++) {
+    if (attemptDelays[i] > 0) {
+      await new Promise((resolve) => setTimeout(resolve, attemptDelays[i]));
+    }
+    const creds: RequestCredentials = i === 1 ? 'same-origin' : 'include';
+    const requestInit: RequestInit = {
+      credentials: creds,
+      cache: 'no-store',
+      ...init
+    };
+    try {
+      const res = await fetch(url, requestInit);
+      const parsed = await parseVaultResponse(res);
+      lastResult = { res, ...parsed };
+      if (parsed.data || (!parsed.isWarmup && res.status < 500)) {
+        return lastResult;
+      }
+    } catch (err: any) {
+      if (err?.name === 'AbortError') throw err;
+      lastError = err;
+    }
   }
-  return { res, ...parsed };
+
+  if (lastResult) return lastResult;
+  throw lastError || new Error('Network error');
 };
 
 interface PixelFixVaultProps {
@@ -687,58 +719,47 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
         ? '/api/vault/private-folder/auth'
         : '/api/vault/private-folder/setup-password';
 
-      const sendRequest = () =>
-        fetch(endpoint, {
+      const { res, data: parsedData, isCookieRedirect, isWarmup, isHtml } = await safeVaultFetch(
+        endpoint,
+        {
           method: 'POST',
-          credentials: 'include',
-          cache: 'no-store',
           headers: {
             'Content-Type': 'application/json',
             Authorization: `Bearer ${tokenRef.current || activeVaultToken}`
           },
           body: JSON.stringify({ password: effectivePassword }),
           signal: controller.signal
-        });
-
-      let res: Response;
-      let parsed: Awaited<ReturnType<typeof parseVaultResponse>>;
-      try {
-        res = await sendRequest();
-        parsed = await parseVaultResponse(res);
-      } catch (firstErr: any) {
-        if (firstErr?.name === 'AbortError') throw firstErr;
-        // Retry once on transient network drop
-        await new Promise((resolve) => setTimeout(resolve, 600));
-        res = await sendRequest();
-        parsed = await parseVaultResponse(res);
-      }
-
-      // Retry once automatically if server is briefly warming up or returned a transient 5xx
-      if (!parsed.data && (parsed.isWarmup || res.status >= 500)) {
-        await new Promise((resolve) => setTimeout(resolve, 800));
-        res = await sendRequest();
-        parsed = await parseVaultResponse(res);
-      }
+        },
+        true
+      );
 
       clearTimeout(timeoutId);
 
-      if (!parsed.data) {
-        if (parsed.isCookieRedirect) {
-          setPrivateAuthError('Your preview session needs a quick refresh. Please reload the page and try unlocking again.');
+      if (!parsedData) {
+        if (isCookieRedirect) {
+          setPrivateAuthError('Your browser session needs a quick refresh. Please reload the page and unlock again.');
           return;
         }
         if (res.status === 403 || res.status === 401) {
           setPrivateAuthError(INVALID_PASSWORD_TEXT);
           return;
         }
-        if (parsed.isWarmup) {
-          setPrivateAuthError('The Vault server is waking up. Please click Unlock again in a moment.');
+        if (isWarmup) {
+          setPrivateAuthError('The Vault server is restarting. Please wait a couple of seconds and click Unlock again.');
+          return;
+        }
+        if (res.status === 404 || res.status === 405 || (res.ok && isHtml)) {
+          setPrivateAuthError(`Vault API server is not responding on this host (HTTP ${res.status}). Please refresh or open the live server URL.`);
+          return;
+        }
+        if (res.status >= 500) {
+          setPrivateAuthError(`The Vault server encountered a temporary error (HTTP ${res.status}). Please try again.`);
           return;
         }
         throw new Error(`Unexpected server response (${res.status})`);
       }
 
-      const data = parsed.data;
+      const data = parsedData;
       if ((res.status === 428 || res.status === 503) && data.code === 'PRIVATE_FOLDER_UNINITIALIZED') {
         setPrivateAuthInitialized(false);
         setPrivateAuthError('Private Folder password is not initialized yet. Please set a new password below.');
@@ -979,39 +1000,21 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
     try {
       const endpoint = authInitialized ? '/api/vault/auth' : '/api/vault/setup-password';
 
-      const sendRequest = () =>
-        fetch(endpoint, {
+      const { res, data: parsedData, isCookieRedirect, isWarmup, isHtml } = await safeVaultFetch(
+        endpoint,
+        {
           method: 'POST',
-          credentials: 'include',
-          cache: 'no-store',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ password: effectivePassword }),
           signal: controller.signal
-        });
-
-      let res: Response;
-      let parsed: Awaited<ReturnType<typeof parseVaultResponse>>;
-      try {
-        res = await sendRequest();
-        parsed = await parseVaultResponse(res);
-      } catch (firstErr: any) {
-        if (firstErr?.name === 'AbortError') throw firstErr;
-        await new Promise((resolve) => setTimeout(resolve, 600));
-        res = await sendRequest();
-        parsed = await parseVaultResponse(res);
-      }
-
-      // Retry once automatically if server is briefly warming up or returned a transient 5xx
-      if (!parsed.data && (parsed.isWarmup || res.status >= 500)) {
-        await new Promise((resolve) => setTimeout(resolve, 800));
-        res = await sendRequest();
-        parsed = await parseVaultResponse(res);
-      }
+        },
+        true
+      );
 
       clearTimeout(timeoutId);
 
-      if (!parsed.data) {
-        if (parsed.isCookieRedirect) {
+      if (!parsedData) {
+        if (isCookieRedirect) {
           setAuthError('Your browser session needs a quick refresh. Please reload the page and unlock again.');
           return;
         }
@@ -1019,14 +1022,22 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
           setAuthError(INVALID_PASSWORD_TEXT);
           return;
         }
-        if (parsed.isWarmup) {
-          setAuthError('The Vault server is warming up. Please click Unlock again in a moment.');
+        if (isWarmup) {
+          setAuthError('The Vault server is restarting. Please wait a couple of seconds and click Unlock again.');
           return;
         }
-        throw new Error('Unexpected server response');
+        if (res.status === 404 || res.status === 405 || (res.ok && isHtml)) {
+          setAuthError(`Vault API server is not responding on this host (HTTP ${res.status}). Please refresh or open the live server URL.`);
+          return;
+        }
+        if (res.status >= 500) {
+          setAuthError(`The Vault server encountered a temporary error (HTTP ${res.status}). Please try again.`);
+          return;
+        }
+        throw new Error(`Unexpected server response (${res.status})`);
       }
 
-      const data = parsed.data;
+      const data = parsedData;
       if ((res.status === 428 || res.status === 503) && data.code === 'VAULT_UNINITIALIZED') {
         setAuthInitialized(false);
         setAuthError('Vault password is not initialized yet. Please create a Vault password below.');

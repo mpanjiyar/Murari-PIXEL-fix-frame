@@ -66,6 +66,7 @@ app.use(compression({
 // Enable JSON parsing with a generous 50mb limit for file uploads
 app.use(express.json({ limit: "50mb" }));
 app.use(express.urlencoded({ limit: "50mb", extended: true }));
+app.use('/api/vault', express.text({ type: 'text/plain', limit: '1mb' }));
 
 // Return JSON instead of Express HTML when a client sends malformed JSON to /api/*
 app.use((err: any, req: express.Request, res: express.Response, next: express.NextFunction) => {
@@ -2647,15 +2648,33 @@ app.all('/api/*', (req, res) => {
 // Vite middleware for development or static server for production
 async function startServer() {
   if (process.env.NODE_ENV !== "production") {
-    const vite = await createViteServer({
+    let viteMiddleware: any = null;
+    const viteReadyPromise = createViteServer({
       server: {
         middlewareMode: true,
         hmr: false,
         watch: null,
       },
       appType: "spa",
+    })
+      .then((vite) => {
+        viteMiddleware = vite.middlewares;
+        return vite.middlewares;
+      })
+      .catch((err) => {
+        console.error('[Server] Vite middleware initialization failed:', err);
+        throw err;
+      });
+
+    // Attach non-API middleware immediately so /api/* routes are live before Vite finishes initializing
+    app.use((req, res, next) => {
+      if (viteMiddleware) {
+        return viteMiddleware(req, res, next);
+      }
+      viteReadyPromise
+        .then((mw) => mw(req, res, next))
+        .catch((err) => next(err));
     });
-    app.use(vite.middlewares);
   } else {
     const distPath = path.join(process.cwd(), 'dist');
     // Long-term immutable caching for Vite hashed assets
