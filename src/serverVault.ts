@@ -33,6 +33,12 @@ export interface VaultItem {
   isProtected?: boolean;
 }
 
+interface StoredPasswordHash {
+  salt: string;
+  hash: string;
+  params?: { N: number; r: number; p: number; keylen: number };
+}
+
 interface VaultAuthData {
   salt: string;
   hash: string;
@@ -40,6 +46,7 @@ interface VaultAuthData {
   params?: { N: number; r: number; p: number; keylen: number };
   lastUpdated: string;
   userUpdated?: boolean;
+  previousHashes?: StoredPasswordHash[];
 }
 
 const PRIMARY_VAULT_DIR = path.resolve(process.cwd(), "vault_data");
@@ -193,6 +200,50 @@ let cachedPrivateItems: VaultItem[] | null = null;
 let cachedPrivateItemsMtime = 0;
 let cachedPrivateFolders: VaultFolder[] | null = null;
 let cachedPrivateFoldersMtime = 0;
+let cachedVaultAuth: VaultAuthData | null = null;
+let cachedVaultAuthMtime = -1;
+let cachedPrivateAuth: VaultAuthData | null = null;
+let cachedPrivateAuthMtime = -1;
+
+// Short-lived mutation idempotency cache (prevents duplicate records on retries / double clicks)
+const IDEMPOTENCY_TTL_MS = 60 * 1000;
+const mutationIdempotencyCache = new Map<string, { status: number; body: Record<string, unknown>; expiresAt: number }>();
+
+function getNormalizedClientRequestId(req: express.Request): string {
+  const fromBody = typeof req.body?.clientRequestId === "string" ? req.body.clientRequestId.trim() : "";
+  const fromHeader = typeof req.headers["x-client-request-id"] === "string" ? req.headers["x-client-request-id"].trim() : "";
+  const candidate = fromBody || fromHeader;
+  if (!candidate || candidate.length > 128) return "";
+  return candidate;
+}
+
+function getIdempotentResponse(scopeKey: string, req: express.Request): { status: number; body: Record<string, unknown> } | null {
+  const reqId = getNormalizedClientRequestId(req);
+  if (!reqId) return null;
+  const cacheKey = `${scopeKey}:${reqId}`;
+  const entry = mutationIdempotencyCache.get(cacheKey);
+  if (!entry) return null;
+  if (Date.now() >= entry.expiresAt) {
+    mutationIdempotencyCache.delete(cacheKey);
+    return null;
+  }
+  return { status: entry.status, body: entry.body };
+}
+
+function storeIdempotentResponse(
+  scopeKey: string,
+  req: express.Request,
+  status: number,
+  body: Record<string, unknown>
+): void {
+  const reqId = getNormalizedClientRequestId(req);
+  if (!reqId) return;
+  mutationIdempotencyCache.set(`${scopeKey}:${reqId}`, {
+    status,
+    body,
+    expiresAt: Date.now() + IDEMPOTENCY_TTL_MS
+  });
+}
 
 function getFileMtimeMs(filePath: string): number {
   try {
@@ -390,30 +441,58 @@ function getConfiguredAdminKeys(): string[] {
   ]);
 }
 
-// Synchronize configured server env password into salted scrypt auth file ONLY when uninitialized or previously env-synced.
-// Ensures cross-environment consistency without ever overwriting user-updated passwords or writing plaintext.
+function saveVaultAuthData(authData: VaultAuthData): void {
+  atomicWriteJson(AUTH_FILE, authData, true);
+  cachedVaultAuth = authData;
+  cachedVaultAuthMtime = getFileMtimeMs(AUTH_FILE);
+}
+
+function savePrivateAuthData(authData: VaultAuthData): void {
+  atomicWriteJson(PRIVATE_AUTH_FILE, authData, true);
+  cachedPrivateAuth = authData;
+  cachedPrivateAuthMtime = getFileMtimeMs(PRIVATE_AUTH_FILE);
+}
+
+function collectPreviousHashes(existing: VaultAuthData): StoredPasswordHash[] {
+  const list: StoredPasswordHash[] = [
+    { salt: existing.salt, hash: existing.hash, ...(existing.params ? { params: existing.params } : {}) },
+    ...(Array.isArray(existing.previousHashes) ? existing.previousHashes : [])
+  ];
+  const seen = new Set<string>();
+  const deduped: StoredPasswordHash[] = [];
+  for (const entry of list) {
+    if (!entry || typeof entry.salt !== "string" || typeof entry.hash !== "string") continue;
+    const key = `${entry.salt}:${entry.hash}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    deduped.push(entry);
+    if (deduped.length >= 3) break;
+  }
+  return deduped;
+}
+
+// Synchronize configured server env password into salted scrypt auth file ONLY when uninitialized or not explicitly user-updated.
+// Preserves prior salted hash in previousHashes so neither previously saved credentials nor configured env secrets break across restarts.
 function syncConfiguredEnvAuthHashes(): void {
   try {
     const primaryVaultEnv = getConfiguredEnvVaultPassword();
     if (primaryVaultEnv) {
       const existingVault = loadStoredAuthData();
-      if (!existingVault || existingVault.userUpdated === false) {
+      if (!existingVault || existingVault.userUpdated !== true) {
         const matchesExisting =
           existingVault && verifyPasswordHash(primaryVaultEnv, existingVault.salt, existingVault.hash, existingVault.params);
         if (!matchesExisting) {
           const { salt, hash } = hashPassword(primaryVaultEnv);
-          atomicWriteJson(
-            AUTH_FILE,
-            {
-              salt,
-              hash,
-              algorithm: "scrypt",
-              params: SCRYPT_PARAMS,
-              lastUpdated: new Date().toISOString(),
-              userUpdated: false
-            } satisfies VaultAuthData,
-            true
-          );
+          const previousHashes = existingVault ? collectPreviousHashes(existingVault) : undefined;
+          saveVaultAuthData({
+            salt,
+            hash,
+            algorithm: "scrypt",
+            params: SCRYPT_PARAMS,
+            lastUpdated: new Date().toISOString(),
+            userUpdated: false,
+            ...(previousHashes && previousHashes.length > 0 ? { previousHashes } : {})
+          });
         }
       }
     }
@@ -425,23 +504,21 @@ function syncConfiguredEnvAuthHashes(): void {
     const primaryPrivateEnv = getConfiguredEnvPrivatePassword();
     if (primaryPrivateEnv) {
       const existingPriv = loadStoredPrivateFolderAuthData();
-      if (!existingPriv || existingPriv.userUpdated === false) {
+      if (!existingPriv || existingPriv.userUpdated !== true) {
         const matchesExisting =
           existingPriv && verifyPasswordHash(primaryPrivateEnv, existingPriv.salt, existingPriv.hash, existingPriv.params);
         if (!matchesExisting) {
           const { salt, hash } = hashPassword(primaryPrivateEnv);
-          atomicWriteJson(
-            PRIVATE_AUTH_FILE,
-            {
-              salt,
-              hash,
-              algorithm: "scrypt",
-              params: SCRYPT_PARAMS,
-              lastUpdated: new Date().toISOString(),
-              userUpdated: false
-            } satisfies VaultAuthData,
-            true
-          );
+          const previousHashes = existingPriv ? collectPreviousHashes(existingPriv) : undefined;
+          savePrivateAuthData({
+            salt,
+            hash,
+            algorithm: "scrypt",
+            params: SCRYPT_PARAMS,
+            lastUpdated: new Date().toISOString(),
+            userUpdated: false,
+            ...(previousHashes && previousHashes.length > 0 ? { previousHashes } : {})
+          });
         }
       }
     }
@@ -458,8 +535,12 @@ function getConfiguredEnvPrivatePassword(): string {
   return getConfiguredEnvPrivatePasswords()[0] || "";
 }
 
-// Load Vault auth hash strictly from vault_auth.json (with automatic backup recovery)
+// Load Vault auth hash strictly from vault_auth.json (with mtime cache & automatic backup recovery)
 function loadStoredAuthData(): VaultAuthData | null {
+  const diskMtime = getFileMtimeMs(AUTH_FILE);
+  if (cachedVaultAuth && diskMtime > 0 && diskMtime === cachedVaultAuthMtime) {
+    return cachedVaultAuth;
+  }
   ensureDirectories();
   const { data, recoveredFromBackup } = readJsonWithBackup<VaultAuthData>(AUTH_FILE);
   if (
@@ -476,13 +557,31 @@ function loadStoredAuthData(): VaultAuthData | null {
         // ignore restore write failure
       }
     }
+    cachedVaultAuth = data;
+    cachedVaultAuthMtime = getFileMtimeMs(AUTH_FILE);
     return data;
   }
+  cachedVaultAuth = null;
+  cachedVaultAuthMtime = diskMtime;
   return null;
 }
 
 function isVaultAuthInitialized(): boolean {
   return Boolean(getConfiguredEnvVaultPasswords().length > 0 || loadStoredAuthData());
+}
+
+function verifyCandidateAgainstHashEntry(
+  candidatePassword: string,
+  normalized: string,
+  entry: StoredPasswordHash
+): boolean {
+  if (normalized && verifyPasswordHash(normalized, entry.salt, entry.hash, entry.params)) {
+    return true;
+  }
+  if (candidatePassword !== normalized && verifyPasswordHash(candidatePassword, entry.salt, entry.hash, entry.params)) {
+    return true;
+  }
+  return false;
 }
 
 function verifyVaultPasscode(candidatePassword: string): boolean {
@@ -492,11 +591,15 @@ function verifyVaultPasscode(candidatePassword: string): boolean {
 
   const authData = loadStoredAuthData();
   if (authData) {
-    if (normalized && verifyPasswordHash(normalized, authData.salt, authData.hash, authData.params)) {
+    if (verifyCandidateAgainstHashEntry(candidatePassword, normalized, authData)) {
       return true;
     }
-    if (candidatePassword !== normalized && verifyPasswordHash(candidatePassword, authData.salt, authData.hash, authData.params)) {
-      return true;
+    if (!authData.userUpdated && Array.isArray(authData.previousHashes)) {
+      for (const prev of authData.previousHashes) {
+        if (verifyCandidateAgainstHashEntry(candidatePassword, normalized, prev)) {
+          return true;
+        }
+      }
     }
   }
 
@@ -518,6 +621,10 @@ function verifyVaultPasscode(candidatePassword: string): boolean {
 
 // Independent Private Folder Auth Helpers (strictly isolated from Vault password)
 function loadStoredPrivateFolderAuthData(): VaultAuthData | null {
+  const diskMtime = getFileMtimeMs(PRIVATE_AUTH_FILE);
+  if (cachedPrivateAuth && diskMtime > 0 && diskMtime === cachedPrivateAuthMtime) {
+    return cachedPrivateAuth;
+  }
   ensureDirectories();
   const { data, recoveredFromBackup } = readJsonWithBackup<VaultAuthData>(PRIVATE_AUTH_FILE);
   if (
@@ -534,8 +641,12 @@ function loadStoredPrivateFolderAuthData(): VaultAuthData | null {
         // ignore restore write failure
       }
     }
+    cachedPrivateAuth = data;
+    cachedPrivateAuthMtime = getFileMtimeMs(PRIVATE_AUTH_FILE);
     return data;
   }
+  cachedPrivateAuth = null;
+  cachedPrivateAuthMtime = diskMtime;
   return null;
 }
 
@@ -550,11 +661,15 @@ function verifyPrivateFolderPasscode(candidatePassword: string): boolean {
 
   const authData = loadStoredPrivateFolderAuthData();
   if (authData) {
-    if (normalized && verifyPasswordHash(normalized, authData.salt, authData.hash, authData.params)) {
+    if (verifyCandidateAgainstHashEntry(candidatePassword, normalized, authData)) {
       return true;
     }
-    if (candidatePassword !== normalized && verifyPasswordHash(candidatePassword, authData.salt, authData.hash, authData.params)) {
-      return true;
+    if (!authData.userUpdated && Array.isArray(authData.previousHashes)) {
+      for (const prev of authData.previousHashes) {
+        if (verifyCandidateAgainstHashEntry(candidatePassword, normalized, prev)) {
+          return true;
+        }
+      }
     }
   }
 
@@ -600,14 +715,14 @@ interface SignedTokenPayload {
 function getVaultPasswordVersion(): string {
   const auth = loadStoredAuthData();
   const envPw = getConfiguredEnvVaultPassword();
-  const seed = auth ? `${auth.salt}:${auth.hash}:${auth.lastUpdated}` : envPw ? `env:${envPw}` : "uninit";
+  const seed = auth ? `${auth.salt}:${auth.hash}` : envPw ? `env:${envPw}` : "uninit";
   return crypto.createHash("sha256").update(seed).digest("hex").slice(0, 14);
 }
 
 function getPrivatePasswordVersion(): string {
   const auth = loadStoredPrivateFolderAuthData();
   const envPw = getConfiguredEnvPrivatePassword();
-  const seed = auth ? `${auth.salt}:${auth.hash}:${auth.lastUpdated}` : envPw ? `env:${envPw}` : "uninit";
+  const seed = auth ? `${auth.salt}:${auth.hash}` : envPw ? `env:${envPw}` : "uninit";
   return crypto.createHash("sha256").update(seed).digest("hex").slice(0, 14);
 }
 
@@ -1534,10 +1649,26 @@ export function registerVaultRoutes(app: express.Application) {
         privateAuthRateLimitMap.delete(key);
       }
     }
+    for (const [key, entry] of mutationIdempotencyCache.entries()) {
+      if (now >= entry.expiresAt) {
+        mutationIdempotencyCache.delete(key);
+      }
+    }
   }, 15000);
   if (typeof expirySweep.unref === "function") {
     expirySweep.unref();
   }
+
+  // 0. Non-sensitive Vault Health Check (exposes zero secrets)
+  app.get("/api/vault/health", (_req, res) => {
+    res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate, private");
+    return res.json({
+      success: true,
+      status: "ok",
+      serverTime: Date.now(),
+      revision: vaultRevision
+    });
+  });
 
   // 0. Non-sensitive Vault Auth Initialization Status (exposes zero secrets)
   app.get("/api/vault/auth-status", (_req, res) => {
@@ -1635,7 +1766,7 @@ export function registerVaultRoutes(app: express.Application) {
       };
 
       if (target === "private") {
-        atomicWriteJson(PRIVATE_AUTH_FILE, updatedAuth, true);
+        savePrivateAuthData(updatedAuth);
         for (const [client] of privateSseClients.entries()) {
           closePrivateSseClient(client, "Private Folder password reset.");
         }
@@ -1669,7 +1800,7 @@ export function registerVaultRoutes(app: express.Application) {
       }
 
       // Main Vault password reset
-      atomicWriteJson(AUTH_FILE, updatedAuth, true);
+      saveVaultAuthData(updatedAuth);
       for (const [client] of sseClients.entries()) {
         closeVaultSseClient(client, "Vault password reset.");
       }
@@ -1733,7 +1864,7 @@ export function registerVaultRoutes(app: express.Application) {
         lastUpdated: new Date().toISOString(),
         userUpdated: true
       };
-      atomicWriteJson(AUTH_FILE, authData, true);
+      saveVaultAuthData(authData);
 
       const now = Date.now();
       const { token, jti, expiresAt } = issueVaultSessionToken(now);
@@ -1984,7 +2115,7 @@ export function registerVaultRoutes(app: express.Application) {
         lastUpdated: new Date().toISOString(),
         userUpdated: true
       };
-      atomicWriteJson(AUTH_FILE, updatedAuth, true);
+      saveVaultAuthData(updatedAuth);
 
       // Invalidate all existing Vault & Private Folder sessions & close live streams
       for (const [client] of sseClients.entries()) {
@@ -2165,6 +2296,11 @@ export function registerVaultRoutes(app: express.Application) {
 
   app.post("/api/vault/folders", requireVaultAuth, (req, res) => {
     try {
+      const cachedResp = getIdempotentResponse("vault:folder", req);
+      if (cachedResp) {
+        return res.status(cachedResp.status).json(cachedResp.body);
+      }
+
       const { name, color } = req.body || {};
       if (!name || typeof name !== "string" || !name.trim()) {
         return res.status(400).json({ success: false, error: "Folder name is required." });
@@ -2185,7 +2321,9 @@ export function registerVaultRoutes(app: express.Application) {
       };
       folders.push(newFolder);
       const revision = saveVaultFolders(folders);
-      return res.json({ success: true, folder: newFolder, folders, revision });
+      const responseBody = { success: true, folder: newFolder, folders, revision };
+      storeIdempotentResponse("vault:folder", req, 200, responseBody);
+      return res.json(responseBody);
     } catch (err: any) {
       return res.status(500).json({ success: false, error: err.message || "Failed to create folder." });
     }
@@ -2277,10 +2415,16 @@ export function registerVaultRoutes(app: express.Application) {
     }
   });
 
-  // 6. Create / Update Text Document (Strictly Protected)
+  // 6. Create / Update Text Document (Strictly Protected + Idempotency & Conflict Guard)
   app.post("/api/vault/document", requireVaultAuth, async (req, res) => {
     try {
-      const { id, name, description, category, folder, isProtected, content, links } = req.body || {};
+      const cachedResp = getIdempotentResponse("vault:doc", req);
+      if (cachedResp) {
+        return res.status(cachedResp.status).json(cachedResp.body);
+      }
+
+      const { id, name, description, category, folder, isProtected, content, links, expectedUpdatedAt, forceOverwrite } =
+        req.body || {};
 
       if (!name || typeof name !== "string" || !name.trim()) {
         return res.status(400).json({ success: false, error: "Document name is required." });
@@ -2312,6 +2456,21 @@ export function registerVaultRoutes(app: express.Application) {
         const index = items.findIndex((i) => i.id === id);
         if (index !== -1) {
           const existing = items[index];
+          if (
+            typeof expectedUpdatedAt === "string" &&
+            expectedUpdatedAt.trim() &&
+            !forceOverwrite &&
+            existing.updatedAt &&
+            existing.updatedAt > expectedUpdatedAt.trim()
+          ) {
+            return res.status(409).json({
+              success: false,
+              code: "SYNC_CONFLICT",
+              serverItem: existing,
+              error: "A newer version of this document was saved from another session."
+            });
+          }
+
           const updated: VaultItem = {
             ...existing,
             name: name.trim(),
@@ -2338,7 +2497,9 @@ export function registerVaultRoutes(app: express.Application) {
             }
           }
           const revision = saveVaultItems(items, { type: "upsert", item: updated });
-          return res.json({ success: true, item: updated, revision, message: "Document updated successfully." });
+          const responseBody = { success: true, item: updated, revision, message: "Document updated successfully." };
+          storeIdempotentResponse("vault:doc", req, 200, responseBody);
+          return res.json(responseBody);
         }
       }
 
@@ -2360,7 +2521,9 @@ export function registerVaultRoutes(app: express.Application) {
 
       items.unshift(newDoc);
       const revision = saveVaultItems(items, { type: "upsert", item: newDoc });
-      return res.json({ success: true, item: newDoc, revision, message: "New text document created." });
+      const responseBody = { success: true, item: newDoc, revision, message: "New text document created." };
+      storeIdempotentResponse("vault:doc", req, 200, responseBody);
+      return res.json(responseBody);
     } catch (err: any) {
       console.error("[Vault] Save document error:", err);
       return res.status(500).json({ success: false, error: err.message || "Failed to save document." });
@@ -2397,9 +2560,14 @@ export function registerVaultRoutes(app: express.Application) {
     }
   });
 
-  // 7. File Upload Route (Strictly Protected, max 50MB)
+  // 7. File Upload Route (Strictly Protected, max 50MB, Idempotent)
   app.post("/api/vault/upload", requireVaultAuth, async (req, res) => {
     try {
+      const cachedResp = getIdempotentResponse("vault:upload", req);
+      if (cachedResp) {
+        return res.status(cachedResp.status).json(cachedResp.body);
+      }
+
       const { name, fileName, description, category, folder, isProtected, mimeType, base64Data } = req.body || {};
 
       if (!fileName || typeof fileName !== "string" || !base64Data || typeof base64Data !== "string") {
@@ -2469,12 +2637,14 @@ export function registerVaultRoutes(app: express.Application) {
       items.unshift(newItem);
       const revision = saveVaultItems(items, { type: "upsert", item: newItem });
 
-      return res.json({
+      const responseBody = {
         success: true,
         item: newItem,
         revision,
         message: "File successfully uploaded and saved to secure vault."
-      });
+      };
+      storeIdempotentResponse("vault:upload", req, 200, responseBody);
+      return res.json(responseBody);
     } catch (err: any) {
       console.error("[Vault] File upload error:", err);
       return res.status(500).json({ success: false, error: err.message || "Failed to upload file." });
@@ -2650,7 +2820,7 @@ export function registerVaultRoutes(app: express.Application) {
         lastUpdated: new Date().toISOString(),
         userUpdated: true
       };
-      atomicWriteJson(PRIVATE_AUTH_FILE, authData, true);
+      savePrivateAuthData(authData);
 
       const vaultJti = (req as any).vaultSession.jti as string;
       const now = Date.now();
@@ -2948,7 +3118,7 @@ export function registerVaultRoutes(app: express.Application) {
         lastUpdated: new Date().toISOString(),
         userUpdated: true
       };
-      atomicWriteJson(PRIVATE_AUTH_FILE, updatedAuth, true);
+      savePrivateAuthData(updatedAuth);
 
       // Revoke all active Private Folder sessions & close Private SSE streams immediately
       for (const [client] of privateSseClients.entries()) {
@@ -2996,6 +3166,11 @@ export function registerVaultRoutes(app: express.Application) {
 
   app.post("/api/vault/private-folder/folders", requireVaultAuth, requirePrivateFolderAuth, (req, res) => {
     try {
+      const cachedResp = getIdempotentResponse("private:folder", req);
+      if (cachedResp) {
+        return res.status(cachedResp.status).json(cachedResp.body);
+      }
+
       const { name, color } = req.body || {};
       if (!name || typeof name !== "string" || !name.trim()) {
         return res.status(400).json({ success: false, error: "Private folder name is required." });
@@ -3015,7 +3190,9 @@ export function registerVaultRoutes(app: express.Application) {
       };
       folders.push(newFolder);
       const revision = savePrivateFolderFolders(folders);
-      return res.json({ success: true, folder: newFolder, folders, revision });
+      const responseBody = { success: true, folder: newFolder, folders, revision };
+      storeIdempotentResponse("private:folder", req, 200, responseBody);
+      return res.json(responseBody);
     } catch (err: any) {
       return res.status(500).json({ success: false, error: err.message || "Failed to create private folder." });
     }
@@ -3108,10 +3285,15 @@ export function registerVaultRoutes(app: express.Application) {
     }
   });
 
-  // PF-5. Create / Update Private Text Document (Dual-Layer Protected)
+  // PF-5. Create / Update Private Text Document (Dual-Layer Protected + Idempotency & Conflict Guard)
   app.post("/api/vault/private-folder/document", requireVaultAuth, requirePrivateFolderAuth, async (req, res) => {
     try {
-      const { id, name, description, folder, content, links } = req.body || {};
+      const cachedResp = getIdempotentResponse("private:doc", req);
+      if (cachedResp) {
+        return res.status(cachedResp.status).json(cachedResp.body);
+      }
+
+      const { id, name, description, folder, content, links, expectedUpdatedAt, forceOverwrite } = req.body || {};
       if (!name || typeof name !== "string" || !name.trim()) {
         return res.status(400).json({ success: false, error: "Document name is required." });
       }
@@ -3142,6 +3324,21 @@ export function registerVaultRoutes(app: express.Application) {
         const index = items.findIndex((i) => i.id === id);
         if (index !== -1) {
           const existing = items[index];
+          if (
+            typeof expectedUpdatedAt === "string" &&
+            expectedUpdatedAt.trim() &&
+            !forceOverwrite &&
+            existing.updatedAt &&
+            existing.updatedAt > expectedUpdatedAt.trim()
+          ) {
+            return res.status(409).json({
+              success: false,
+              code: "SYNC_CONFLICT",
+              serverItem: existing,
+              error: "A newer version of this private document was saved from another session."
+            });
+          }
+
           const updated: VaultItem = {
             ...existing,
             name: name.trim(),
@@ -3166,7 +3363,9 @@ export function registerVaultRoutes(app: express.Application) {
             }
           }
           const revision = savePrivateFolderItems(items, { type: "upsert", item: updated });
-          return res.json({ success: true, item: updated, revision, message: "Private document updated." });
+          const responseBody = { success: true, item: updated, revision, message: "Private document updated." };
+          storeIdempotentResponse("private:doc", req, 200, responseBody);
+          return res.json(responseBody);
         }
       }
 
@@ -3188,7 +3387,9 @@ export function registerVaultRoutes(app: express.Application) {
 
       items.unshift(newDoc);
       const revision = savePrivateFolderItems(items, { type: "upsert", item: newDoc });
-      return res.json({ success: true, item: newDoc, revision, message: "Private document created." });
+      const responseBody = { success: true, item: newDoc, revision, message: "Private document created." };
+      storeIdempotentResponse("private:doc", req, 200, responseBody);
+      return res.json(responseBody);
     } catch (err: any) {
       console.error("[Vault Private Folder] Save document error:", err);
       return res.status(500).json({ success: false, error: err.message || "Failed to save private document." });
@@ -3225,9 +3426,14 @@ export function registerVaultRoutes(app: express.Application) {
     }
   });
 
-  // PF-7. Upload File to Private Folder (Dual-Layer Protected, max 50MB, isolated storage)
+  // PF-7. Upload File to Private Folder (Dual-Layer Protected, max 50MB, isolated storage, Idempotent)
   app.post("/api/vault/private-folder/upload", requireVaultAuth, requirePrivateFolderAuth, async (req, res) => {
     try {
+      const cachedResp = getIdempotentResponse("private:upload", req);
+      if (cachedResp) {
+        return res.status(cachedResp.status).json(cachedResp.body);
+      }
+
       const { name, fileName, description, folder, mimeType, base64Data } = req.body || {};
       if (!fileName || typeof fileName !== "string" || !base64Data || typeof base64Data !== "string") {
         return res.status(400).json({ success: false, error: "File name and file content are required." });
@@ -3295,12 +3501,14 @@ export function registerVaultRoutes(app: express.Application) {
       items.unshift(newItem);
       const revision = savePrivateFolderItems(items, { type: "upsert", item: newItem });
 
-      return res.json({
+      const responseBody = {
         success: true,
         item: newItem,
         revision,
         message: "File uploaded securely to Private Folder."
-      });
+      };
+      storeIdempotentResponse("private:upload", req, 200, responseBody);
+      return res.json(responseBody);
     } catch (err: any) {
       console.error("[Vault Private Folder] Upload error:", err);
       return res.status(500).json({ success: false, error: err.message || "Failed to upload private file." });

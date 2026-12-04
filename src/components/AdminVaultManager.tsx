@@ -29,7 +29,13 @@ import {
   Layers,
   Mail
 } from 'lucide-react';
-import { VaultItem, VaultLink } from './PixelFixVault';
+import {
+  VaultItem,
+  VaultLink,
+  createClientRequestId,
+  publishVaultBroadcast,
+  subscribeVaultBroadcast
+} from './vault/vaultTypes';
 
 interface AdminVaultManagerProps {
   adminKey?: string;
@@ -187,6 +193,7 @@ export const AdminVaultManager: React.FC<AdminVaultManagerProps> = ({
   const deadlineRef = useRef<number>(0);
   const lastPingRef = useRef<number>(0);
   const isPingingRef = useRef<boolean>(false);
+  const adminTabIdRef = useRef<string>(createClientRequestId('admin_tab'));
   const adminRevisionRef = useRef<number>(0);
   const itemsCountRef = useRef<number>(0);
 
@@ -592,7 +599,7 @@ export const AdminVaultManager: React.FC<AdminVaultManagerProps> = ({
         } else {
           consecutivePollFailures += 1;
           if (consecutivePollFailures >= 2) {
-            setLiveSyncStatus('connecting');
+            setLiveSyncStatus('offline');
           }
         }
       }, 4500);
@@ -602,7 +609,7 @@ export const AdminVaultManager: React.FC<AdminVaultManagerProps> = ({
       if (cancelled || !vaultTokenRef.current) return;
       startDeltaPolling();
       if (typeof navigator !== 'undefined' && navigator.onLine === false) {
-        setLiveSyncStatus('connecting');
+        setLiveSyncStatus('offline');
       }
       const delay = Math.min(20000, 1500 * Math.pow(2, attempt));
       attempt += 1;
@@ -711,14 +718,27 @@ export const AdminVaultManager: React.FC<AdminVaultManagerProps> = ({
     };
 
     const onOffline = () => {
-      if (!cancelled) setLiveSyncStatus('connecting');
+      if (!cancelled) setLiveSyncStatus('offline');
     };
+
+    const unsubscribeBroadcast = subscribeVaultBroadcast(adminTabIdRef.current, (msg) => {
+      if (msg.scope !== 'vault' || cancelled) return;
+      if (typeof msg.revision === 'number') adminRevisionRef.current = Math.max(adminRevisionRef.current, msg.revision);
+      if (msg.action === 'upsert' && msg.item) {
+        setItems((prev) => upsertAdminVaultItem(prev, msg.item!));
+      } else if (msg.action === 'delete' && msg.id) {
+        setItems((prev) => prev.filter((it) => it.id !== msg.id));
+      } else if (msg.action === 'sync') {
+        void fetchData(true);
+      }
+    });
 
     window.addEventListener('online', onOnline);
     window.addEventListener('offline', onOffline);
 
     return () => {
       cancelled = true;
+      unsubscribeBroadcast();
       window.removeEventListener('online', onOnline);
       window.removeEventListener('offline', onOffline);
       cleanupStream();
@@ -799,7 +819,9 @@ export const AdminVaultManager: React.FC<AdminVaultManagerProps> = ({
             description: docDescription.trim(),
             category: docCategory,
             content: docContent,
-            links: docLinks
+            links: docLinks,
+            expectedUpdatedAt: editingItem?.updatedAt,
+            clientRequestId: createClientRequestId('adm_doc')
           })
         },
         true
@@ -807,7 +829,17 @@ export const AdminVaultManager: React.FC<AdminVaultManagerProps> = ({
 
       if (res.ok && data?.success) {
         if (typeof data.revision === 'number') adminRevisionRef.current = data.revision;
-        if (data.item) setItems((prev) => upsertAdminVaultItem(prev, data.item));
+        if (data.item) {
+          setItems((prev) => upsertAdminVaultItem(prev, data.item));
+          publishVaultBroadcast({
+            sourceId: adminTabIdRef.current,
+            scope: 'vault',
+            action: 'upsert',
+            item: data.item,
+            revision: data.revision,
+            timestamp: Date.now()
+          });
+        }
         setFeedbackMsg({ type: 'success', text: 'Document saved successfully.' });
         setTimeout(() => {
           setActiveModal('none');
@@ -841,7 +873,8 @@ export const AdminVaultManager: React.FC<AdminVaultManagerProps> = ({
             description: uploadDesc.trim(),
             category: uploadCat,
             mimeType: uploadFile.type,
-            base64Data: uploadBase64
+            base64Data: uploadBase64,
+            clientRequestId: createClientRequestId('adm_upl')
           })
         },
         true
@@ -849,7 +882,17 @@ export const AdminVaultManager: React.FC<AdminVaultManagerProps> = ({
 
       if (res.ok && data?.success) {
         if (typeof data.revision === 'number') adminRevisionRef.current = data.revision;
-        if (data.item) setItems((prev) => upsertAdminVaultItem(prev, data.item));
+        if (data.item) {
+          setItems((prev) => upsertAdminVaultItem(prev, data.item));
+          publishVaultBroadcast({
+            sourceId: adminTabIdRef.current,
+            scope: 'vault',
+            action: 'upsert',
+            item: data.item,
+            revision: data.revision,
+            timestamp: Date.now()
+          });
+        }
         setFeedbackMsg({ type: 'success', text: 'File uploaded into vault.' });
         setTimeout(() => {
           setActiveModal('none');
@@ -869,10 +912,11 @@ export const AdminVaultManager: React.FC<AdminVaultManagerProps> = ({
 
   // Download (Bearer-authenticated Blob download)
   const handleDownload = async (item: VaultItem) => {
-    if (!vaultToken) return;
+    const tok = vaultTokenRef.current || vaultToken;
+    if (!tok) return;
     try {
       const res = await fetch(`/api/vault/download/${encodeURIComponent(item.id)}`, {
-        headers: { Authorization: `Bearer ${vaultToken}` }
+        headers: { Authorization: `Bearer ${tok}` }
       });
       if (!res.ok) return;
       const blob = await res.blob();
@@ -892,14 +936,23 @@ export const AdminVaultManager: React.FC<AdminVaultManagerProps> = ({
   // Delete
   const handleDelete = async () => {
     if (!deleteCandidate) return;
+    const targetId = deleteCandidate.id;
     try {
-      const res = await fetch(`/api/vault/items/${deleteCandidate.id}`, {
+      const res = await fetch(`/api/vault/items/${encodeURIComponent(targetId)}`, {
         method: 'DELETE',
         headers: getHeaders()
       });
       if (res.ok) {
         setDeleteCandidate(null);
-        fetchData();
+        setItems((prev) => prev.filter((it) => it.id !== targetId));
+        publishVaultBroadcast({
+          sourceId: adminTabIdRef.current,
+          scope: 'vault',
+          action: 'delete',
+          id: targetId,
+          timestamp: Date.now()
+        });
+        void fetchData(true);
       }
     } catch (e) {
       console.error(e);
@@ -1203,14 +1256,14 @@ export const AdminVaultManager: React.FC<AdminVaultManagerProps> = ({
             <h2 className="text-lg font-black text-white uppercase tracking-wider font-mono">
               TechVanta Vault Master Control Desk
             </h2>
-            <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-white/5 border border-white/10 text-[10px] font-mono">
+            <span className="inline-flex items-center gap-1.5 text-xs font-medium">
               <span
                 className={`w-1.5 h-1.5 rounded-full ${
-                  liveSyncStatus === 'connected' ? 'bg-emerald-400 animate-pulse' : 'bg-amber-400'
+                  liveSyncStatus === 'connected' ? 'bg-emerald-400' : 'bg-rose-400'
                 }`}
               />
-              <span className={liveSyncStatus === 'connected' ? 'text-emerald-400 font-bold' : 'text-amber-300 font-bold'}>
-                {liveSyncStatus === 'connected' ? 'LIVE SYNC' : 'RECONNECTING...'}
+              <span className={liveSyncStatus === 'connected' ? 'text-emerald-400' : 'text-rose-300'}>
+                {liveSyncStatus === 'connected' ? 'Live Sync' : 'Offline'}
               </span>
             </span>
             <button
