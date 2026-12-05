@@ -56,7 +56,7 @@ import {
   publishVaultBroadcast,
   subscribeVaultBroadcast
 } from './vault/vaultTypes';
-import { vaultRequest, fetchVaultBlob } from './vault/vaultApi';
+import { vaultRequest, fetchVaultBlob, extractVaultErrorMessage } from './vault/vaultApi';
 import { VaultAuthGate } from './vault/VaultAuthGate';
 
 // Lazy-load modals so the Vault login gate and workspace open immediately with minimal JS
@@ -888,7 +888,7 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
     }
     if (res.status === 428 || res.data?.code === 'VAULT_UNINITIALIZED') {
       setVaultInitialized(false);
-      return { ok: false, error: res.data?.error || 'Please create a Vault password to continue.' };
+      return { ok: false, error: extractVaultErrorMessage(res.data?.error, 'Please create a Vault password to continue.') };
     }
     if (res.status === 401 && (res.data?.code === 'INVALID_VAULT_PASSWORD' || res.data?.error === INVALID_PASSWORD_TEXT)) {
       return { ok: false, error: INVALID_PASSWORD_TEXT };
@@ -896,12 +896,15 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
     if (res.status === 403 || res.status === 401) {
       return {
         ok: false,
-        error: res.data?.error || "This device's browser session could not reach the Vault server. Tap Refresh Page and try again.",
+        error: extractVaultErrorMessage(
+          res.data?.error,
+          "This device's browser session could not reach the Vault server. Tap Refresh Page and try again."
+        ),
         needsPageReload: true
       };
     }
     if (!res.ok || !res.data?.success || !res.data?.token) {
-      return { ok: false, error: res.errorMessage || 'Unable to unlock Vault right now.' };
+      return { ok: false, error: extractVaultErrorMessage(res.data?.error || res.errorMessage, 'Unable to unlock Vault right now.') };
     }
     setVaultNeedsReload(false);
     applyVaultAuthSuccess(res.data);
@@ -918,7 +921,7 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
       return { ok: false, error: res.errorMessage, needsPageReload: true };
     }
     if (!res.ok || !res.data?.success || !res.data?.token) {
-      return { ok: false, error: res.data?.error || res.errorMessage };
+      return { ok: false, error: extractVaultErrorMessage(res.data?.error, res.errorMessage || 'Could not configure Vault password.') };
     }
     setVaultNeedsReload(false);
     applyVaultAuthSuccess(res.data);
@@ -935,7 +938,7 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
       return { ok: false, error: res.errorMessage, needsPageReload: true };
     }
     if (!res.ok || !res.data?.success || !res.data?.token) {
-      return { ok: false, error: res.data?.error || res.errorMessage };
+      return { ok: false, error: extractVaultErrorMessage(res.data?.error, res.errorMessage || 'Could not reset Vault password.') };
     }
     setVaultNeedsReload(false);
     applyVaultAuthSuccess(res.data);
@@ -966,7 +969,10 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
         return { ok: false, error: res.errorMessage, needsPageReload: true };
       }
       if (!res.ok || !res.data?.success) {
-        return { ok: false, error: res.data?.error || res.errorMessage || 'Google owner verification failed.' };
+        return {
+          ok: false,
+          error: extractVaultErrorMessage(res.data?.error, res.errorMessage || 'Google owner verification failed.')
+        };
       }
       if (target === 'private') {
         if (res.data.privateToken) applyPrivateAuthSuccess(res.data);
@@ -987,7 +993,7 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
       if (err?.code === 'auth/popup-blocked') {
         return { ok: false, error: 'Popup was blocked by your browser. Please allow popups or use Admin Key reset.' };
       }
-      return { ok: false, error: err?.message || 'Could not complete Google owner verification.' };
+      return { ok: false, error: extractVaultErrorMessage(err, 'Could not complete Google owner verification.') };
     }
   };
 
@@ -1011,7 +1017,7 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
     }
     if (res.status === 428 || res.data?.code === 'PRIVATE_FOLDER_UNINITIALIZED') {
       setPrivateInitialized(false);
-      return { ok: false, error: res.data?.error || 'Please set a Private Folder password.' };
+      return { ok: false, error: extractVaultErrorMessage(res.data?.error, 'Please set a Private Folder password.') };
     }
     if (res.status === 401) {
       if (res.data?.code === 'VAULT_AUTH_REQUIRED') {
@@ -1023,12 +1029,12 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
       }
       return {
         ok: false,
-        error: res.data?.error || 'Session check failed. Tap Refresh Page and try again.',
+        error: extractVaultErrorMessage(res.data?.error, 'Session check failed. Tap Refresh Page and try again.'),
         needsPageReload: true
       };
     }
     if (!res.ok || !res.data?.success || !res.data?.privateToken) {
-      return { ok: false, error: res.errorMessage || 'Unable to unlock Private Folder.' };
+      return { ok: false, error: extractVaultErrorMessage(res.data?.error || res.errorMessage, 'Unable to unlock Private Folder.') };
     }
     applyPrivateAuthSuccess(res.data);
     return { ok: true };
@@ -1047,7 +1053,7 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
       return { ok: false, error: res.errorMessage, needsPageReload: true };
     }
     if (!res.ok || !res.data?.success || !res.data?.privateToken) {
-      return { ok: false, error: res.data?.error || res.errorMessage };
+      return { ok: false, error: extractVaultErrorMessage(res.data?.error, res.errorMessage || 'Could not configure password.') };
     }
     applyPrivateAuthSuccess(res.data);
     return { ok: true };
@@ -1064,7 +1070,7 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
       return { ok: false, error: res.errorMessage, needsPageReload: true };
     }
     if (!res.ok || !res.data?.success) {
-      return { ok: false, error: res.data?.error || res.errorMessage };
+      return { ok: false, error: extractVaultErrorMessage(res.data?.error, res.errorMessage || 'Could not reset password.') };
     }
     if (res.data.privateToken) {
       applyPrivateAuthSuccess(res.data);
@@ -1107,7 +1113,7 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
       setSyncStatus('live');
       return {
         ok: false,
-        error: res.data.error || 'A newer version exists on the server.',
+        error: extractVaultErrorMessage(res.data.error, 'A newer version exists on the server.'),
         conflictItem: res.data.serverItem
       };
     }
@@ -1123,7 +1129,7 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
 
     if (!res.ok || !res.data?.success || !res.data?.item) {
       setSyncStatus(res.networkError ? 'offline' : 'live');
-      return { ok: false, error: res.data?.error || res.errorMessage };
+      return { ok: false, error: extractVaultErrorMessage(res.data?.error, res.errorMessage || 'Could not save document.') };
     }
 
     const savedItem: VaultItem = res.data.item;
@@ -1180,7 +1186,7 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
     }
     if (!res.ok || !res.data?.success || !res.data?.item) {
       setSyncStatus(res.networkError ? 'offline' : 'live');
-      return { ok: false, error: res.data?.error || res.errorMessage };
+      return { ok: false, error: extractVaultErrorMessage(res.data?.error, res.errorMessage || 'Upload failed.') };
     }
 
     const uploaded: VaultItem = res.data.item;
@@ -1248,7 +1254,7 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
     });
     if (!res.ok || !res.data?.success || !res.data?.item) {
       setSyncStatus(res.networkError ? 'offline' : 'live');
-      return { ok: false, error: res.data?.error || res.errorMessage };
+      return { ok: false, error: extractVaultErrorMessage(res.data?.error, res.errorMessage || 'Could not update item.') };
     }
     const updated: VaultItem = res.data.item;
     if (isPriv) {
@@ -1290,7 +1296,7 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
     });
     if (!res.ok || !res.data?.success) {
       setSyncStatus(res.networkError ? 'offline' : 'live');
-      return { ok: false, error: res.data?.error || res.errorMessage };
+      return { ok: false, error: extractVaultErrorMessage(res.data?.error, res.errorMessage || 'Could not save folder.') };
     }
     if (isPriv) {
       if (typeof res.data.revision === 'number') privateRevisionRef.current = res.data.revision;
@@ -1334,7 +1340,7 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
       });
       if (!res.ok || !res.data?.success) {
         setSyncStatus(res.networkError ? 'offline' : 'live');
-        return { ok: false, error: res.data?.error || res.errorMessage };
+        return { ok: false, error: extractVaultErrorMessage(res.data?.error, res.errorMessage || 'Could not delete item.') };
       }
       if (isPriv) {
         if (typeof res.data.revision === 'number') privateRevisionRef.current = res.data.revision;
@@ -1370,7 +1376,7 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
     });
     if (!res.ok || !res.data?.success) {
       setSyncStatus(res.networkError ? 'offline' : 'live');
-      return { ok: false, error: res.data?.error || res.errorMessage };
+      return { ok: false, error: extractVaultErrorMessage(res.data?.error, res.errorMessage || 'Could not delete folder.') };
     }
     if (isPriv) {
       if (typeof res.data.revision === 'number') privateRevisionRef.current = res.data.revision;
@@ -1408,7 +1414,7 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
       retry: false
     });
     if (!res.ok || !res.data?.success) {
-      return { ok: false, error: res.data?.error || res.errorMessage };
+      return { ok: false, error: extractVaultErrorMessage(res.data?.error, res.errorMessage || 'Could not change password.') };
     }
     setTimeout(() => {
       if (isPriv) {

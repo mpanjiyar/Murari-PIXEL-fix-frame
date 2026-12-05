@@ -4,10 +4,31 @@ import path from "path";
 import crypto from "crypto";
 import net from "net";
 import { INITIAL_KNOWLEDGE_DOCS, KNOWLEDGE_BASE_FOLDERS } from "./data/vaultKnowledgeBase.js";
-import firebaseConfig from "../firebase-applet-config.json";
+
+function resolveFirebaseProjectId(): string {
+  const fromEnv = (process.env.FIREBASE_PROJECT_ID || process.env.VITE_FIREBASE_PROJECT_ID || "").trim();
+  if (fromEnv) return fromEnv;
+  const candidates = [
+    path.join(process.cwd(), "firebase-applet-config.json"),
+    path.resolve(process.cwd(), "..", "firebase-applet-config.json")
+  ];
+  for (const filePath of candidates) {
+    try {
+      if (fs.existsSync(filePath)) {
+        const parsed = JSON.parse(fs.readFileSync(filePath, "utf-8"));
+        if (typeof parsed?.projectId === "string" && parsed.projectId.trim()) {
+          return parsed.projectId.trim();
+        }
+      }
+    } catch {
+      // ignore unreadable candidate path
+    }
+  }
+  return "gen-lang-client-0519192279";
+}
 
 const VAULT_OWNER_EMAIL = (process.env.VAULT_OWNER_EMAIL || "mpanjiyar100@gmail.com").trim().toLowerCase();
-const FIREBASE_PROJECT_ID = typeof firebaseConfig?.projectId === "string" ? firebaseConfig.projectId.trim() : "";
+const FIREBASE_PROJECT_ID = resolveFirebaseProjectId();
 const GOOGLE_CERTS_URL = "https://www.googleapis.com/robot/v1/metadata/x509/securetoken@system.gserviceaccount.com";
 let cachedGoogleCerts: { certs: Record<string, string>; expiresAt: number } | null = null;
 

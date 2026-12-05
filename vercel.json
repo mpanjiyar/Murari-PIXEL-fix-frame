@@ -2,7 +2,7 @@
   "cleanUrls": true,
   "functions": {
     "api/vault/**/*.ts": {
-      "includeFiles": "vault_data/**"
+      "includeFiles": "{vault_data/**,firebase-applet-config.json}"
     }
   },
   "rewrites": [

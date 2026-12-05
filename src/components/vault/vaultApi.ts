@@ -18,6 +18,30 @@ export interface VaultRequestOptions {
   signal?: AbortSignal;
 }
 
+export function extractVaultErrorMessage(value: unknown, fallback = ''): string {
+  if (typeof value === 'string') {
+    const trimmed = value.trim();
+    return trimmed || fallback;
+  }
+  if (value && typeof value === 'object') {
+    const obj = value as Record<string, unknown>;
+    if (typeof obj.message === 'string' && obj.message.trim()) {
+      return obj.message.trim();
+    }
+    if (typeof obj.error === 'string' && obj.error.trim()) {
+      return obj.error.trim();
+    }
+    if (obj.error && typeof obj.error === 'object') {
+      const nested = extractVaultErrorMessage(obj.error, '');
+      if (nested) return nested;
+    }
+    if (typeof obj.code === 'string' && obj.code.trim()) {
+      return `Server error (${obj.code.trim()}). Please try again.`;
+    }
+  }
+  return fallback;
+}
+
 function parseJsonSafely(rawText: string): any | null {
   const trimmed = rawText.trim();
   if (!trimmed || (!trimmed.startsWith('{') && !trimmed.startsWith('['))) {
@@ -148,8 +172,9 @@ export async function vaultRequest<T = any>(
       const data = parseJsonSafely(rawText) as T | null;
       const isSessionGate = looksLikeSessionGateHtml(response, data, rawText);
 
+      const parsedErrorText = extractVaultErrorMessage((data as any)?.error, '');
       const errorMessage =
-        (data as any)?.error ||
+        parsedErrorText ||
         (isSessionGate
           ? "This device's browser session needs a quick refresh before signing in. Tap Refresh Page and try again."
           : response.ok

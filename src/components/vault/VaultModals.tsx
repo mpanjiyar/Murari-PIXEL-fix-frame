@@ -35,7 +35,7 @@ import {
   createClientRequestId,
   sanitizePasswordInput
 } from './vaultTypes';
-import { fetchVaultBlob } from './vaultApi';
+import { fetchVaultBlob, extractVaultErrorMessage } from './vaultApi';
 
 interface ModalShellProps {
   title: string;
@@ -396,11 +396,11 @@ export const DocumentEditorModal: React.FC<DocumentEditorModalProps> = ({
       });
       if (result.conflictItem) {
         setConflictItem(result.conflictItem);
-        setError(result.error || 'A newer version exists on the server.');
+        setError(extractVaultErrorMessage(result.error, 'A newer version exists on the server.'));
         return;
       }
       if (!result.ok) {
-        setError(result.error || 'Could not save document. Your draft is preserved — retry when ready.');
+        setError(extractVaultErrorMessage(result.error, 'Could not save document. Your draft is preserved — retry when ready.'));
         return;
       }
       onClose();
@@ -719,7 +719,11 @@ export const FileUploadModal: React.FC<FileUploadModalProps> = ({
         } else {
           anyFailed = true;
           setQueue((prev) =>
-            prev.map((q) => (q.id === entry.id ? { ...q, status: 'error', error: result.error || 'Upload failed' } : q))
+            prev.map((q) =>
+              q.id === entry.id
+                ? { ...q, status: 'error', error: extractVaultErrorMessage(result.error, 'Upload failed') }
+                : q
+            )
           );
         }
       } catch {
@@ -910,7 +914,7 @@ export const RenameMoveModal: React.FC<RenameMoveModalProps> = ({
     try {
       const res = await onSubmit({ name: name.trim(), folder, description: description.trim() });
       if (!res.ok) {
-        setError(res.error || 'Could not update item.');
+        setError(extractVaultErrorMessage(res.error, 'Could not update item.'));
         return;
       }
       onClose();
@@ -1018,7 +1022,7 @@ export const FolderFormModal: React.FC<FolderFormModalProps> = ({
     try {
       const res = await onSubmit({ name: name.trim(), color, clientRequestId: reqIdRef.current });
       if (!res.ok) {
-        setError(res.error || 'Could not save folder.');
+        setError(extractVaultErrorMessage(res.error, 'Could not save folder.'));
         return;
       }
       onClose();
@@ -1140,10 +1144,10 @@ export const PasswordSettingsModal: React.FC<PasswordSettingsModalProps> = ({
     try {
       const res = await onChangePassword(cleanedCurrent, cleanedNew);
       if (!res.ok) {
-        setError(res.error || 'Could not update password.');
+        setError(extractVaultErrorMessage(res.error, 'Could not update password.'));
         return;
       }
-      setSuccessMsg(res.message || 'Password updated securely.');
+      setSuccessMsg(extractVaultErrorMessage(res.message, 'Password updated securely.'));
       setTimeout(() => onClose(), 900);
     } finally {
       setIsSaving(false);
@@ -1268,7 +1272,7 @@ export const ConfirmDeleteModal: React.FC<ConfirmDeleteModalProps> = ({
     try {
       const res = await onConfirm();
       if (!res.ok) {
-        setError(res.error || 'Could not complete deletion.');
+        setError(extractVaultErrorMessage(res.error, 'Could not complete deletion.'));
         return;
       }
       onClose();

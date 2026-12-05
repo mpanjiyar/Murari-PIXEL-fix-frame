@@ -12,6 +12,7 @@ import {
   X
 } from 'lucide-react';
 import { INVALID_PASSWORD_TEXT, sanitizePasswordInput } from './vaultTypes';
+import { extractVaultErrorMessage } from './vaultApi';
 
 interface VaultAuthGateProps {
   mode: 'vault' | 'private';
@@ -48,7 +49,9 @@ export const VaultAuthGate: React.FC<VaultAuthGateProps> = ({
   const [confirmPassword, setConfirmPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
-  const [error, setError] = useState<string | null>(externalError || null);
+  const [error, setError] = useState<string | null>(
+    externalError ? extractVaultErrorMessage(externalError, '') || null : null
+  );
   const [needsReload, setNeedsReload] = useState<boolean>(externalNeedsReload);
 
   // Reset mode state (supports Owner Google Verification & Admin Key)
@@ -65,7 +68,7 @@ export const VaultAuthGate: React.FC<VaultAuthGateProps> = ({
 
   useEffect(() => {
     if (externalError) {
-      setError(externalError);
+      setError(extractVaultErrorMessage(externalError, 'An error occurred. Please try again.'));
     }
   }, [externalError]);
 
@@ -105,7 +108,7 @@ export const VaultAuthGate: React.FC<VaultAuthGateProps> = ({
     try {
       const result = await onUnlock(cleaned);
       if (!result.ok) {
-        setError(result.error || INVALID_PASSWORD_TEXT);
+        setError(extractVaultErrorMessage(result.error, INVALID_PASSWORD_TEXT));
         setNeedsReload(Boolean(result.needsPageReload));
       } else {
         setPassword('');
@@ -138,7 +141,7 @@ export const VaultAuthGate: React.FC<VaultAuthGateProps> = ({
     try {
       const result = await onSetupPassword(cleaned);
       if (!result.ok) {
-        setError(result.error || 'Could not configure password.');
+        setError(extractVaultErrorMessage(result.error, 'Could not configure password.'));
         setNeedsReload(Boolean(result.needsPageReload));
       } else {
         setPassword('');
@@ -170,7 +173,7 @@ export const VaultAuthGate: React.FC<VaultAuthGateProps> = ({
       try {
         const result = await onOwnerGoogleReset(cleanedNew);
         if (!result.ok) {
-          setError(result.error || 'Could not verify owner Google account.');
+          setError(extractVaultErrorMessage(result.error, 'Could not verify owner Google account.'));
           setNeedsReload(Boolean(result.needsPageReload));
         } else {
           setResetNewPw('');
@@ -198,7 +201,7 @@ export const VaultAuthGate: React.FC<VaultAuthGateProps> = ({
     try {
       const result = await onAdminResetPassword(cleanedKey, cleanedNew);
       if (!result.ok) {
-        setError(result.error || 'Could not reset password. Please check your Admin Key.');
+        setError(extractVaultErrorMessage(result.error, 'Could not reset password. Please check your Admin Key.'));
         setNeedsReload(Boolean(result.needsPageReload));
       } else {
         setAdminKey('');
@@ -268,7 +271,9 @@ export const VaultAuthGate: React.FC<VaultAuthGateProps> = ({
         >
           <div className="flex items-start gap-2.5">
             <AlertCircle size={15} className="shrink-0 mt-0.5 text-rose-400" />
-            <span className="leading-relaxed">{error}</span>
+            <span className="leading-relaxed">
+              {typeof error === 'string' ? error : extractVaultErrorMessage(error, 'An error occurred. Please try again.')}
+            </span>
           </div>
           {needsReload && (
             <button

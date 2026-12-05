@@ -173,7 +173,9 @@ export const BookingAppointmentSection: React.FC<BookingAppointmentSectionProps>
           }
         }
       } else {
-        setSlotsError(data.error || 'Failed to load time slots.');
+        setSlotsError(
+          typeof data?.error === 'string' ? data.error : data?.error?.message || 'Failed to load time slots.'
+        );
       }
     } catch (err: any) {
       setSlotsError('Network error checking availability. Defaulting to priority slots.');

@@ -942,7 +942,7 @@ export const ReelsPackModal: React.FC<ReelsPackModalProps> = ({
       if (res.ok && data && data.success && data.order) {
         resolvedOrder = data.order;
       } else if (data && data.error) {
-        apiErrorMsg = data.error;
+        apiErrorMsg = typeof data.error === 'string' ? data.error : data.error?.message || 'Unable to verify order right now.';
       }
     } catch (netErr) {
       console.warn('Backend tracking endpoint network note:', netErr);

@@ -36,6 +36,7 @@ import {
   publishVaultBroadcast,
   subscribeVaultBroadcast
 } from './vault/vaultTypes';
+import { extractVaultErrorMessage } from './vault/vaultApi';
 
 interface AdminVaultManagerProps {
   adminKey?: string;
@@ -360,7 +361,9 @@ export const AdminVaultManager: React.FC<AdminVaultManagerProps> = ({
         return;
       }
       if (!res.ok || !data.success || !data.token) {
-        setVaultUnlockError(data.error || 'Unable to unlock Vault right now. Please refresh the page and try again.');
+        setVaultUnlockError(
+          extractVaultErrorMessage(data.error, 'Unable to unlock Vault right now. Please refresh the page and try again.')
+        );
         return;
       }
       if (Array.isArray(data.items)) {
@@ -421,7 +424,9 @@ export const AdminVaultManager: React.FC<AdminVaultManagerProps> = ({
         true
       );
       if (!res.ok || !data?.success || !data?.token) {
-        setResetVaultPwError(data?.error || 'Could not reset Vault password. Please check your Admin Key.');
+        setResetVaultPwError(
+          extractVaultErrorMessage(data?.error, 'Could not reset Vault password. Please check your Admin Key.')
+        );
         return;
       }
       if (Array.isArray(data.items)) {
@@ -871,7 +876,10 @@ export const AdminVaultManager: React.FC<AdminVaultManagerProps> = ({
           void fetchData(false);
         }, 700);
       } else {
-        setFeedbackMsg({ type: 'error', text: data?.error || 'Failed to save document. Please try again.' });
+        setFeedbackMsg({
+          type: 'error',
+          text: extractVaultErrorMessage(data?.error, 'Failed to save document. Please try again.')
+        });
       }
     } catch {
       setFeedbackMsg({ type: 'error', text: 'Network connection issue. Please try again.' });
@@ -926,7 +934,10 @@ export const AdminVaultManager: React.FC<AdminVaultManagerProps> = ({
           void fetchData(false);
         }, 700);
       } else {
-        setFeedbackMsg({ type: 'error', text: data?.error || 'Failed to upload file. Please try again.' });
+        setFeedbackMsg({
+          type: 'error',
+          text: extractVaultErrorMessage(data?.error, 'Failed to upload file. Please try again.')
+        });
       }
     } catch {
       setFeedbackMsg({ type: 'error', text: 'Network error uploading file.' });
@@ -1036,7 +1047,10 @@ export const AdminVaultManager: React.FC<AdminVaultManagerProps> = ({
       } else {
         setFeedbackMsg({
           type: 'error',
-          text: data?.error || (res.status === 401 || res.status === 403 ? 'Current Vault password is incorrect.' : 'Failed to change password.')
+          text: extractVaultErrorMessage(
+            data?.error,
+            res.status === 401 || res.status === 403 ? 'Current Vault password is incorrect.' : 'Failed to change password.'
+          )
         });
       }
     } catch (e) {
@@ -1074,7 +1088,10 @@ export const AdminVaultManager: React.FC<AdminVaultManagerProps> = ({
           setActiveModal('none');
         }, 1200);
       } else {
-        setFeedbackMsg({ type: 'error', text: data?.error || 'Failed to update recovery email.' });
+        setFeedbackMsg({
+          type: 'error',
+          text: extractVaultErrorMessage(data?.error, 'Failed to update recovery email.')
+        });
       }
     } catch {
       setFeedbackMsg({ type: 'error', text: 'Network connection issue.' });

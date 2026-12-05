@@ -794,7 +794,7 @@ export function StandaloneReelsOfferPage({
           };
           break;
         } else if (data && data.error) {
-          apiErrorMsg = data.error;
+          apiErrorMsg = typeof data.error === 'string' ? data.error : data.error?.message || 'Unable to verify order right now.';
         }
       } catch (err) {
         // Network lag or fetch error on endpoint, continue to next
