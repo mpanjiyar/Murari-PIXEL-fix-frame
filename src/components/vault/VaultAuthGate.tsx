@@ -17,11 +17,13 @@ interface VaultAuthGateProps {
   mode: 'vault' | 'private';
   initialized: boolean;
   adminResetAvailable: boolean;
+  ownerGoogleResetAvailable?: boolean;
   externalError?: string | null;
   externalNeedsReload?: boolean;
   onUnlock: (password: string) => Promise<{ ok: boolean; error?: string; needsPageReload?: boolean }>;
   onSetupPassword?: (password: string) => Promise<{ ok: boolean; error?: string; needsPageReload?: boolean }>;
   onAdminResetPassword?: (adminKey: string, newPassword: string) => Promise<{ ok: boolean; error?: string; needsPageReload?: boolean }>;
+  onOwnerGoogleReset?: (newPassword: string) => Promise<{ ok: boolean; error?: string; needsPageReload?: boolean }>;
   onBack?: () => void;
   onClose?: () => void;
   embedded?: boolean;
@@ -31,11 +33,13 @@ export const VaultAuthGate: React.FC<VaultAuthGateProps> = ({
   mode,
   initialized,
   adminResetAvailable,
+  ownerGoogleResetAvailable = true,
   externalError,
   externalNeedsReload = false,
   onUnlock,
   onSetupPassword,
   onAdminResetPassword,
+  onOwnerGoogleReset,
   onBack,
   onClose,
   embedded = false
@@ -47,8 +51,11 @@ export const VaultAuthGate: React.FC<VaultAuthGateProps> = ({
   const [error, setError] = useState<string | null>(externalError || null);
   const [needsReload, setNeedsReload] = useState<boolean>(externalNeedsReload);
 
-  // Admin Key reset state
+  // Reset mode state (supports Owner Google Verification & Admin Key)
   const [showResetMode, setShowResetMode] = useState(false);
+  const [resetMethod, setResetMethod] = useState<'google' | 'adminKey'>(
+    ownerGoogleResetAvailable && onOwnerGoogleReset ? 'google' : 'adminKey'
+  );
   const [adminKey, setAdminKey] = useState('');
   const [resetNewPw, setResetNewPw] = useState('');
   const [resetConfirmPw, setResetConfirmPw] = useState('');
@@ -144,23 +151,44 @@ export const VaultAuthGate: React.FC<VaultAuthGateProps> = ({
 
   const handleResetSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!onAdminResetPassword) return;
-    const domAdminKey = inputRef.current?.value;
-    const rawKey = typeof domAdminKey === 'string' && domAdminKey.length > 0 ? domAdminKey : adminKey;
-    const cleanedKey = sanitizePasswordInput(rawKey);
     const cleanedNew = sanitizePasswordInput(resetNewPw);
     const cleanedConfirm = sanitizePasswordInput(resetConfirmPw);
 
-    if (!cleanedKey) {
-      setError('Please enter your Admin Key.');
-      return;
-    }
     if (cleanedNew.length < 8) {
       setError('New password must be at least 8 characters long.');
       return;
     }
     if (cleanedNew !== cleanedConfirm) {
       setError('New passwords do not match.');
+      return;
+    }
+
+    if (resetMethod === 'google' && onOwnerGoogleReset) {
+      setIsSubmitting(true);
+      setError(null);
+      setNeedsReload(false);
+      try {
+        const result = await onOwnerGoogleReset(cleanedNew);
+        if (!result.ok) {
+          setError(result.error || 'Could not verify owner Google account.');
+          setNeedsReload(Boolean(result.needsPageReload));
+        } else {
+          setResetNewPw('');
+          setResetConfirmPw('');
+          setShowResetMode(false);
+        }
+      } finally {
+        setIsSubmitting(false);
+      }
+      return;
+    }
+
+    if (!onAdminResetPassword) return;
+    const domAdminKey = inputRef.current?.value;
+    const rawKey = typeof domAdminKey === 'string' && domAdminKey.length > 0 ? domAdminKey : adminKey;
+    const cleanedKey = sanitizePasswordInput(rawKey);
+    if (!cleanedKey) {
+      setError('Please enter your Admin Key.');
       return;
     }
 
@@ -257,19 +285,81 @@ export const VaultAuthGate: React.FC<VaultAuthGateProps> = ({
 
       {showResetMode ? (
         <form onSubmit={handleResetSubmit} className="space-y-3.5">
-          <div>
-            <label className="block text-xs font-medium text-slate-300 mb-1.5">Admin Key</label>
-            <div className="relative">
-              <input
-                ref={inputRef}
-                type={showResetPw ? 'text' : 'password'}
-                value={adminKey}
-                onChange={(e) => {
-                  setAdminKey(e.target.value);
+          {ownerGoogleResetAvailable && onOwnerGoogleReset && adminResetAvailable && onAdminResetPassword && (
+            <div className="grid grid-cols-2 gap-1.5 p-1 rounded-lg bg-[#090b11] border border-white/10">
+              <button
+                type="button"
+                onClick={() => {
+                  setResetMethod('google');
                   setError(null);
                 }}
-                placeholder="Enter server Admin Key"
-                autoComplete="off"
+                className={`h-8 rounded-md text-xs font-medium transition-colors cursor-pointer ${
+                  resetMethod === 'google'
+                    ? 'bg-white/12 text-white'
+                    : 'text-slate-400 hover:text-slate-200'
+                }`}
+              >
+                Owner Google
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setResetMethod('adminKey');
+                  setError(null);
+                }}
+                className={`h-8 rounded-md text-xs font-medium transition-colors cursor-pointer ${
+                  resetMethod === 'adminKey'
+                    ? 'bg-white/12 text-white'
+                    : 'text-slate-400 hover:text-slate-200'
+                }`}
+              >
+                Admin Key
+              </button>
+            </div>
+          )}
+
+          {resetMethod === 'adminKey' && (
+            <div>
+              <label className="block text-xs font-medium text-slate-300 mb-1.5">Admin Key</label>
+              <div className="relative">
+                <input
+                  ref={inputRef}
+                  type={showResetPw ? 'text' : 'password'}
+                  value={adminKey}
+                  onChange={(e) => {
+                    setAdminKey(e.target.value);
+                    setError(null);
+                  }}
+                  placeholder="Enter server Admin Key"
+                  autoComplete="off"
+                  disabled={isSubmitting}
+                  className={`w-full h-11 bg-[#090b11] border border-white/15 ${accentRing} rounded-lg pl-3.5 pr-11 text-sm text-white placeholder-slate-500 outline-none transition-colors`}
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowResetPw((v) => !v)}
+                  aria-label={showResetPw ? 'Hide characters' : 'Show characters'}
+                  className="absolute right-1.5 top-1/2 -translate-y-1/2 w-9 h-9 flex items-center justify-center text-slate-400 hover:text-white cursor-pointer"
+                >
+                  {showResetPw ? <EyeOff size={16} /> : <Eye size={16} />}
+                </button>
+              </div>
+            </div>
+          )}
+
+          <div>
+            <label className="block text-xs font-medium text-slate-300 mb-1.5">New Password</label>
+            <div className="relative">
+              <input
+                ref={resetMethod === 'google' ? inputRef : undefined}
+                type={showResetPw ? 'text' : 'password'}
+                value={resetNewPw}
+                onChange={(e) => {
+                  setResetNewPw(e.target.value);
+                  setError(null);
+                }}
+                placeholder="Minimum 8 characters"
+                autoComplete="new-password"
                 disabled={isSubmitting}
                 className={`w-full h-11 bg-[#090b11] border border-white/15 ${accentRing} rounded-lg pl-3.5 pr-11 text-sm text-white placeholder-slate-500 outline-none transition-colors`}
               />
@@ -282,22 +372,6 @@ export const VaultAuthGate: React.FC<VaultAuthGateProps> = ({
                 {showResetPw ? <EyeOff size={16} /> : <Eye size={16} />}
               </button>
             </div>
-          </div>
-
-          <div>
-            <label className="block text-xs font-medium text-slate-300 mb-1.5">New Password</label>
-            <input
-              type={showResetPw ? 'text' : 'password'}
-              value={resetNewPw}
-              onChange={(e) => {
-                setResetNewPw(e.target.value);
-                setError(null);
-              }}
-              placeholder="Minimum 8 characters"
-              autoComplete="new-password"
-              disabled={isSubmitting}
-              className={`w-full h-11 bg-[#090b11] border border-white/15 ${accentRing} rounded-lg px-3.5 text-sm text-white placeholder-slate-500 outline-none transition-colors`}
-            />
           </div>
 
           <div>
@@ -334,7 +408,13 @@ export const VaultAuthGate: React.FC<VaultAuthGateProps> = ({
               className={`flex-1 h-11 rounded-lg ${accentBg} text-white text-sm font-semibold flex items-center justify-center gap-2 transition-colors cursor-pointer disabled:opacity-50`}
             >
               {isSubmitting ? <Loader2 size={16} className="animate-spin" /> : <KeyRound size={16} />}
-              <span>{isSubmitting ? 'Resetting...' : 'Reset & Unlock'}</span>
+              <span>
+                {isSubmitting
+                  ? 'Verifying...'
+                  : resetMethod === 'google'
+                    ? 'Verify with Google & Reset'
+                    : 'Reset & Unlock'}
+              </span>
             </button>
           </div>
         </form>
@@ -452,11 +532,12 @@ export const VaultAuthGate: React.FC<VaultAuthGateProps> = ({
             </span>
           </button>
 
-          {adminResetAvailable && onAdminResetPassword && (
+          {((adminResetAvailable && onAdminResetPassword) || (ownerGoogleResetAvailable && onOwnerGoogleReset)) && (
             <div className="text-center pt-1">
               <button
                 type="button"
                 onClick={() => {
+                  setResetMethod(ownerGoogleResetAvailable && onOwnerGoogleReset ? 'google' : 'adminKey');
                   setShowResetMode(true);
                   setError(null);
                   setAdminKey('');
@@ -465,7 +546,7 @@ export const VaultAuthGate: React.FC<VaultAuthGateProps> = ({
                 }}
                 className={`text-xs text-slate-400 hover:${accentText} underline underline-offset-4 transition-colors cursor-pointer`}
               >
-                Forgot password? Reset with Admin Key
+                Forgot password? Reset Password
               </button>
             </div>
           )}

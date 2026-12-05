@@ -58,15 +58,15 @@ import {
 } from './vault/vaultTypes';
 import { vaultRequest, fetchVaultBlob } from './vault/vaultApi';
 import { VaultAuthGate } from './vault/VaultAuthGate';
-import {
-  ItemPreviewModal,
-  DocumentEditorModal,
-  FileUploadModal,
-  RenameMoveModal,
-  FolderFormModal,
-  PasswordSettingsModal,
-  ConfirmDeleteModal
-} from './vault/VaultModals';
+
+// Lazy-load modals so the Vault login gate and workspace open immediately with minimal JS
+const ItemPreviewModal = React.lazy(() => import('./vault/VaultModals').then((m) => ({ default: m.ItemPreviewModal })));
+const DocumentEditorModal = React.lazy(() => import('./vault/VaultModals').then((m) => ({ default: m.DocumentEditorModal })));
+const FileUploadModal = React.lazy(() => import('./vault/VaultModals').then((m) => ({ default: m.FileUploadModal })));
+const RenameMoveModal = React.lazy(() => import('./vault/VaultModals').then((m) => ({ default: m.RenameMoveModal })));
+const FolderFormModal = React.lazy(() => import('./vault/VaultModals').then((m) => ({ default: m.FolderFormModal })));
+const PasswordSettingsModal = React.lazy(() => import('./vault/VaultModals').then((m) => ({ default: m.PasswordSettingsModal })));
+const ConfirmDeleteModal = React.lazy(() => import('./vault/VaultModals').then((m) => ({ default: m.ConfirmDeleteModal })));
 
 export type { VaultItem, VaultFolder, VaultLink };
 
@@ -92,19 +92,22 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
 }) => {
   const tabSourceIdRef = useRef<string>(createClientRequestId('tab'));
 
-  // Auth initialization flags
+  // Auth initialization flags (optimistic defaults so UI renders immediately without waiting)
   const [vaultInitialized, setVaultInitialized] = useState<boolean>(true);
   const [privateInitialized, setPrivateInitialized] = useState<boolean>(true);
-  const [adminResetAvailable, setAdminResetAvailable] = useState<boolean>(false);
+  const [adminResetAvailable, setAdminResetAvailable] = useState<boolean>(true);
+  const [ownerGoogleResetAvailable, setOwnerGoogleResetAvailable] = useState<boolean>(true);
 
   // Strict in-memory tokens (NEVER persisted in browser storage)
   const [vaultToken, setVaultToken] = useState<string | null>(null);
   const vaultTokenRef = useRef<string | null>(null);
+  const initialVaultStreamTicketRef = useRef<string | null>(null);
   const [vaultLockReason, setVaultLockReason] = useState<string | null>(null);
   const [vaultNeedsReload, setVaultNeedsReload] = useState<boolean>(false);
 
   const [privateToken, setPrivateToken] = useState<string | null>(null);
   const privateTokenRef = useRef<string | null>(null);
+  const initialPrivateStreamTicketRef = useRef<string | null>(null);
   const [privateLockReason, setPrivateLockReason] = useState<string | null>(null);
 
   // Main Vault data
@@ -189,6 +192,9 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
         setVaultInitialized(Boolean(res.data.initialized));
         setPrivateInitialized(Boolean(res.data.privateInitialized));
         setAdminResetAvailable(Boolean(res.data.adminResetAvailable));
+        if (typeof res.data.ownerGoogleResetAvailable === 'boolean') {
+          setOwnerGoogleResetAvailable(res.data.ownerGoogleResetAvailable);
+        }
       })
       .catch(() => {});
     return () => {
@@ -546,23 +552,29 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
       if (cancelled || !vaultTokenRef.current) return;
       closeSse();
 
-      const ticketRes = await vaultRequest('/api/vault/stream-ticket', {
-        method: 'POST',
-        token: vaultTokenRef.current,
-        retry: true
-      });
-      if (cancelled) return;
+      let ticket = !isReconnect ? initialVaultStreamTicketRef.current : null;
+      if (ticket) {
+        initialVaultStreamTicketRef.current = null;
+      } else {
+        const ticketRes = await vaultRequest('/api/vault/stream-ticket', {
+          method: 'POST',
+          token: vaultTokenRef.current,
+          retry: true
+        });
+        if (cancelled) return;
 
-      if (ticketRes.status === 401 && ticketRes.data?.code === 'VAULT_AUTH_REQUIRED') {
-        lockVault('Vault session expired. Please sign in again.', true);
-        return;
-      }
-      if (!ticketRes.ok || !ticketRes.data?.ticket) {
-        scheduleReconnect();
-        return;
+        if (ticketRes.status === 401 && ticketRes.data?.code === 'VAULT_AUTH_REQUIRED') {
+          lockVault('Vault session expired. Please sign in again.', true);
+          return;
+        }
+        if (!ticketRes.ok || !ticketRes.data?.ticket) {
+          scheduleReconnect();
+          return;
+        }
+        ticket = ticketRes.data.ticket;
       }
 
-      const source = new EventSource(`/api/vault/events?ticket=${encodeURIComponent(ticketRes.data.ticket)}`, {
+      const source = new EventSource(`/api/vault/events?ticket=${encodeURIComponent(ticket)}`, {
         withCredentials: true
       });
       es = source;
@@ -718,29 +730,38 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
       if (cancelled || !vaultTokenRef.current || !privateTokenRef.current) return;
       closeSse();
 
-      const ticketRes = await vaultRequest('/api/vault/private-folder/stream-ticket', {
-        method: 'POST',
-        token: vaultTokenRef.current,
-        privateToken: privateTokenRef.current,
-        retry: true
-      });
-      if (cancelled) return;
-
-      if (ticketRes.status === 401) {
-        if (ticketRes.data?.code === 'VAULT_AUTH_REQUIRED') {
-          lockVault('Vault session expired. Please sign in again.', true);
-        } else {
-          lockPrivateFolder('Private Folder session expired. Please unlock again.', false);
-        }
-        return;
+      let ticket: string | null = null;
+      if (!isReconnect && initialPrivateStreamTicketRef.current) {
+        ticket = initialPrivateStreamTicketRef.current;
+        initialPrivateStreamTicketRef.current = null;
       }
-      if (!ticketRes.ok || !ticketRes.data?.ticket) {
-        scheduleReconnect();
-        return;
+
+      if (!ticket) {
+        const ticketRes = await vaultRequest('/api/vault/private-folder/stream-ticket', {
+          method: 'POST',
+          token: vaultTokenRef.current,
+          privateToken: privateTokenRef.current,
+          retry: true
+        });
+        if (cancelled) return;
+
+        if (ticketRes.status === 401) {
+          if (ticketRes.data?.code === 'VAULT_AUTH_REQUIRED') {
+            lockVault('Vault session expired. Please sign in again.', true);
+          } else {
+            lockPrivateFolder('Private Folder session expired. Please unlock again.', false);
+          }
+          return;
+        }
+        if (!ticketRes.ok || !ticketRes.data?.ticket) {
+          scheduleReconnect();
+          return;
+        }
+        ticket = ticketRes.data.ticket;
       }
 
       const source = new EventSource(
-        `/api/vault/private-folder/events?ticket=${encodeURIComponent(ticketRes.data.ticket)}`,
+        `/api/vault/private-folder/events?ticket=${encodeURIComponent(ticket)}`,
         { withCredentials: true }
       );
       es = source;
@@ -833,6 +854,7 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
     setVaultInitialized(true);
     setVaultLockReason(null);
     setSyncStatus('live');
+    initialVaultStreamTicketRef.current = typeof data.streamTicket === 'string' ? data.streamTicket : null;
     vaultTokenRef.current = data.token;
     setVaultToken(data.token);
   };
@@ -850,6 +872,7 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
     }
     setPrivateInitialized(true);
     setPrivateLockReason(null);
+    initialPrivateStreamTicketRef.current = typeof data.streamTicket === 'string' ? data.streamTicket : null;
     privateTokenRef.current = data.privateToken;
     setPrivateToken(data.privateToken);
   };
@@ -867,8 +890,15 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
       setVaultInitialized(false);
       return { ok: false, error: res.data?.error || 'Please create a Vault password to continue.' };
     }
-    if (res.status === 401 || res.status === 403) {
+    if (res.status === 401 && (res.data?.code === 'INVALID_VAULT_PASSWORD' || res.data?.error === INVALID_PASSWORD_TEXT)) {
       return { ok: false, error: INVALID_PASSWORD_TEXT };
+    }
+    if (res.status === 403 || res.status === 401) {
+      return {
+        ok: false,
+        error: res.data?.error || "This device's browser session could not reach the Vault server. Tap Refresh Page and try again.",
+        needsPageReload: true
+      };
     }
     if (!res.ok || !res.data?.success || !res.data?.token) {
       return { ok: false, error: res.errorMessage || 'Unable to unlock Vault right now.' };
@@ -913,6 +943,60 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
     return { ok: true };
   };
 
+  const performOwnerGoogleReset = async (
+    target: 'vault' | 'private',
+    newPassword: string
+  ): Promise<{ ok: boolean; error?: string; needsPageReload?: boolean }> => {
+    try {
+      const [{ auth }, { GoogleAuthProvider, signInWithPopup }] = await Promise.all([
+        import('../firebase'),
+        import('firebase/auth')
+      ]);
+      const provider = new GoogleAuthProvider();
+      provider.setCustomParameters({ prompt: 'select_account' });
+      const credential = await signInWithPopup(auth, provider);
+      const idToken = await credential.user.getIdToken(true);
+      const res = await vaultRequest('/api/vault/owner-reset-password', {
+        method: 'POST',
+        token: target === 'private' ? vaultTokenRef.current : null,
+        body: { idToken, target, newPassword },
+        retry: true
+      });
+      if (res.needsPageReload) {
+        return { ok: false, error: res.errorMessage, needsPageReload: true };
+      }
+      if (!res.ok || !res.data?.success) {
+        return { ok: false, error: res.data?.error || res.errorMessage || 'Google owner verification failed.' };
+      }
+      if (target === 'private') {
+        if (res.data.privateToken) applyPrivateAuthSuccess(res.data);
+        showToast('success', 'Private Folder password reset successfully.');
+        return { ok: true };
+      }
+      if (!res.data.token) {
+        return { ok: false, error: 'Password updated, please sign in with your new password.' };
+      }
+      setVaultNeedsReload(false);
+      applyVaultAuthSuccess(res.data);
+      showToast('success', 'Vault password reset successfully.');
+      return { ok: true };
+    } catch (err: any) {
+      if (err?.code === 'auth/popup-closed-by-user') {
+        return { ok: false, error: 'Google sign-in window was closed. Please try again.' };
+      }
+      if (err?.code === 'auth/popup-blocked') {
+        return { ok: false, error: 'Popup was blocked by your browser. Please allow popups or use Admin Key reset.' };
+      }
+      return { ok: false, error: err?.message || 'Could not complete Google owner verification.' };
+    }
+  };
+
+  const handleOwnerGoogleResetVaultPassword = (newPassword: string) =>
+    performOwnerGoogleReset('vault', newPassword);
+
+  const handleOwnerGoogleResetPrivatePassword = (newPassword: string) =>
+    performOwnerGoogleReset('private', newPassword);
+
   const handleUnlockPrivateFolder = async (password: string): Promise<{ ok: boolean; error?: string; needsPageReload?: boolean }> => {
     const tok = vaultTokenRef.current;
     if (!tok) return { ok: false, error: 'Main Vault session is required.' };
@@ -934,7 +1018,14 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
         lockVault('Vault session expired. Please sign in again.', true);
         return { ok: false, error: 'Vault session expired.' };
       }
-      return { ok: false, error: INVALID_PASSWORD_TEXT };
+      if (res.data?.code === 'INVALID_PRIVATE_PASSWORD' || res.data?.error === INVALID_PASSWORD_TEXT) {
+        return { ok: false, error: INVALID_PASSWORD_TEXT };
+      }
+      return {
+        ok: false,
+        error: res.data?.error || 'Session check failed. Tap Refresh Page and try again.',
+        needsPageReload: true
+      };
     }
     if (!res.ok || !res.data?.success || !res.data?.privateToken) {
       return { ok: false, error: res.errorMessage || 'Unable to unlock Private Folder.' };
@@ -1449,11 +1540,13 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
           mode="vault"
           initialized={vaultInitialized}
           adminResetAvailable={adminResetAvailable}
+          ownerGoogleResetAvailable={ownerGoogleResetAvailable}
           externalError={vaultLockReason}
           externalNeedsReload={vaultNeedsReload}
           onUnlock={handleUnlockVault}
           onSetupPassword={handleSetupVaultPassword}
           onAdminResetPassword={handleAdminResetVaultPassword}
+          onOwnerGoogleReset={handleOwnerGoogleResetVaultPassword}
           onBack={isEmbeddedTab ? undefined : handleExit}
           onClose={isEmbeddedTab ? undefined : handleExit}
           embedded={isEmbeddedTab}
@@ -1885,10 +1978,12 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
                 mode="private"
                 initialized={privateInitialized}
                 adminResetAvailable={adminResetAvailable}
+                ownerGoogleResetAvailable={ownerGoogleResetAvailable}
                 externalError={privateLockReason}
                 onUnlock={handleUnlockPrivateFolder}
                 onSetupPassword={handleSetupPrivatePassword}
                 onAdminResetPassword={handleAdminResetPrivatePassword}
+                onOwnerGoogleReset={handleOwnerGoogleResetPrivatePassword}
                 onBack={() => setActiveView('ALL')}
               />
             </div>
@@ -2266,90 +2361,92 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
         </div>
       )}
 
-      {/* Modals */}
-      {previewItem && vaultTokenRef.current && (
-        <ItemPreviewModal
-          item={previewItem}
-          isPrivate={isInPrivateSection}
-          token={vaultTokenRef.current}
-          privateToken={privateTokenRef.current}
-          onClose={() => setPreviewItem(null)}
-          onEdit={(item) => {
-            setPreviewItem(null);
-            setEditorState({ open: true, item });
-          }}
-          onDownload={(item) => void handleDownloadItem(item)}
-          onRenameMove={(item) => {
-            setPreviewItem(null);
-            setRenameMoveItem(item);
-          }}
-          onDelete={(item) => {
-            setPreviewItem(null);
-            setDeleteTarget({ kind: 'item', item });
-          }}
-        />
-      )}
+      {/* Modals (lazy-loaded on demand so Vault opens instantly) */}
+      <React.Suspense fallback={null}>
+        {previewItem && vaultTokenRef.current && (
+          <ItemPreviewModal
+            item={previewItem}
+            isPrivate={isInPrivateSection}
+            token={vaultTokenRef.current}
+            privateToken={privateTokenRef.current}
+            onClose={() => setPreviewItem(null)}
+            onEdit={(item) => {
+              setPreviewItem(null);
+              setEditorState({ open: true, item });
+            }}
+            onDownload={(item) => void handleDownloadItem(item)}
+            onRenameMove={(item) => {
+              setPreviewItem(null);
+              setRenameMoveItem(item);
+            }}
+            onDelete={(item) => {
+              setPreviewItem(null);
+              setDeleteTarget({ kind: 'item', item });
+            }}
+          />
+        )}
 
-      {editorState.open && (
-        <DocumentEditorModal
-          initialItem={editorState.item}
-          folders={activeFolders}
-          defaultFolder={defaultTargetFolder}
-          isPrivate={isInPrivateSection}
-          onClose={() => setEditorState({ open: false, item: null })}
-          onSave={handleSaveDocument}
-        />
-      )}
+        {editorState.open && (
+          <DocumentEditorModal
+            initialItem={editorState.item}
+            folders={activeFolders}
+            defaultFolder={defaultTargetFolder}
+            isPrivate={isInPrivateSection}
+            onClose={() => setEditorState({ open: false, item: null })}
+            onSave={handleSaveDocument}
+          />
+        )}
 
-      {uploadOpen && (
-        <FileUploadModal
-          folders={activeFolders}
-          defaultFolder={defaultTargetFolder}
-          isPrivate={isInPrivateSection}
-          onClose={() => setUploadOpen(false)}
-          onUploadFile={handleUploadFile}
-        />
-      )}
+        {uploadOpen && (
+          <FileUploadModal
+            folders={activeFolders}
+            defaultFolder={defaultTargetFolder}
+            isPrivate={isInPrivateSection}
+            onClose={() => setUploadOpen(false)}
+            onUploadFile={handleUploadFile}
+          />
+        )}
 
-      {renameMoveItem && (
-        <RenameMoveModal
-          item={renameMoveItem}
-          folders={activeFolders}
-          defaultFolder={defaultTargetFolder}
-          onClose={() => setRenameMoveItem(null)}
-          onSubmit={handleRenameMoveItem}
-        />
-      )}
+        {renameMoveItem && (
+          <RenameMoveModal
+            item={renameMoveItem}
+            folders={activeFolders}
+            defaultFolder={defaultTargetFolder}
+            onClose={() => setRenameMoveItem(null)}
+            onSubmit={handleRenameMoveItem}
+          />
+        )}
 
-      {folderModalState.open && (
-        <FolderFormModal
-          existingFolder={folderModalState.folder}
-          isPrivate={isInPrivateSection}
-          onClose={() => setFolderModalState({ open: false, folder: null })}
-          onSubmit={handleSaveFolder}
-        />
-      )}
+        {folderModalState.open && (
+          <FolderFormModal
+            existingFolder={folderModalState.folder}
+            isPrivate={isInPrivateSection}
+            onClose={() => setFolderModalState({ open: false, folder: null })}
+            onSubmit={handleSaveFolder}
+          />
+        )}
 
-      {passwordModalMode && (
-        <PasswordSettingsModal
-          mode={passwordModalMode}
-          onClose={() => setPasswordModalMode(null)}
-          onChangePassword={handleChangePassword}
-        />
-      )}
+        {passwordModalMode && (
+          <PasswordSettingsModal
+            mode={passwordModalMode}
+            onClose={() => setPasswordModalMode(null)}
+            onChangePassword={handleChangePassword}
+          />
+        )}
 
-      {deleteTarget && (
-        <ConfirmDeleteModal
-          title={deleteTarget.kind === 'item' ? 'Delete Item' : 'Delete Folder'}
-          description={
-            deleteTarget.kind === 'item'
-              ? `Permanently delete "${deleteTarget.item.name}"? This action cannot be undone.`
-              : `Delete folder "${deleteTarget.folder.name}"? All files inside will be safely moved to the default folder.`
-          }
-          onClose={() => setDeleteTarget(null)}
-          onConfirm={handleConfirmDelete}
-        />
-      )}
+        {deleteTarget && (
+          <ConfirmDeleteModal
+            title={deleteTarget.kind === 'item' ? 'Delete Item' : 'Delete Folder'}
+            description={
+              deleteTarget.kind === 'item'
+                ? `Permanently delete "${deleteTarget.item.name}"? This action cannot be undone.`
+                : `Delete folder "${deleteTarget.folder.name}"? All files inside will be safely moved to the default folder.`
+            }
+            onClose={() => setDeleteTarget(null)}
+            onConfirm={handleConfirmDelete}
+          />
+        )}
+      </React.Suspense>
     </div>
   );
 };

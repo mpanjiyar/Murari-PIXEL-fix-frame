@@ -1,0 +1,13 @@
+{
+  "salt": "9574d6f0e358e8fbf7d31a1cad6a07df",
+  "hash": "00976bad34aa2dc9292d182744fbaa6249173979c6aba4de0362012b5e56679a1856d8326a08205cfa23abf0e4f65678fa5acc297cdebcc90c3653920e607be8",
+  "algorithm": "scrypt",
+  "params": {
+    "N": 16384,
+    "r": 8,
+    "p": 1,
+    "keylen": 64
+  },
+  "lastUpdated": "2026-12-05T14:29:37.651Z",
+  "userUpdated": true
+}

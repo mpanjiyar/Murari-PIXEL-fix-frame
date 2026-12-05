@@ -352,15 +352,15 @@ export const AdminVaultManager: React.FC<AdminVaultManagerProps> = ({
         return;
       }
       if (!data) {
-        if (res.status === 401 || res.status === 403) {
-          setVaultUnlockError(ADMIN_INVALID_PASSWORD_TEXT);
-          return;
-        }
-        setVaultUnlockError('Unable to reach the Vault server right now. Please try again.');
+        setVaultUnlockError('Unable to reach the Vault server right now. Please refresh the page and try again.');
+        return;
+      }
+      if (res.status === 401 && (data.code === 'INVALID_VAULT_PASSWORD' || data.error === ADMIN_INVALID_PASSWORD_TEXT)) {
+        setVaultUnlockError(ADMIN_INVALID_PASSWORD_TEXT);
         return;
       }
       if (!res.ok || !data.success || !data.token) {
-        setVaultUnlockError(res.status === 401 || res.status === 403 ? ADMIN_INVALID_PASSWORD_TEXT : data.error || ADMIN_INVALID_PASSWORD_TEXT);
+        setVaultUnlockError(data.error || 'Unable to unlock Vault right now. Please refresh the page and try again.');
         return;
       }
       if (Array.isArray(data.items)) {

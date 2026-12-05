@@ -4,6 +4,93 @@ import path from "path";
 import crypto from "crypto";
 import net from "net";
 import { INITIAL_KNOWLEDGE_DOCS, KNOWLEDGE_BASE_FOLDERS } from "./data/vaultKnowledgeBase.js";
+import firebaseConfig from "../firebase-applet-config.json";
+
+const VAULT_OWNER_EMAIL = (process.env.VAULT_OWNER_EMAIL || "mpanjiyar100@gmail.com").trim().toLowerCase();
+const FIREBASE_PROJECT_ID = typeof firebaseConfig?.projectId === "string" ? firebaseConfig.projectId.trim() : "";
+const GOOGLE_CERTS_URL = "https://www.googleapis.com/robot/v1/metadata/x509/securetoken@system.gserviceaccount.com";
+let cachedGoogleCerts: { certs: Record<string, string>; expiresAt: number } | null = null;
+
+async function getGooglePublicCerts(): Promise<Record<string, string>> {
+  const now = Date.now();
+  if (cachedGoogleCerts && now < cachedGoogleCerts.expiresAt) {
+    return cachedGoogleCerts.certs;
+  }
+  const resp = await fetch(GOOGLE_CERTS_URL, { method: "GET", cache: "no-store" });
+  if (!resp.ok) {
+    throw new Error("Could not load Google verification certificates.");
+  }
+  const certs = (await resp.json()) as Record<string, string>;
+  const cc = resp.headers.get("cache-control") || "";
+  const maxAgeMatch = /max-age=(\d+)/i.exec(cc);
+  const ttlSec = maxAgeMatch ? Math.max(300, Math.min(21600, parseInt(maxAgeMatch[1], 10))) : 3600;
+  cachedGoogleCerts = { certs, expiresAt: now + ttlSec * 1000 };
+  return certs;
+}
+
+async function verifyOwnerFirebaseIdToken(idToken: string): Promise<{ valid: boolean; email?: string; reason?: string }> {
+  if (!FIREBASE_PROJECT_ID || typeof idToken !== "string" || idToken.length < 40) {
+    return { valid: false, reason: "missing_token" };
+  }
+  const parts = idToken.trim().split(".");
+  if (parts.length !== 3) return { valid: false, reason: "malformed_jwt" };
+  const [headerB64, payloadB64, sigB64] = parts;
+  try {
+    const header = JSON.parse(Buffer.from(headerB64, "base64url").toString("utf-8")) as { alg?: string; kid?: string };
+    if (header.alg !== "RS256" || typeof header.kid !== "string" || !header.kid) {
+      return { valid: false, reason: "invalid_alg_or_kid" };
+    }
+    const certs = await getGooglePublicCerts();
+    const certPem = certs[header.kid];
+    if (!certPem) {
+      cachedGoogleCerts = null;
+      const freshCerts = await getGooglePublicCerts();
+      if (!freshCerts[header.kid]) return { valid: false, reason: "unknown_kid" };
+      const verifiedRetry = crypto
+        .createVerify("RSA-SHA256")
+        .update(`${headerB64}.${payloadB64}`)
+        .verify(freshCerts[header.kid], Buffer.from(sigB64, "base64url"));
+      if (!verifiedRetry) return { valid: false, reason: "bad_signature" };
+    } else {
+      const verified = crypto
+        .createVerify("RSA-SHA256")
+        .update(`${headerB64}.${payloadB64}`)
+        .verify(certPem, Buffer.from(sigB64, "base64url"));
+      if (!verified) return { valid: false, reason: "bad_signature" };
+    }
+
+    const payload = JSON.parse(Buffer.from(payloadB64, "base64url").toString("utf-8")) as {
+      aud?: string;
+      iss?: string;
+      sub?: string;
+      exp?: number;
+      iat?: number;
+      email?: string;
+      email_verified?: boolean;
+    };
+    const nowSec = Math.floor(Date.now() / 1000);
+    const expectedIss = `https://securetoken.google.com/${FIREBASE_PROJECT_ID}`;
+    if (payload.aud !== FIREBASE_PROJECT_ID || payload.iss !== expectedIss) {
+      return { valid: false, reason: "aud_or_iss_mismatch" };
+    }
+    if (!payload.sub || typeof payload.exp !== "number" || payload.exp <= nowSec) {
+      return { valid: false, reason: "expired" };
+    }
+    if (typeof payload.iat === "number" && payload.iat > nowSec + 300) {
+      return { valid: false, reason: "future_iat" };
+    }
+    if (payload.email_verified !== true || typeof payload.email !== "string") {
+      return { valid: false, reason: "email_unverified" };
+    }
+    const email = payload.email.trim().toLowerCase();
+    if (email !== VAULT_OWNER_EMAIL) {
+      return { valid: false, reason: "not_owner" };
+    }
+    return { valid: true, email };
+  } catch {
+    return { valid: false, reason: "verify_exception" };
+  }
+}
 
 export interface VaultFolder {
   id: string;
@@ -443,6 +530,61 @@ function verifyPasswordHash(
   }
 }
 
+function verifyPasswordHashAsync(
+  password: string,
+  salt: string,
+  expectedHash: string,
+  params?: { N: number; r: number; p: number; keylen: number }
+): Promise<boolean> {
+  return new Promise((resolve) => {
+    try {
+      if (!password || !salt || !expectedHash) return resolve(false);
+      const p = {
+        N: params?.N && params.N > 0 ? params.N : SCRYPT_PARAMS.N,
+        r: params?.r && params.r > 0 ? params.r : SCRYPT_PARAMS.r,
+        p: params?.p && params.p > 0 ? params.p : SCRYPT_PARAMS.p,
+        keylen: params?.keylen && params.keylen > 0 ? params.keylen : SCRYPT_PARAMS.keylen
+      };
+      const expectedBuffer = Buffer.from(expectedHash, "hex");
+      crypto.scrypt(password, salt, p.keylen, { N: p.N, r: p.r, p: p.p }, (err, derivedKey) => {
+        if (err || !derivedKey || derivedKey.length !== expectedBuffer.length) {
+          return resolve(false);
+        }
+        try {
+          resolve(crypto.timingSafeEqual(derivedKey, expectedBuffer));
+        } catch {
+          resolve(false);
+        }
+      });
+    } catch {
+      resolve(false);
+    }
+  });
+}
+
+function loadLegacySnapshotAuthEntry(fileName: "vault_auth.json" | "private_folder_auth.json"): StoredPasswordHash | null {
+  try {
+    const snapPath = path.resolve(PRIMARY_VAULT_DIR, ".backups", "pre_rebuild_snapshot", fileName);
+    if (!fs.existsSync(snapPath)) return null;
+    const data = JSON.parse(fs.readFileSync(snapPath, "utf-8")) as Partial<VaultAuthData>;
+    if (
+      data &&
+      typeof data.salt === "string" &&
+      typeof data.hash === "string" &&
+      data.salt.length >= 16 &&
+      data.hash.length >= 64
+    ) {
+      return { salt: data.salt, hash: data.hash, ...(data.params ? { params: data.params } : {}) };
+    }
+  } catch {
+    // ignore missing or unreadable snapshot
+  }
+  return null;
+}
+
+const LEGACY_VAULT_SNAPSHOT_HASH = loadLegacySnapshotAuthEntry("vault_auth.json");
+const LEGACY_PRIVATE_SNAPSHOT_HASH = loadLegacySnapshotAuthEntry("private_folder_auth.json");
+
 function timingSafeStringEqual(a: string, b: string): boolean {
   const hashA = crypto.createHash("sha256").update(a).digest();
   const hashB = crypto.createHash("sha256").update(b).digest();
@@ -631,38 +773,24 @@ function isVaultAuthInitialized(): boolean {
   return Boolean(getConfiguredEnvVaultPasswords().length > 0 || loadStoredAuthData());
 }
 
-function verifyCandidateAgainstHashEntry(
+async function verifyCandidateAgainstHashEntryAsync(
   candidates: string[],
   entry: StoredPasswordHash
-): boolean {
+): Promise<boolean> {
   for (const candidate of candidates) {
-    if (verifyPasswordHash(candidate, entry.salt, entry.hash, entry.params)) {
+    if (await verifyPasswordHashAsync(candidate, entry.salt, entry.hash, entry.params)) {
       return true;
     }
   }
   return false;
 }
 
-function verifyVaultPasscode(candidatePassword: string): boolean {
+async function verifyVaultPasscodeAsync(candidatePassword: string): Promise<boolean> {
   if (typeof candidatePassword !== "string") return false;
   const candidates = buildPasswordVerificationCandidates(candidatePassword);
   if (candidates.length === 0) return false;
 
-  const authData = loadStoredAuthData();
-  if (authData) {
-    if (verifyCandidateAgainstHashEntry(candidates, authData)) {
-      return true;
-    }
-    if (!authData.userUpdated && Array.isArray(authData.previousHashes)) {
-      for (const prev of authData.previousHashes) {
-        if (verifyCandidateAgainstHashEntry(candidates, prev)) {
-          return true;
-        }
-      }
-    }
-  }
-
-  // Always honor configured server Vault password secrets so cross-device / multi-container auth never breaks
+  // Fast path (<1ms, non-blocking): check configured server Vault password secrets first
   const envPasswords = getConfiguredEnvVaultPasswords();
   for (const envPassword of envPasswords) {
     for (const candidate of candidates) {
@@ -670,6 +798,30 @@ function verifyVaultPasscode(candidatePassword: string): boolean {
         return true;
       }
     }
+  }
+
+  const authData = loadStoredAuthData();
+  const checkedKeys = new Set<string>();
+  const checkEntry = async (entry: StoredPasswordHash | null | undefined): Promise<boolean> => {
+    if (!entry || typeof entry.salt !== "string" || typeof entry.hash !== "string") return false;
+    const key = `${entry.salt}:${entry.hash}`;
+    if (checkedKeys.has(key)) return false;
+    checkedKeys.add(key);
+    return verifyCandidateAgainstHashEntryAsync(candidates, entry);
+  };
+
+  if (authData) {
+    if (await checkEntry(authData)) return true;
+    if (!authData.userUpdated && Array.isArray(authData.previousHashes)) {
+      for (const prev of authData.previousHashes) {
+        if (await checkEntry(prev)) return true;
+      }
+    }
+  }
+
+  // Fallback to original pre-rebuild snapshot hash ONLY if user has not explicitly changed password in-app
+  if (!authData?.userUpdated && LEGACY_VAULT_SNAPSHOT_HASH) {
+    if (await checkEntry(LEGACY_VAULT_SNAPSHOT_HASH)) return true;
   }
 
   return false;
@@ -710,26 +862,12 @@ function isPrivateFolderAuthInitialized(): boolean {
   return Boolean(loadStoredPrivateFolderAuthData() || getConfiguredEnvPrivatePasswords().length > 0);
 }
 
-function verifyPrivateFolderPasscode(candidatePassword: string): boolean {
+async function verifyPrivateFolderPasscodeAsync(candidatePassword: string): Promise<boolean> {
   if (typeof candidatePassword !== "string") return false;
   const candidates = buildPasswordVerificationCandidates(candidatePassword);
   if (candidates.length === 0) return false;
 
-  const authData = loadStoredPrivateFolderAuthData();
-  if (authData) {
-    if (verifyCandidateAgainstHashEntry(candidates, authData)) {
-      return true;
-    }
-    if (!authData.userUpdated && Array.isArray(authData.previousHashes)) {
-      for (const prev of authData.previousHashes) {
-        if (verifyCandidateAgainstHashEntry(candidates, prev)) {
-          return true;
-        }
-      }
-    }
-  }
-
-  // Also honor configured server Private Folder password secrets across devices/containers
+  // Fast path (<1ms, non-blocking): check configured server Private Folder password secrets first
   const envPrivatePws = getConfiguredEnvPrivatePasswords();
   for (const envPrivatePw of envPrivatePws) {
     for (const candidate of candidates) {
@@ -737,6 +875,29 @@ function verifyPrivateFolderPasscode(candidatePassword: string): boolean {
         return true;
       }
     }
+  }
+
+  const authData = loadStoredPrivateFolderAuthData();
+  const checkedKeys = new Set<string>();
+  const checkEntry = async (entry: StoredPasswordHash | null | undefined): Promise<boolean> => {
+    if (!entry || typeof entry.salt !== "string" || typeof entry.hash !== "string") return false;
+    const key = `${entry.salt}:${entry.hash}`;
+    if (checkedKeys.has(key)) return false;
+    checkedKeys.add(key);
+    return verifyCandidateAgainstHashEntryAsync(candidates, entry);
+  };
+
+  if (authData) {
+    if (await checkEntry(authData)) return true;
+    if (!authData.userUpdated && Array.isArray(authData.previousHashes)) {
+      for (const prev of authData.previousHashes) {
+        if (await checkEntry(prev)) return true;
+      }
+    }
+  }
+
+  if (!authData?.userUpdated && LEGACY_PRIVATE_SNAPSHOT_HASH) {
+    if (await checkEntry(LEGACY_PRIVATE_SNAPSHOT_HASH)) return true;
   }
 
   return false;
@@ -1730,7 +1891,8 @@ export function registerVaultRoutes(app: express.Application) {
       success: true,
       initialized: isVaultAuthInitialized(),
       privateInitialized: isPrivateFolderAuthInitialized(),
-      adminResetAvailable: getConfiguredAdminKeys().length > 0
+      adminResetAvailable: getConfiguredAdminKeys().length > 0,
+      ownerGoogleResetAvailable: Boolean(FIREBASE_PROJECT_ID && VAULT_OWNER_EMAIL)
     });
   });
 
@@ -1873,6 +2035,140 @@ export function registerVaultRoutes(app: express.Application) {
     }
   });
 
+  // 0a2. Cryptographically Verified Owner Google Account Password Reset (RS256 Firebase ID Token -> exact owner email, preserves all data)
+  app.post("/api/vault/owner-reset-password", async (req, res) => {
+    res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate, private");
+    try {
+      if (!FIREBASE_PROJECT_ID || !VAULT_OWNER_EMAIL) {
+        return res.status(503).json({
+          success: false,
+          error: "Owner Google verification is not configured on this server."
+        });
+      }
+
+      const rateKey = getAuthRateLimitKey(req, "owner_reset");
+      const now = Date.now();
+      const existingRecord = authRateLimitMap.get(rateKey);
+      const rateLimitRecord =
+        existingRecord && now - existingRecord.lastAttemptAt < RATE_WINDOW_RESET_MS
+          ? existingRecord
+          : undefined;
+
+      const parsedBody = parseVaultRequestBody(req);
+      const idToken = typeof parsedBody?.idToken === "string" ? parsedBody.idToken.trim() : "";
+      const target = parsedBody?.target === "private" ? "private" : "vault";
+      const rawNewPassword = typeof parsedBody?.newPassword === "string" ? parsedBody.newPassword : "";
+      const normalizedNewPassword = normalizePasswordInput(rawNewPassword);
+
+      if (!idToken) {
+        return res.status(400).json({ success: false, error: "Google owner verification token is required." });
+      }
+
+      const verification = await verifyOwnerFirebaseIdToken(idToken);
+      if (!verification.valid) {
+        const currentAttempts = (rateLimitRecord ? rateLimitRecord.attempts : 0) + 1;
+        authRateLimitMap.set(rateKey, { attempts: currentAttempts, lastAttemptAt: now });
+        const silentDelayMs = computeSilentAuthDelayMs(currentAttempts);
+        if (silentDelayMs > 0) {
+          await new Promise((resolve) => setTimeout(resolve, silentDelayMs));
+        }
+        return res.status(403).json({
+          success: false,
+          code: "OWNER_VERIFICATION_FAILED",
+          error:
+            verification.reason === "not_owner"
+              ? "Please sign in with the authorized TechVanta owner Google account."
+              : "Google owner verification failed or expired. Please try again."
+        });
+      }
+
+      if (normalizedNewPassword.length < 8) {
+        return res.status(400).json({
+          success: false,
+          error: "New password must be at least 8 characters long."
+        });
+      }
+
+      authRateLimitMap.delete(rateKey);
+
+      const { salt, hash } = hashPassword(normalizedNewPassword);
+      const updatedAuth: VaultAuthData = {
+        salt,
+        hash,
+        algorithm: "scrypt",
+        params: SCRYPT_PARAMS,
+        lastUpdated: new Date().toISOString(),
+        userUpdated: true
+      };
+
+      if (target === "private") {
+        savePrivateAuthData(updatedAuth);
+        for (const [client] of privateSseClients.entries()) {
+          closePrivateSseClient(client, "Private Folder password reset.");
+        }
+        activePrivateTokens.clear();
+        privateStreamTickets.clear();
+
+        const vaultSession = verifyVaultSession(req);
+        if (vaultSession.isAuthorized && vaultSession.jti) {
+          const { privateToken, jti: privateJti, expiresAt } = issuePrivateSessionToken(vaultSession.jti, now);
+          const streamTicket = issuePrivateStreamTicket(vaultSession.jti, privateJti, now);
+          const items = loadPrivateFolderItems();
+          const folders = loadPrivateFolderFolders(items);
+          return res.json({
+            success: true,
+            privateToken,
+            streamTicket,
+            expiresAt,
+            expiresIn: Math.round(TOKEN_TTL_MS / 1000),
+            serverTime: now,
+            items,
+            folders,
+            revision: privateRevision,
+            message: "Private Folder password reset and unlocked securely."
+          });
+        }
+        return res.json({
+          success: true,
+          message: "Private Folder password reset securely."
+        });
+      }
+
+      saveVaultAuthData(updatedAuth);
+      for (const [client] of sseClients.entries()) {
+        closeVaultSseClient(client, "Vault password reset.");
+      }
+      for (const [client] of privateSseClients.entries()) {
+        closePrivateSseClient(client, "Vault password reset.");
+      }
+      activeTokens.clear();
+      activePrivateTokens.clear();
+      vaultStreamTickets.clear();
+      privateStreamTickets.clear();
+
+      const { token, jti, expiresAt } = issueVaultSessionToken(now);
+      const streamTicket = issueVaultStreamTicket(jti, now);
+      const items = loadVaultItems();
+      const folders = loadVaultFolders(items);
+
+      return res.json({
+        success: true,
+        token,
+        streamTicket,
+        expiresAt,
+        expiresIn: Math.round(TOKEN_TTL_MS / 1000),
+        serverTime: now,
+        items,
+        folders,
+        revision: vaultRevision,
+        message: "Vault password reset and Vault unlocked securely."
+      });
+    } catch (err) {
+      console.error("[Vault] Owner Google reset error:", err);
+      return res.status(500).json({ success: false, error: "Failed to reset password. Please try again." });
+    }
+  });
+
   // 0b. One-Time First-Run Vault Password Claim (ONLY permitted when neither env var nor stored hash exists)
   app.post("/api/vault/setup-password", (req, res) => {
     res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate, private");
@@ -1957,7 +2253,7 @@ export function registerVaultRoutes(app: express.Application) {
         return res.status(400).json({ success: false, code: "PASSWORD_REQUIRED", error: "Please enter your Vault password." });
       }
 
-      const isValid = verifyVaultPasscode(rawPassword);
+      const isValid = await verifyVaultPasscodeAsync(rawPassword);
 
       if (!isValid) {
         const storedMeta = loadStoredAuthData();
@@ -2112,9 +2408,9 @@ export function registerVaultRoutes(app: express.Application) {
   app.post("/api/vault/auth/lock", handleLock);
 
   // 3. Change Vault Password Route (Requires Active Vault Session + Current Password)
-  app.post("/api/vault/change-password", requireVaultAuth, (req, res) => {
+  app.post("/api/vault/change-password", requireVaultAuth, async (req, res) => {
     try {
-      const { currentPassword, newPassword } = req.body || {};
+      const { currentPassword, newPassword } = parseVaultRequestBody(req);
       const normalizedCurrent = typeof currentPassword === "string" ? normalizePasswordInput(currentPassword) : "";
       const normalizedNew = typeof newPassword === "string" ? normalizePasswordInput(newPassword) : "";
 
@@ -2131,7 +2427,7 @@ export function registerVaultRoutes(app: express.Application) {
         });
       }
 
-      if (!verifyVaultPasscode(normalizedCurrent)) {
+      if (!(await verifyVaultPasscodeAsync(normalizedCurrent))) {
         return res.status(401).json({
           success: false,
           code: "INVALID_VAULT_PASSWORD",
@@ -2173,13 +2469,13 @@ export function registerVaultRoutes(app: express.Application) {
   });
 
   // 3b. Verify Protected File Passcode (Requires Active Vault Session; verifies against salted Vault hash)
-  app.post("/api/vault/verify-file-passcode", requireVaultAuth, (req, res) => {
+  app.post("/api/vault/verify-file-passcode", requireVaultAuth, async (req, res) => {
     try {
-      const { password } = req.body || {};
+      const { password } = parseVaultRequestBody(req);
       if (!password || typeof password !== "string") {
         return res.status(400).json({ success: false, error: "Password is required." });
       }
-      if (!verifyVaultPasscode(password) && !verifyPrivateFolderPasscode(password)) {
+      if (!(await verifyVaultPasscodeAsync(password)) && !(await verifyPrivateFolderPasscodeAsync(password))) {
         return res.status(401).json({
           success: false,
           code: "INVALID_VAULT_PASSWORD",
@@ -2910,7 +3206,7 @@ export function registerVaultRoutes(app: express.Application) {
         return res.status(400).json({ success: false, code: "PASSWORD_REQUIRED", error: "Please enter the Private Folder password." });
       }
 
-      const isValid = verifyPrivateFolderPasscode(rawPassword);
+      const isValid = await verifyPrivateFolderPasscodeAsync(rawPassword);
       if (!isValid) {
         const storedPrivMeta = loadStoredPrivateFolderAuthData();
         console.warn("[Vault Private Folder] Auth rejected", {
@@ -3110,9 +3406,9 @@ export function registerVaultRoutes(app: express.Application) {
   });
 
   // PF-3. Change Private Folder Password (Strictly Inside Authenticated Private Folder + Requires Current Password)
-  app.post("/api/vault/private-folder/change-password", requireVaultAuth, requirePrivateFolderAuth, (req, res) => {
+  app.post("/api/vault/private-folder/change-password", requireVaultAuth, requirePrivateFolderAuth, async (req, res) => {
     try {
-      const { currentPassword, newPassword } = req.body || {};
+      const { currentPassword, newPassword } = parseVaultRequestBody(req);
       const normalizedCurrent = typeof currentPassword === "string" ? normalizePasswordInput(currentPassword) : "";
       const normalizedNew = typeof newPassword === "string" ? normalizePasswordInput(newPassword) : "";
 
@@ -3129,7 +3425,7 @@ export function registerVaultRoutes(app: express.Application) {
         });
       }
 
-      if (!verifyPrivateFolderPasscode(normalizedCurrent)) {
+      if (!(await verifyPrivateFolderPasscodeAsync(normalizedCurrent))) {
         return res.status(401).json({
           success: false,
           code: "INVALID_PRIVATE_PASSWORD",

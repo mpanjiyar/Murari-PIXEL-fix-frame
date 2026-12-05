@@ -85,7 +85,7 @@ export async function vaultRequest<T = any>(
     signal
   } = options;
 
-  const delays = retry ? [0, 500, 1300] : [0];
+  const delays = retry ? [0, 250, 750] : [0];
   let lastResult: VaultApiResult<T> | null = null;
   let lastNetworkError = false;
 

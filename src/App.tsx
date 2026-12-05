@@ -147,7 +147,14 @@ const SmpsCalculator = React.lazy(() => import('./components/SmpsCalculator'));
 const PhotoResizer = React.lazy(() => import('./components/PhotoResizer'));
 const QRCodeGenerator = React.lazy(() => import('./components/QRCodeGenerator').then(m => ({ default: m.QRCodeGenerator })));
 const PrivacyPolicyPage = React.lazy(() => import('./components/PrivacyPolicyPage').then(m => ({ default: m.PrivacyPolicyPage })));
-const PixelFixVault = React.lazy(() => import('./components/PixelFixVault').then(m => ({ default: m.PixelFixVault })));
+const loadPixelFixVaultModule = () => import('./components/PixelFixVault');
+const PixelFixVault = React.lazy(() => loadPixelFixVaultModule().then(m => ({ default: m.PixelFixVault })));
+if (typeof window !== 'undefined') {
+  const schedulePrefetch = (window as any).requestIdleCallback || ((cb: () => void) => setTimeout(cb, 1200));
+  schedulePrefetch(() => {
+    loadPixelFixVaultModule().catch(() => {});
+  });
+}
 const AdminVaultManager = React.lazy(() => import('./components/AdminVaultManager').then(m => ({ default: m.AdminVaultManager })));
 const AdminPartnerDealsManager = React.lazy(() => import('./components/AdminPartnerDealsManager').then(m => ({ default: m.AdminPartnerDealsManager })));
 const AdminPurchaseManager = React.lazy(() => import('./components/AdminPurchaseManager').then(m => ({ default: m.AdminPurchaseManager })));
