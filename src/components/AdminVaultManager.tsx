@@ -88,27 +88,47 @@ async function safeAdminFetch(
   url: string,
   init: RequestInit = {},
   retryWarmup = true
-): Promise<{ res: Response; data: any; rawText: string }> {
-  const attemptDelays = retryWarmup ? [0, 750, 1600] : [0];
+): Promise<{ res: Response; data: any; rawText: string; needsPageReload?: boolean }> {
+  const attemptDelays = retryWarmup ? [0, 600, 1400] : [0];
   let lastError: any = null;
-  let lastResult: { res: Response; data: any; rawText: string } | null = null;
+  let lastResult: { res: Response; data: any; rawText: string; needsPageReload?: boolean } | null = null;
 
   for (let i = 0; i < attemptDelays.length; i++) {
     if (attemptDelays[i] > 0) {
       await new Promise((r) => setTimeout(r, attemptDelays[i]));
     }
-    const creds: RequestCredentials = i === 1 ? 'same-origin' : 'include';
+    if (i === 1 && !url.includes('/api/vault/health')) {
+      try {
+        await fetch('/api/vault/health', { method: 'GET', credentials: 'include', cache: 'no-store' });
+      } catch {
+        // non-fatal warmup
+      }
+    }
+    const creds: RequestCredentials = i === 2 ? 'same-origin' : 'include';
+    const baseHeaders = (init.headers || {}) as Record<string, string>;
+    const hasAuthHeader = Boolean(baseHeaders.Authorization || baseHeaders.authorization || baseHeaders['x-private-folder-token']);
+    const useSimplePost = i >= 1 && (init.method || 'GET').toUpperCase() === 'POST' && Boolean(init.body) && !hasAuthHeader;
+    const headers = useSimplePost ? { 'Content-Type': 'text/plain;charset=UTF-8' } : init.headers;
     try {
       const res = await fetch(url, {
+        ...init,
+        headers,
         credentials: creds,
-        cache: 'no-store',
-        ...init
+        cache: 'no-store'
       });
       const parsed = await parseAdminJson(res);
-      lastResult = { res, ...parsed };
+      const snippet = parsed.rawText.slice(0, 400);
+      const isSessionGate =
+        !parsed.data &&
+        (res.redirected ||
+          /__cookie_check/i.test(res.url || '') ||
+          /__cookie_check/i.test(snippet) ||
+          (res.ok && /^\s*(<!doctype\s+html|<html[\s>])/i.test(snippet)));
+      lastResult = { res, ...parsed, ...(isSessionGate ? { needsPageReload: true } : {}) };
       const looksLikeTransientProxy =
         !parsed.data &&
-        (res.status === 500 ||
+        (isSessionGate ||
+          res.status === 500 ||
           res.status === 502 ||
           res.status === 503 ||
           res.status === 504 ||
@@ -308,7 +328,8 @@ export const AdminVaultManager: React.FC<AdminVaultManagerProps> = ({
 
   const handleUnlockAdminVault = async (e: React.FormEvent) => {
     e.preventDefault();
-    const rawPw = vaultUnlockInput || vaultUnlockInputRef.current?.value || '';
+    const domPw = vaultUnlockInputRef.current?.value;
+    const rawPw = typeof domPw === 'string' && domPw.length > 0 ? domPw : vaultUnlockInput;
     const cleanedPassword = sanitizeAdminPasswordInput(rawPw);
     if (!cleanedPassword) {
       setVaultUnlockError('Please enter your Vault password.');
@@ -317,7 +338,7 @@ export const AdminVaultManager: React.FC<AdminVaultManagerProps> = ({
     setIsUnlockingVault(true);
     setVaultUnlockError(null);
     try {
-      const { res, data } = await safeAdminFetch(
+      const { res, data, needsPageReload } = await safeAdminFetch(
         '/api/vault/auth',
         {
           method: 'POST',
@@ -326,6 +347,10 @@ export const AdminVaultManager: React.FC<AdminVaultManagerProps> = ({
         },
         true
       );
+      if (needsPageReload) {
+        setVaultUnlockError("This device's browser session needs a quick refresh before signing in. Please reload the page and try again.");
+        return;
+      }
       if (!data) {
         if (res.status === 401 || res.status === 403) {
           setVaultUnlockError(ADMIN_INVALID_PASSWORD_TEXT);

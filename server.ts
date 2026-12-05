@@ -108,19 +108,19 @@ const CONFIGURED_APP_HOSTS = extractConfiguredAppHosts();
 app.use((req, res, next) => {
   const isVaultRoute = req.path.startsWith("/api/vault");
   const requestOrigin = typeof req.headers.origin === "string" ? req.headers.origin : "";
-  const forwardedHost = typeof req.headers["x-forwarded-host"] === "string"
-    ? req.headers["x-forwarded-host"].split(",")[0].trim()
-    : "";
+  const forwardedHosts = typeof req.headers["x-forwarded-host"] === "string"
+    ? req.headers["x-forwarded-host"].split(",").map((h) => h.trim()).filter(Boolean)
+    : [];
   const directHost = typeof req.headers.host === "string" ? req.headers.host.trim() : "";
 
   if (isVaultRoute) {
     // Allow strict same-origin requests only on authenticated Vault routes (including proxied X-Forwarded-Host & configured app hosts)
-    if (requestOrigin && (forwardedHost || directHost || CONFIGURED_APP_HOSTS.length > 0)) {
+    if (requestOrigin && (forwardedHosts.length > 0 || directHost || CONFIGURED_APP_HOSTS.length > 0)) {
       try {
         const parsedOrigin = new URL(requestOrigin);
         const originHost = normalizeHostForOriginMatch(parsedOrigin.host);
         const allowedHosts = new Set(
-          [forwardedHost, directHost, ...CONFIGURED_APP_HOSTS]
+          [...forwardedHosts, directHost, ...CONFIGURED_APP_HOSTS]
             .filter(Boolean)
             .map(normalizeHostForOriginMatch)
         );
@@ -2684,8 +2684,14 @@ async function startServer() {
     }));
     app.use(express.static(distPath, {
       maxAge: '1h',
+      setHeaders: (res, filePath) => {
+        if (filePath.endsWith('.html')) {
+          res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+        }
+      },
     }));
     app.get('*', (req, res) => {
+      res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
       res.sendFile(path.join(distPath, 'index.html'));
     });
   }

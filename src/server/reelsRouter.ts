@@ -2,8 +2,26 @@ import { Router, Request, Response } from 'express';
 import crypto from 'crypto';
 import fs from 'fs';
 import path from 'path';
-import { db } from '../firebase';
-import { doc, setDoc, getDoc, getDocs, collection, query, where, deleteDoc } from 'firebase/firestore';
+import { initializeApp, getApps, getApp } from 'firebase/app';
+import {
+  getFirestore,
+  doc,
+  setDoc,
+  getDoc,
+  getDocs,
+  collection,
+  query,
+  where,
+  limit,
+  deleteDoc
+} from 'firebase/firestore/lite';
+import firebaseConfig from '../../firebase-applet-config.json';
+
+// Use stateless Firestore Lite (HTTP/REST) on the Node.js server to prevent idle gRPC Listen stream ECONNRESET errors
+const serverFirebaseApp = getApps().length === 0 ? initializeApp(firebaseConfig) : getApp();
+const db = firebaseConfig.firestoreDatabaseId
+  ? getFirestore(serverFirebaseApp, firebaseConfig.firestoreDatabaseId)
+  : getFirestore(serverFirebaseApp);
 import {
   ReelPurchaseOrder,
   ReelOrderStatus,
@@ -367,7 +385,7 @@ const PAYMENT_WEBHOOK_SECRET = process.env.PAYMENT_WEBHOOK_SECRET || process.env
 export async function syncAllOrdersFromFirestore(): Promise<void> {
   try {
     if (!db) return;
-    const snap = await getDocs(collection(db, 'reels_orders'));
+    const snap = await getDocs(query(collection(db, 'reels_orders'), limit(200)));
     let updatedCount = 0;
     snap.forEach(docSnap => {
       const data = docSnap.data() as ReelPurchaseOrder;
@@ -393,7 +411,7 @@ export async function syncAllOrdersFromFirestore(): Promise<void> {
 export async function syncAllNotificationsFromFirestore(): Promise<void> {
   try {
     if (!db) return;
-    const snap = await getDocs(collection(db, 'admin_notifications'));
+    const snap = await getDocs(query(collection(db, 'admin_notifications'), limit(200)));
     let count = 0;
     snap.forEach(docSnap => {
       const data = docSnap.data() as AdminAlertNotification;
@@ -411,12 +429,15 @@ export async function syncAllNotificationsFromFirestore(): Promise<void> {
   }
 }
 
-// Initial async fetch from Firestore & background periodic sync every 25 seconds
+// Initial async fetch from Firestore & low-frequency background sync (on-demand reads handle immediate lookups)
 syncAllOrdersFromFirestore().catch(() => {});
 syncAllNotificationsFromFirestore().catch(() => {});
-setInterval(() => {
+const firestoreSyncTimer = setInterval(() => {
   syncAllOrdersFromFirestore().catch(() => {});
-}, 25000);
+}, 5 * 60 * 1000);
+if (typeof firestoreSyncTimer.unref === 'function') {
+  firestoreSyncTimer.unref();
+}
 
 // Helper to look up an order with Firestore fallback if not in cache or if not approved
 export async function getOrderWithFirestoreFallback(orderId: string): Promise<ReelPurchaseOrder | undefined> {

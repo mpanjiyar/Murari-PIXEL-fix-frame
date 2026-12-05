@@ -344,6 +344,67 @@ function normalizePasswordInput(raw: string): string {
     .trim();
 }
 
+// Build ordered verification candidates that preserve exact/NFC input first and tolerate mobile smart punctuation as fallback
+function buildPasswordVerificationCandidates(raw: string): string[] {
+  if (typeof raw !== "string") return [];
+  const candidates: string[] = [];
+  const pushUnique = (val: string) => {
+    if (val && !candidates.includes(val)) {
+      candidates.push(val);
+    }
+  };
+  const normalized = normalizePasswordInput(raw);
+  pushUnique(normalized);
+  if (raw !== normalized) {
+    pushUnique(raw);
+  }
+  const mobileNormalized = normalized
+    .replace(/[\u2018\u2019\u201A\u201B]/g, "'")
+    .replace(/[\u201C\u201D\u201E\u201F]/g, '"')
+    .replace(/[\u2010-\u2015\u2212]/g, "-")
+    .normalize("NFKC")
+    .trim();
+  pushUnique(mobileNormalized);
+  return candidates;
+}
+
+// Safely parse JSON / text/plain JSON / form-encoded request bodies across Express, proxies, and serverless runtimes
+function parseVaultRequestBody(req: express.Request): Record<string, any> {
+  const raw = req.body;
+  if (raw && typeof raw === "object" && !Buffer.isBuffer(raw)) {
+    return raw as Record<string, any>;
+  }
+  const rawStr = Buffer.isBuffer(raw)
+    ? raw.toString("utf-8").trim()
+    : typeof raw === "string"
+      ? raw.trim()
+      : "";
+  if (!rawStr) return {};
+  if (rawStr.startsWith("{") || rawStr.startsWith("[")) {
+    try {
+      const parsed = JSON.parse(rawStr);
+      if (parsed && typeof parsed === "object") {
+        return parsed as Record<string, any>;
+      }
+    } catch {
+      // fall through to URL-encoded parser
+    }
+  }
+  if (rawStr.includes("=")) {
+    try {
+      const params = new URLSearchParams(rawStr);
+      const out: Record<string, string> = {};
+      params.forEach((v, k) => {
+        out[k] = v;
+      });
+      if (Object.keys(out).length > 0) return out;
+    } catch {
+      // ignore malformed form body
+    }
+  }
+  return {};
+}
+
 // Cryptographic password hashing using salted scrypt
 function hashPassword(password: string, salt?: string): { salt: string; hash: string } {
   const actualSalt = salt || crypto.randomBytes(16).toString("hex");
@@ -571,46 +632,41 @@ function isVaultAuthInitialized(): boolean {
 }
 
 function verifyCandidateAgainstHashEntry(
-  candidatePassword: string,
-  normalized: string,
+  candidates: string[],
   entry: StoredPasswordHash
 ): boolean {
-  if (normalized && verifyPasswordHash(normalized, entry.salt, entry.hash, entry.params)) {
-    return true;
-  }
-  if (candidatePassword !== normalized && verifyPasswordHash(candidatePassword, entry.salt, entry.hash, entry.params)) {
-    return true;
+  for (const candidate of candidates) {
+    if (verifyPasswordHash(candidate, entry.salt, entry.hash, entry.params)) {
+      return true;
+    }
   }
   return false;
 }
 
 function verifyVaultPasscode(candidatePassword: string): boolean {
   if (typeof candidatePassword !== "string") return false;
-  const normalized = normalizePasswordInput(candidatePassword);
-  if (!normalized && !candidatePassword) return false;
+  const candidates = buildPasswordVerificationCandidates(candidatePassword);
+  if (candidates.length === 0) return false;
 
   const authData = loadStoredAuthData();
   if (authData) {
-    if (verifyCandidateAgainstHashEntry(candidatePassword, normalized, authData)) {
+    if (verifyCandidateAgainstHashEntry(candidates, authData)) {
       return true;
     }
     if (!authData.userUpdated && Array.isArray(authData.previousHashes)) {
       for (const prev of authData.previousHashes) {
-        if (verifyCandidateAgainstHashEntry(candidatePassword, normalized, prev)) {
+        if (verifyCandidateAgainstHashEntry(candidates, prev)) {
           return true;
         }
       }
     }
   }
 
-  // Also honor configured server Vault password secrets unless the user explicitly changed the password in-app
-  if (!authData?.userUpdated) {
-    const envPasswords = getConfiguredEnvVaultPasswords();
-    for (const envPassword of envPasswords) {
-      if (normalized && timingSafeStringEqual(normalized, envPassword)) {
-        return true;
-      }
-      if (candidatePassword !== normalized && timingSafeStringEqual(candidatePassword, envPassword)) {
+  // Always honor configured server Vault password secrets so cross-device / multi-container auth never breaks
+  const envPasswords = getConfiguredEnvVaultPasswords();
+  for (const envPassword of envPasswords) {
+    for (const candidate of candidates) {
+      if (timingSafeStringEqual(candidate, envPassword)) {
         return true;
       }
     }
@@ -656,31 +712,28 @@ function isPrivateFolderAuthInitialized(): boolean {
 
 function verifyPrivateFolderPasscode(candidatePassword: string): boolean {
   if (typeof candidatePassword !== "string") return false;
-  const normalized = normalizePasswordInput(candidatePassword);
-  if (!normalized && !candidatePassword) return false;
+  const candidates = buildPasswordVerificationCandidates(candidatePassword);
+  if (candidates.length === 0) return false;
 
   const authData = loadStoredPrivateFolderAuthData();
   if (authData) {
-    if (verifyCandidateAgainstHashEntry(candidatePassword, normalized, authData)) {
+    if (verifyCandidateAgainstHashEntry(candidates, authData)) {
       return true;
     }
     if (!authData.userUpdated && Array.isArray(authData.previousHashes)) {
       for (const prev of authData.previousHashes) {
-        if (verifyCandidateAgainstHashEntry(candidatePassword, normalized, prev)) {
+        if (verifyCandidateAgainstHashEntry(candidates, prev)) {
           return true;
         }
       }
     }
   }
 
-  // Also honor configured server Private Folder password secrets unless explicitly changed in-app
-  if (!authData?.userUpdated) {
-    const envPrivatePws = getConfiguredEnvPrivatePasswords();
-    for (const envPrivatePw of envPrivatePws) {
-      if (normalized && timingSafeStringEqual(normalized, envPrivatePw)) {
-        return true;
-      }
-      if (candidatePassword !== normalized && timingSafeStringEqual(candidatePassword, envPrivatePw)) {
+  // Also honor configured server Private Folder password secrets across devices/containers
+  const envPrivatePws = getConfiguredEnvPrivatePasswords();
+  for (const envPrivatePw of envPrivatePws) {
+    for (const candidate of candidates) {
+      if (timingSafeStringEqual(candidate, envPrivatePw)) {
         return true;
       }
     }
@@ -1701,35 +1754,20 @@ export function registerVaultRoutes(app: express.Application) {
           ? existingRecord
           : undefined;
 
-      let parsedBody = req.body;
-      if (Buffer.isBuffer(parsedBody)) {
-        try {
-          parsedBody = JSON.parse(parsedBody.toString("utf-8"));
-        } catch {
-          parsedBody = {};
-        }
-      } else if (typeof parsedBody === "string") {
-        try {
-          parsedBody = JSON.parse(parsedBody);
-        } catch {
-          parsedBody = {};
-        }
-      }
+      const parsedBody = parseVaultRequestBody(req);
 
       const rawAdminKey = typeof parsedBody?.adminKey === "string" ? parsedBody.adminKey : "";
-      const normalizedAdminKey = normalizePasswordInput(rawAdminKey);
+      const adminKeyCandidates = buildPasswordVerificationCandidates(rawAdminKey);
       const target = parsedBody?.target === "private" ? "private" : "vault";
       const rawNewPassword = typeof parsedBody?.newPassword === "string" ? parsedBody.newPassword : "";
       const normalizedNewPassword = normalizePasswordInput(rawNewPassword);
 
-      if (!normalizedAdminKey) {
+      if (adminKeyCandidates.length === 0) {
         return res.status(400).json({ success: false, error: "Admin Key is required." });
       }
 
-      const adminKeyValid = configuredAdminKeys.some(
-        (key) =>
-          timingSafeStringEqual(normalizedAdminKey, key) ||
-          (rawAdminKey !== normalizedAdminKey && timingSafeStringEqual(rawAdminKey, key))
+      const adminKeyValid = configuredAdminKeys.some((key) =>
+        adminKeyCandidates.some((candidate) => timingSafeStringEqual(candidate, key))
       );
 
       if (!adminKeyValid) {
@@ -1846,7 +1884,8 @@ export function registerVaultRoutes(app: express.Application) {
         });
       }
 
-      const rawPassword = typeof req.body?.password === "string" ? req.body.password : "";
+      const parsedBody = parseVaultRequestBody(req);
+      const rawPassword = typeof parsedBody?.password === "string" ? parsedBody.password : "";
       const normalized = normalizePasswordInput(rawPassword);
       if (normalized.length < 8) {
         return res.status(400).json({
@@ -1911,20 +1950,7 @@ export function registerVaultRoutes(app: express.Application) {
           ? existingRecord
           : undefined;
 
-      let parsedBody = req.body;
-      if (Buffer.isBuffer(parsedBody)) {
-        try {
-          parsedBody = JSON.parse(parsedBody.toString("utf-8"));
-        } catch {
-          parsedBody = {};
-        }
-      } else if (typeof parsedBody === "string") {
-        try {
-          parsedBody = JSON.parse(parsedBody);
-        } catch {
-          parsedBody = {};
-        }
-      }
+      const parsedBody = parseVaultRequestBody(req);
       const rawPassword = typeof parsedBody?.password === "string" ? parsedBody.password : "";
       const normalized = normalizePasswordInput(rawPassword);
       if (!normalized && !rawPassword) {
@@ -1934,6 +1960,13 @@ export function registerVaultRoutes(app: express.Application) {
       const isValid = verifyVaultPasscode(rawPassword);
 
       if (!isValid) {
+        const storedMeta = loadStoredAuthData();
+        console.warn("[Vault] Auth rejected", {
+          hasStoredAuth: Boolean(storedMeta),
+          hasPrevHashes: Boolean(storedMeta?.previousHashes?.length),
+          hasEnvSecret: getConfiguredEnvVaultPasswords().length > 0,
+          contentType: String(req.headers["content-type"] || "none").slice(0, 48)
+        });
         const currentAttempts = (rateLimitRecord ? rateLimitRecord.attempts : 0) + 1;
         authRateLimitMap.set(rateKey, { attempts: currentAttempts, lastAttemptAt: now });
 
@@ -2802,7 +2835,8 @@ export function registerVaultRoutes(app: express.Application) {
         });
       }
 
-      const rawPassword = typeof req.body?.password === "string" ? req.body.password : "";
+      const parsedBody = parseVaultRequestBody(req);
+      const rawPassword = typeof parsedBody?.password === "string" ? parsedBody.password : "";
       const normalized = normalizePasswordInput(rawPassword);
       if (normalized.length < 8) {
         return res.status(400).json({
@@ -2869,20 +2903,7 @@ export function registerVaultRoutes(app: express.Application) {
           ? existingRecord
           : undefined;
 
-      let parsedBody = req.body;
-      if (Buffer.isBuffer(parsedBody)) {
-        try {
-          parsedBody = JSON.parse(parsedBody.toString("utf-8"));
-        } catch {
-          parsedBody = {};
-        }
-      } else if (typeof parsedBody === "string") {
-        try {
-          parsedBody = JSON.parse(parsedBody);
-        } catch {
-          parsedBody = {};
-        }
-      }
+      const parsedBody = parseVaultRequestBody(req);
       const rawPassword = typeof parsedBody?.password === "string" ? parsedBody.password : "";
       const normalized = normalizePasswordInput(rawPassword);
       if (!normalized && !rawPassword) {
@@ -2891,6 +2912,13 @@ export function registerVaultRoutes(app: express.Application) {
 
       const isValid = verifyPrivateFolderPasscode(rawPassword);
       if (!isValid) {
+        const storedPrivMeta = loadStoredPrivateFolderAuthData();
+        console.warn("[Vault Private Folder] Auth rejected", {
+          hasStoredAuth: Boolean(storedPrivMeta),
+          hasPrevHashes: Boolean(storedPrivMeta?.previousHashes?.length),
+          hasEnvSecret: getConfiguredEnvPrivatePasswords().length > 0,
+          contentType: String(req.headers["content-type"] || "none").slice(0, 48)
+        });
         const currentAttempts = (rateRecord ? rateRecord.attempts : 0) + 1;
         privateAuthRateLimitMap.set(rateKey, { attempts: currentAttempts, lastAttemptAt: now });
 
@@ -3636,18 +3664,30 @@ export function createVaultApp(): express.Application {
   });
 
   // Strict same-origin CORS matching server.ts (no wildcard CORS on authenticated Vault endpoints)
+  const configuredAppHosts = [process.env.APP_URL, process.env.SHARED_APP_URL, process.env.VERCEL_URL]
+    .map((candidate) => {
+      if (typeof candidate !== "string" || !candidate.trim()) return "";
+      const withScheme = /^https?:\/\//i.test(candidate.trim()) ? candidate.trim() : `https://${candidate.trim()}`;
+      try {
+        return new URL(withScheme).host.trim().toLowerCase().replace(/:(443|80)$/, "");
+      } catch {
+        return "";
+      }
+    })
+    .filter(Boolean);
+
   vaultApp.use((req, res, next) => {
     const requestOrigin = typeof req.headers.origin === "string" ? req.headers.origin : "";
-    const forwardedHost = typeof req.headers["x-forwarded-host"] === "string"
-      ? req.headers["x-forwarded-host"].split(",")[0].trim()
-      : "";
+    const forwardedHosts = typeof req.headers["x-forwarded-host"] === "string"
+      ? req.headers["x-forwarded-host"].split(",").map((h) => h.trim()).filter(Boolean)
+      : [];
     const directHost = typeof req.headers.host === "string" ? req.headers.host.trim() : "";
 
-    if (requestOrigin && (forwardedHost || directHost)) {
+    if (requestOrigin && (forwardedHosts.length > 0 || directHost || configuredAppHosts.length > 0)) {
       try {
         const originHost = new URL(requestOrigin).host.trim().toLowerCase().replace(/:(443|80)$/, "");
         const allowedHosts = new Set(
-          [forwardedHost, directHost]
+          [...forwardedHosts, directHost, ...configuredAppHosts]
             .filter(Boolean)
             .map((h) => h.trim().toLowerCase().replace(/:(443|80)$/, ""))
         );

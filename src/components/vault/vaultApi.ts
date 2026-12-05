@@ -5,6 +5,7 @@ export interface VaultApiResult<T = any> {
   rawText: string;
   networkError: boolean;
   errorMessage: string;
+  needsPageReload?: boolean;
 }
 
 export interface VaultRequestOptions {
@@ -29,6 +30,16 @@ function parseJsonSafely(rawText: string): any | null {
   }
 }
 
+function looksLikeSessionGateHtml(response: Response, data: any, rawText: string): boolean {
+  if (data) return false;
+  const snippet = rawText.slice(0, 400);
+  if (response.redirected) return true;
+  if (typeof response.url === 'string' && /__cookie_check/i.test(response.url)) return true;
+  if (/__cookie_check/i.test(snippet)) return true;
+  if (response.ok && /^\s*(<!doctype\s+html|<html[\s>])/i.test(snippet)) return true;
+  return false;
+}
+
 function looksLikeTransientGateway(status: number, data: any, rawText: string): boolean {
   if (data) return false;
   if ([502, 503, 504, 520, 521, 522, 524].includes(status)) return true;
@@ -36,6 +47,28 @@ function looksLikeTransientGateway(status: number, data: any, rawText: string): 
     return true;
   }
   return false;
+}
+
+async function warmUpVaultProxy(signal?: AbortSignal): Promise<void> {
+  try {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 5000);
+    const onAbort = () => controller.abort();
+    if (signal) signal.addEventListener('abort', onAbort, { once: true });
+    try {
+      await fetch('/api/vault/health', {
+        method: 'GET',
+        credentials: 'include',
+        cache: 'no-store',
+        signal: controller.signal
+      });
+    } finally {
+      clearTimeout(timer);
+      if (signal) signal.removeEventListener('abort', onAbort);
+    }
+  } catch {
+    // Non-fatal warmup probe
+  }
 }
 
 export async function vaultRequest<T = any>(
@@ -52,7 +85,7 @@ export async function vaultRequest<T = any>(
     signal
   } = options;
 
-  const delays = retry ? [0, 600, 1400] : [0];
+  const delays = retry ? [0, 500, 1300] : [0];
   let lastResult: VaultApiResult<T> | null = null;
   let lastNetworkError = false;
 
@@ -71,6 +104,11 @@ export async function vaultRequest<T = any>(
       };
     }
 
+    // Warm up proxy/container before retrying a failed or redirected request
+    if (attempt === 1 && !url.includes('/api/vault/health')) {
+      await warmUpVaultProxy(signal);
+    }
+
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), timeoutMs);
     const onExternalAbort = () => controller.abort();
@@ -78,10 +116,15 @@ export async function vaultRequest<T = any>(
       signal.addEventListener('abort', onExternalAbort, { once: true });
     }
 
-    const headers: Record<string, string> = {
-      Accept: 'application/json'
-    };
-    if (body !== undefined) {
+    // On retry for unauthenticated POST (e.g. login), use preflight-free text/plain JSON for strict mobile proxies/webviews
+    const useSimplePreflightFreePost =
+      attempt >= 1 && method === 'POST' && body !== undefined && !token && !privateToken;
+
+    const headers: Record<string, string> = useSimplePreflightFreePost
+      ? { 'Content-Type': 'text/plain;charset=UTF-8' }
+      : { Accept: 'application/json' };
+
+    if (!useSimplePreflightFreePost && body !== undefined) {
       headers['Content-Type'] = 'application/json';
     }
     if (token) {
@@ -96,23 +139,28 @@ export async function vaultRequest<T = any>(
         method,
         headers,
         body: body !== undefined ? JSON.stringify(body) : undefined,
-        credentials: attempt === 1 ? 'same-origin' : 'include',
+        credentials: attempt === 2 ? 'same-origin' : 'include',
         cache: 'no-store',
         signal: controller.signal
       });
 
       const rawText = await response.text().catch(() => '');
       const data = parseJsonSafely(rawText) as T | null;
+      const isSessionGate = looksLikeSessionGateHtml(response, data, rawText);
 
       const errorMessage =
         (data as any)?.error ||
-        (response.ok
-          ? ''
-          : response.status === 401
-            ? 'Authentication required.'
-            : response.status >= 500
-              ? 'Server error. Please try again.'
-              : 'Request failed. Please try again.');
+        (isSessionGate
+          ? "This device's browser session needs a quick refresh before signing in. Tap Refresh Page and try again."
+          : response.ok
+            ? data
+              ? ''
+              : 'Received an unexpected server response. Please refresh the page and try again.'
+            : response.status === 401
+              ? 'Authentication required.'
+              : response.status >= 500
+                ? 'Server error. Please try again.'
+                : 'Request failed. Please try again.');
 
       const result: VaultApiResult<T> = {
         ok: response.ok && Boolean(data),
@@ -120,11 +168,12 @@ export async function vaultRequest<T = any>(
         data,
         rawText,
         networkError: false,
-        errorMessage
+        errorMessage,
+        ...(isSessionGate ? { needsPageReload: true } : {})
       };
       lastResult = result;
 
-      if (data || !looksLikeTransientGateway(response.status, data, rawText)) {
+      if (data || (!isSessionGate && !looksLikeTransientGateway(response.status, data, rawText))) {
         return result;
       }
     } catch (err: any) {

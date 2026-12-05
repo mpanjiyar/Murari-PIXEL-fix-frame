@@ -101,6 +101,7 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
   const [vaultToken, setVaultToken] = useState<string | null>(null);
   const vaultTokenRef = useRef<string | null>(null);
   const [vaultLockReason, setVaultLockReason] = useState<string | null>(null);
+  const [vaultNeedsReload, setVaultNeedsReload] = useState<boolean>(false);
 
   const [privateToken, setPrivateToken] = useState<string | null>(null);
   const privateTokenRef = useRef<string | null>(null);
@@ -177,7 +178,14 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
     let active = true;
     vaultRequest('/api/vault/auth-status', { method: 'GET', retry: true })
       .then((res) => {
-        if (!active || !res.ok || !res.data?.success) return;
+        if (!active) return;
+        if (res.needsPageReload) {
+          setVaultLockReason(res.errorMessage);
+          setVaultNeedsReload(true);
+          return;
+        }
+        if (!res.ok || !res.data?.success) return;
+        setVaultNeedsReload(false);
         setVaultInitialized(Boolean(res.data.initialized));
         setPrivateInitialized(Boolean(res.data.privateInitialized));
         setAdminResetAvailable(Boolean(res.data.adminResetAvailable));
@@ -846,12 +854,15 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
     setPrivateToken(data.privateToken);
   };
 
-  const handleUnlockVault = async (password: string): Promise<{ ok: boolean; error?: string }> => {
+  const handleUnlockVault = async (password: string): Promise<{ ok: boolean; error?: string; needsPageReload?: boolean }> => {
     const res = await vaultRequest('/api/vault/auth', {
       method: 'POST',
       body: { password },
       retry: true
     });
+    if (res.needsPageReload) {
+      return { ok: false, error: res.errorMessage, needsPageReload: true };
+    }
     if (res.status === 428 || res.data?.code === 'VAULT_UNINITIALIZED') {
       setVaultInitialized(false);
       return { ok: false, error: res.data?.error || 'Please create a Vault password to continue.' };
@@ -862,38 +873,47 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
     if (!res.ok || !res.data?.success || !res.data?.token) {
       return { ok: false, error: res.errorMessage || 'Unable to unlock Vault right now.' };
     }
+    setVaultNeedsReload(false);
     applyVaultAuthSuccess(res.data);
     return { ok: true };
   };
 
-  const handleSetupVaultPassword = async (password: string): Promise<{ ok: boolean; error?: string }> => {
+  const handleSetupVaultPassword = async (password: string): Promise<{ ok: boolean; error?: string; needsPageReload?: boolean }> => {
     const res = await vaultRequest('/api/vault/setup-password', {
       method: 'POST',
       body: { password },
-      retry: false
+      retry: true
     });
+    if (res.needsPageReload) {
+      return { ok: false, error: res.errorMessage, needsPageReload: true };
+    }
     if (!res.ok || !res.data?.success || !res.data?.token) {
       return { ok: false, error: res.data?.error || res.errorMessage };
     }
+    setVaultNeedsReload(false);
     applyVaultAuthSuccess(res.data);
     return { ok: true };
   };
 
-  const handleAdminResetVaultPassword = async (adminKey: string, newPassword: string): Promise<{ ok: boolean; error?: string }> => {
+  const handleAdminResetVaultPassword = async (adminKey: string, newPassword: string): Promise<{ ok: boolean; error?: string; needsPageReload?: boolean }> => {
     const res = await vaultRequest('/api/vault/admin-reset-password', {
       method: 'POST',
       body: { adminKey, target: 'vault', newPassword },
-      retry: false
+      retry: true
     });
+    if (res.needsPageReload) {
+      return { ok: false, error: res.errorMessage, needsPageReload: true };
+    }
     if (!res.ok || !res.data?.success || !res.data?.token) {
       return { ok: false, error: res.data?.error || res.errorMessage };
     }
+    setVaultNeedsReload(false);
     applyVaultAuthSuccess(res.data);
     showToast('success', 'Vault password reset successfully.');
     return { ok: true };
   };
 
-  const handleUnlockPrivateFolder = async (password: string): Promise<{ ok: boolean; error?: string }> => {
+  const handleUnlockPrivateFolder = async (password: string): Promise<{ ok: boolean; error?: string; needsPageReload?: boolean }> => {
     const tok = vaultTokenRef.current;
     if (!tok) return { ok: false, error: 'Main Vault session is required.' };
     const res = await vaultRequest('/api/vault/private-folder/auth', {
@@ -902,6 +922,9 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
       body: { password },
       retry: true
     });
+    if (res.needsPageReload) {
+      return { ok: false, error: res.errorMessage, needsPageReload: true };
+    }
     if (res.status === 428 || res.data?.code === 'PRIVATE_FOLDER_UNINITIALIZED') {
       setPrivateInitialized(false);
       return { ok: false, error: res.data?.error || 'Please set a Private Folder password.' };
@@ -920,7 +943,7 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
     return { ok: true };
   };
 
-  const handleSetupPrivatePassword = async (password: string): Promise<{ ok: boolean; error?: string }> => {
+  const handleSetupPrivatePassword = async (password: string): Promise<{ ok: boolean; error?: string; needsPageReload?: boolean }> => {
     const tok = vaultTokenRef.current;
     if (!tok) return { ok: false, error: 'Main Vault session is required.' };
     const res = await vaultRequest('/api/vault/private-folder/setup-password', {
@@ -929,6 +952,9 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
       body: { password },
       retry: false
     });
+    if (res.needsPageReload) {
+      return { ok: false, error: res.errorMessage, needsPageReload: true };
+    }
     if (!res.ok || !res.data?.success || !res.data?.privateToken) {
       return { ok: false, error: res.data?.error || res.errorMessage };
     }
@@ -936,13 +962,16 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
     return { ok: true };
   };
 
-  const handleAdminResetPrivatePassword = async (adminKey: string, newPassword: string): Promise<{ ok: boolean; error?: string }> => {
+  const handleAdminResetPrivatePassword = async (adminKey: string, newPassword: string): Promise<{ ok: boolean; error?: string; needsPageReload?: boolean }> => {
     const res = await vaultRequest('/api/vault/admin-reset-password', {
       method: 'POST',
       token: vaultTokenRef.current,
       body: { adminKey, target: 'private', newPassword },
       retry: false
     });
+    if (res.needsPageReload) {
+      return { ok: false, error: res.errorMessage, needsPageReload: true };
+    }
     if (!res.ok || !res.data?.success) {
       return { ok: false, error: res.data?.error || res.errorMessage };
     }
@@ -1421,6 +1450,7 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
           initialized={vaultInitialized}
           adminResetAvailable={adminResetAvailable}
           externalError={vaultLockReason}
+          externalNeedsReload={vaultNeedsReload}
           onUnlock={handleUnlockVault}
           onSetupPassword={handleSetupVaultPassword}
           onAdminResetPassword={handleAdminResetVaultPassword}

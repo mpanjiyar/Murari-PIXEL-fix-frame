@@ -8,6 +8,7 @@ import {
   KeyRound,
   AlertCircle,
   Loader2,
+  RefreshCw,
   X
 } from 'lucide-react';
 import { INVALID_PASSWORD_TEXT, sanitizePasswordInput } from './vaultTypes';
@@ -17,9 +18,10 @@ interface VaultAuthGateProps {
   initialized: boolean;
   adminResetAvailable: boolean;
   externalError?: string | null;
-  onUnlock: (password: string) => Promise<{ ok: boolean; error?: string }>;
-  onSetupPassword?: (password: string) => Promise<{ ok: boolean; error?: string }>;
-  onAdminResetPassword?: (adminKey: string, newPassword: string) => Promise<{ ok: boolean; error?: string }>;
+  externalNeedsReload?: boolean;
+  onUnlock: (password: string) => Promise<{ ok: boolean; error?: string; needsPageReload?: boolean }>;
+  onSetupPassword?: (password: string) => Promise<{ ok: boolean; error?: string; needsPageReload?: boolean }>;
+  onAdminResetPassword?: (adminKey: string, newPassword: string) => Promise<{ ok: boolean; error?: string; needsPageReload?: boolean }>;
   onBack?: () => void;
   onClose?: () => void;
   embedded?: boolean;
@@ -30,6 +32,7 @@ export const VaultAuthGate: React.FC<VaultAuthGateProps> = ({
   initialized,
   adminResetAvailable,
   externalError,
+  externalNeedsReload = false,
   onUnlock,
   onSetupPassword,
   onAdminResetPassword,
@@ -42,6 +45,7 @@ export const VaultAuthGate: React.FC<VaultAuthGateProps> = ({
   const [showPassword, setShowPassword] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(externalError || null);
+  const [needsReload, setNeedsReload] = useState<boolean>(externalNeedsReload);
 
   // Admin Key reset state
   const [showResetMode, setShowResetMode] = useState(false);
@@ -59,6 +63,12 @@ export const VaultAuthGate: React.FC<VaultAuthGateProps> = ({
   }, [externalError]);
 
   useEffect(() => {
+    if (externalNeedsReload) {
+      setNeedsReload(true);
+    }
+  }, [externalNeedsReload]);
+
+  useEffect(() => {
     const timer = setTimeout(() => {
       inputRef.current?.focus();
     }, 60);
@@ -72,21 +82,27 @@ export const VaultAuthGate: React.FC<VaultAuthGateProps> = ({
 
   const handleUnlockSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    const raw = password || inputRef.current?.value || '';
+    // Always prefer live DOM value over React state so mobile IME composition and password-manager autofill never truncate input
+    const domValue = inputRef.current?.value;
+    const raw = typeof domValue === 'string' && domValue.length > 0 ? domValue : password;
     const cleaned = sanitizePasswordInput(raw);
     if (!cleaned) {
       setError(isPrivate ? 'Please enter the Private Folder password.' : 'Please enter your Vault password.');
+      setNeedsReload(false);
       return;
     }
 
     setIsSubmitting(true);
     setError(null);
+    setNeedsReload(false);
     try {
       const result = await onUnlock(cleaned);
       if (!result.ok) {
         setError(result.error || INVALID_PASSWORD_TEXT);
+        setNeedsReload(Boolean(result.needsPageReload));
       } else {
         setPassword('');
+        setNeedsReload(false);
       }
     } finally {
       setIsSubmitting(false);
@@ -96,7 +112,9 @@ export const VaultAuthGate: React.FC<VaultAuthGateProps> = ({
   const handleSetupSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!onSetupPassword) return;
-    const cleaned = sanitizePasswordInput(password);
+    const domValue = inputRef.current?.value;
+    const rawPw = typeof domValue === 'string' && domValue.length > 0 ? domValue : password;
+    const cleaned = sanitizePasswordInput(rawPw);
     const cleanedConfirm = sanitizePasswordInput(confirmPassword);
     if (cleaned.length < 8) {
       setError('Password must be at least 8 characters long.');
@@ -109,10 +127,12 @@ export const VaultAuthGate: React.FC<VaultAuthGateProps> = ({
 
     setIsSubmitting(true);
     setError(null);
+    setNeedsReload(false);
     try {
       const result = await onSetupPassword(cleaned);
       if (!result.ok) {
         setError(result.error || 'Could not configure password.');
+        setNeedsReload(Boolean(result.needsPageReload));
       } else {
         setPassword('');
         setConfirmPassword('');
@@ -125,7 +145,9 @@ export const VaultAuthGate: React.FC<VaultAuthGateProps> = ({
   const handleResetSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!onAdminResetPassword) return;
-    const cleanedKey = sanitizePasswordInput(adminKey);
+    const domAdminKey = inputRef.current?.value;
+    const rawKey = typeof domAdminKey === 'string' && domAdminKey.length > 0 ? domAdminKey : adminKey;
+    const cleanedKey = sanitizePasswordInput(rawKey);
     const cleanedNew = sanitizePasswordInput(resetNewPw);
     const cleanedConfirm = sanitizePasswordInput(resetConfirmPw);
 
@@ -144,10 +166,12 @@ export const VaultAuthGate: React.FC<VaultAuthGateProps> = ({
 
     setIsSubmitting(true);
     setError(null);
+    setNeedsReload(false);
     try {
       const result = await onAdminResetPassword(cleanedKey, cleanedNew);
       if (!result.ok) {
         setError(result.error || 'Could not reset password. Please check your Admin Key.');
+        setNeedsReload(Boolean(result.needsPageReload));
       } else {
         setAdminKey('');
         setResetNewPw('');
@@ -212,10 +236,22 @@ export const VaultAuthGate: React.FC<VaultAuthGateProps> = ({
       {error && (
         <div
           role="alert"
-          className="mb-4 px-3.5 py-2.5 rounded-lg bg-rose-500/10 border border-rose-500/30 text-rose-300 text-xs flex items-start gap-2.5"
+          className="mb-4 px-3.5 py-2.5 rounded-lg bg-rose-500/10 border border-rose-500/30 text-rose-300 text-xs flex flex-col gap-2"
         >
-          <AlertCircle size={15} className="shrink-0 mt-0.5 text-rose-400" />
-          <span className="leading-relaxed">{error}</span>
+          <div className="flex items-start gap-2.5">
+            <AlertCircle size={15} className="shrink-0 mt-0.5 text-rose-400" />
+            <span className="leading-relaxed">{error}</span>
+          </div>
+          {needsReload && (
+            <button
+              type="button"
+              onClick={() => window.location.reload()}
+              className="self-start inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-rose-500/20 hover:bg-rose-500/30 border border-rose-400/40 text-rose-100 text-xs font-medium transition-colors cursor-pointer"
+            >
+              <RefreshCw size={13} />
+              <span>Refresh Page</span>
+            </button>
+          )}
         </div>
       )}
 
@@ -365,17 +401,28 @@ export const VaultAuthGate: React.FC<VaultAuthGateProps> = ({
             <div className="relative">
               <input
                 ref={inputRef}
+                name={isPrivate ? 'private-folder-password' : 'vault-password'}
                 type={showPassword ? 'text' : 'password'}
                 value={password}
                 onChange={(e) => {
                   setPassword(e.target.value);
                   setError(null);
+                  setNeedsReload(false);
+                }}
+                onInput={(e) => {
+                  const val = e.currentTarget.value;
+                  if (val !== password) {
+                    setPassword(val);
+                  }
+                  setError(null);
+                  setNeedsReload(false);
                 }}
                 placeholder={isPrivate ? 'Enter Private Folder password' : 'Enter Vault password'}
                 autoComplete="current-password"
                 autoCapitalize="none"
                 autoCorrect="off"
                 spellCheck={false}
+                enterKeyHint="go"
                 disabled={isSubmitting}
                 className={`w-full h-11 bg-[#090b11] border border-white/15 ${accentRing} rounded-lg pl-3.5 pr-11 text-sm text-white placeholder-slate-500 outline-none transition-colors`}
               />
