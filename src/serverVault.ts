@@ -328,7 +328,6 @@ const BLOCKED_DANGEROUS_EXTENSIONS = new Set([
   "exe", "msi", "scr", "pif", "com", "vbs", "hta", "cpl", "jar"
 ]);
 
-const INVALID_PASSWORD_MESSAGE = "Incorrect password. Please check your credentials and try again.";
 
 // =========================================================================
 // IN-MEMORY STATE (Sessions, SSE, Tickets, Rate Limits, Caches)
@@ -2304,7 +2303,12 @@ export function registerVaultRoutes(app: express.Application) {
             { retryAfterSec: fail.retryAfterSec }
           );
         }
-        return sendVaultError(res, 401, "INVALID_VAULT_PASSWORD", INVALID_PASSWORD_MESSAGE);
+        return sendVaultError(
+          res,
+          401,
+          "INVALID_VAULT_PASSWORD",
+          "Incorrect Main Vault password. Check spacing/capitalization or use 'Forgot password? Recover access' to reset."
+        );
       }
 
       authRateLimitMap.delete(rateKey);
@@ -3360,7 +3364,8 @@ export function registerVaultRoutes(app: express.Application) {
         return sendVaultError(res, 400, "PASSWORD_REQUIRED", "Password is required.");
       }
       if (!(await verifyMainVaultPasswordAsync(password)) && !(await verifySecretVaultPasswordAsync(password))) {
-        return sendVaultError(res, 401, "INVALID_VAULT_PASSWORD", INVALID_PASSWORD_MESSAGE, { authorized: false });
+        appendAuditLog(req, "auth_failed", "main", "failure", "Failed protected document passcode verification.");
+        return sendVaultError(res, 401, "INVALID_VAULT_PASSWORD", "Incorrect document passcode. Please try again.", { authorized: false });
       }
       return res.json({ success: true, authorized: true, message: "Protected document unlocked." });
     } catch {
@@ -3711,7 +3716,12 @@ export function registerVaultRoutes(app: express.Application) {
             { retryAfterSec: fail.retryAfterSec }
           );
         }
-        return sendVaultError(res, 401, "INVALID_PRIVATE_PASSWORD", INVALID_PASSWORD_MESSAGE);
+        return sendVaultError(
+          res,
+          401,
+          "INVALID_PRIVATE_PASSWORD",
+          "Incorrect Secret Vault password. Check spacing/capitalization or use 'Forgot password? Recover access' to set a dedicated Secret Vault password."
+        );
       }
 
       secretAuthRateLimitMap.delete(rateKey);

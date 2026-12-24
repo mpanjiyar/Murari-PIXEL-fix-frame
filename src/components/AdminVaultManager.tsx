@@ -66,6 +66,7 @@ export const AdminVaultManager: React.FC<AdminVaultManagerProps> = ({ adminKey, 
   const [expiresAt, setExpiresAt] = useState<number | null>(null);
   const [remainingSec, setRemainingSec] = useState(0);
   const [authError, setAuthError] = useState<string | null>(null);
+  const [authNeedsReload, setAuthNeedsReload] = useState(false);
 
   const [tab, setTab] = useState<'overview' | 'files'>('overview');
   const [items, setItems] = useState<VaultItem[]>([]);
@@ -123,6 +124,7 @@ export const AdminVaultManager: React.FC<AdminVaultManagerProps> = ({ adminKey, 
     setExpiresAt(exp);
     setRemainingSec(Math.max(0, Math.round((exp - Date.now()) / 1000)));
     setAuthError(null);
+    setAuthNeedsReload(false);
     setInitialized(true);
     if (Array.isArray(data.items)) setItems(data.items);
     if (Array.isArray(data.folders)) setFolders(data.folders);
@@ -180,12 +182,40 @@ export const AdminVaultManager: React.FC<AdminVaultManagerProps> = ({ adminKey, 
       body: { adminKey: key || adminKey || '', target: 'vault', newPassword },
       retry: false
     });
-    if (!res.ok || !res.data?.token) {
+    if (!res.ok || !res.data?.success || !res.data?.token) {
+      setAuthNeedsReload(Boolean(res.needsPageReload));
       return { ok: false, error: res.errorMessage, needsPageReload: res.needsPageReload };
     }
     applyAuthSuccess(res.data);
     notify('success', 'Main Vault password reset.');
     return { ok: true };
+  };
+
+  const handleOwnerGoogleReset = async (newPassword: string) => {
+    try {
+      const [{ auth }, { GoogleAuthProvider, signInWithPopup }] = await Promise.all([
+        import('../firebase'),
+        import('firebase/auth')
+      ]);
+      const provider = new GoogleAuthProvider();
+      provider.setCustomParameters({ prompt: 'select_account' });
+      const credential = await signInWithPopup(auth, provider);
+      const idToken = await credential.user.getIdToken(true);
+      const res = await vaultRequest('/api/vault/owner-reset-password', {
+        method: 'POST',
+        body: { idToken, target: 'vault', newPassword },
+        retry: true
+      });
+      if (!res.ok || !res.data?.success || !res.data?.token) {
+        setAuthNeedsReload(Boolean(res.needsPageReload));
+        return { ok: false, error: res.errorMessage, needsPageReload: res.needsPageReload };
+      }
+      applyAuthSuccess(res.data);
+      notify('success', 'Main Vault password reset via owner verification.');
+      return { ok: true };
+    } catch {
+      return { ok: false, error: 'Google sign-in was cancelled or failed. Try again or use Admin Key.' };
+    }
   };
 
   const handleLock = async () => {
@@ -303,14 +333,17 @@ export const AdminVaultManager: React.FC<AdminVaultManagerProps> = ({ adminKey, 
     return (
       <div className={`rounded-2xl border overflow-hidden ${p.panel}`}>
         <VaultAuthGate
+          key="admin-vault-gate"
           mode="vault"
           currentTheme={currentTheme}
           initialized={initialized}
           adminResetAvailable={adminResetAvailable}
           ownerGoogleResetAvailable={ownerGoogleResetAvailable}
           externalError={authError}
+          externalNeedsReload={authNeedsReload}
           onUnlock={handleUnlock}
           onAdminResetPassword={handleAdminReset}
+          onOwnerGoogleReset={handleOwnerGoogleReset}
           embedded={true}
         />
       </div>

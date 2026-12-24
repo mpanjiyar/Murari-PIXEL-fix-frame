@@ -89,9 +89,22 @@ export const VaultAuthGate: React.FC<VaultAuthGateProps> = ({
   }, [lockoutSec]);
 
   useEffect(() => {
+    setPassword('');
+    setConfirmPassword('');
+    setShowPassword(false);
+    setShowResetMode(false);
+    setLockoutSec(0);
+    setNeedsReload(externalNeedsReload);
+    setError(externalError ? extractVaultErrorMessage(externalError, '') || null : null);
     const timer = setTimeout(() => inputRef.current?.focus(), 70);
     return () => clearTimeout(timer);
-  }, [mode, showResetMode, initialized]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [mode]);
+
+  useEffect(() => {
+    const timer = setTimeout(() => inputRef.current?.focus(), 70);
+    return () => clearTimeout(timer);
+  }, [showResetMode, initialized]);
 
   const handleUnlockSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -461,7 +474,9 @@ export const VaultAuthGate: React.FC<VaultAuthGateProps> = ({
                   setNeedsReload(false);
                 }}
                 placeholder={isSecret ? 'Enter Secret Vault password' : 'Enter Main Vault password'}
-                autoComplete="current-password"
+                autoComplete={isSecret ? 'new-password' : 'off'}
+                data-lpignore="true"
+                data-1p-ignore="true"
                 autoCapitalize="none"
                 autoCorrect="off"
                 spellCheck={false}

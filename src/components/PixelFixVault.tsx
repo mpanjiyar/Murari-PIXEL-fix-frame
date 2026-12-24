@@ -1237,6 +1237,7 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
     return (
       <div className={isEmbeddedTab ? `rounded-2xl overflow-hidden border ${p.border}` : 'min-h-screen'}>
         <VaultAuthGate
+          key="main-vault-gate"
           mode="vault"
           currentTheme={currentTheme}
           initialized={mainInitialized}
@@ -1665,6 +1666,7 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
         <main className="flex-1 p-4 sm:p-6 max-w-7xl w-full mx-auto space-y-5">
           {isSecretView && !isSecretUnlocked ? (
             <VaultAuthGate
+              key="secret-vault-gate"
               mode="private"
               currentTheme={currentTheme}
               initialized={secretInitialized}
