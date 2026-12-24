@@ -674,9 +674,12 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
   const handleMainUnlock = async (password: string) => {
     const res = await vaultRequest('/api/vault/auth', { method: 'POST', body: { password }, retry: true });
     if (!res.ok || !res.data?.success || !res.data?.token) {
+      const fallback = res.code === 'INVALID_VAULT_PASSWORD'
+        ? INVALID_PASSWORD_TEXT
+        : 'Unable to unlock Main Vault right now. Please try again.';
       return {
         ok: false,
-        error: extractVaultErrorMessage(res.errorMessage, INVALID_PASSWORD_TEXT),
+        error: extractVaultErrorMessage(res.errorMessage, fallback),
         needsPageReload: res.needsPageReload,
         retryAfterSec: res.retryAfterSec
       };
@@ -708,9 +711,12 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
       return { ok: false, error: 'Main Vault session expired.' };
     }
     if (!res.ok || !res.data?.success || !res.data?.privateToken) {
+      const fallback = res.code === 'INVALID_PRIVATE_PASSWORD'
+        ? INVALID_PASSWORD_TEXT
+        : 'Unable to unlock Secret Vault right now. Please try again.';
       return {
         ok: false,
-        error: extractVaultErrorMessage(res.errorMessage, INVALID_PASSWORD_TEXT),
+        error: extractVaultErrorMessage(res.errorMessage, fallback),
         needsPageReload: res.needsPageReload,
         retryAfterSec: res.retryAfterSec
       };

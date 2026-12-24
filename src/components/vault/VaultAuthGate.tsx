@@ -12,7 +12,7 @@ import {
   X,
   ShieldCheck
 } from 'lucide-react';
-import { INVALID_PASSWORD_TEXT, sanitizePasswordInput } from './vaultTypes';
+import { sanitizePasswordInput } from './vaultTypes';
 import { extractVaultErrorMessage } from './vaultApi';
 import { getVaultPalette } from './vaultTheme';
 
@@ -112,7 +112,7 @@ export const VaultAuthGate: React.FC<VaultAuthGateProps> = ({
       const result = await onUnlock(cleaned);
       if (!result.ok) {
         if (result.retryAfterSec && result.retryAfterSec > 0) setLockoutSec(result.retryAfterSec);
-        setError(extractVaultErrorMessage(result.error, INVALID_PASSWORD_TEXT));
+        setError(extractVaultErrorMessage(result.error, 'Unable to unlock Vault right now. Please try again.'));
         setNeedsReload(Boolean(result.needsPageReload));
       } else {
         setPassword('');

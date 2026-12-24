@@ -158,10 +158,13 @@ export const AdminVaultManager: React.FC<AdminVaultManagerProps> = ({ adminKey, 
 
   const handleUnlock = async (password: string) => {
     const res = await vaultRequest('/api/vault/auth', { method: 'POST', body: { password }, retry: true });
-    if (!res.ok || !res.data?.token) {
+    if (!res.ok || !res.data?.success || !res.data?.token) {
+      const fallback = res.code === 'INVALID_VAULT_PASSWORD'
+        ? INVALID_PASSWORD_TEXT
+        : 'Unable to unlock Main Vault right now. Please try again.';
       return {
         ok: false,
-        error: extractVaultErrorMessage(res.errorMessage, INVALID_PASSWORD_TEXT),
+        error: extractVaultErrorMessage(res.errorMessage, fallback),
         needsPageReload: res.needsPageReload,
         retryAfterSec: res.retryAfterSec
       };
