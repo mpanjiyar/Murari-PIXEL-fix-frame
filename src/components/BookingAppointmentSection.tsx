@@ -365,8 +365,8 @@ export const BookingAppointmentSection: React.FC<BookingAppointmentSectionProps>
     <section className="w-full max-w-4xl mx-auto space-y-6 sm:space-y-8" id="booking-portal-header">
       {/* Centered Page Heading per Master Prompt specification */}
       <div className="text-center space-y-2 sm:space-y-3 px-2">
-        <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[11px] font-mono font-bold tracking-widest uppercase bg-[#FF5500]/10 border border-[#FF5500]/25 text-[#FF5500]">
-          <Sparkles size={13} className="text-[#FF5500]" />
+        <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[11px] font-mono font-bold tracking-widest uppercase bg-brand/10 border border-brand/25 text-brand">
+          <Sparkles size={13} className="text-brand" />
           <span>Guwahati Doorstep Dispatch &amp; Studio</span>
         </div>
 
@@ -438,7 +438,7 @@ export const BookingAppointmentSection: React.FC<BookingAppointmentSectionProps>
 
               <div className={`p-3.5 rounded-2xl border ${isLight ? 'bg-slate-50 border-slate-200' : 'bg-black/40 border-white/10'}`}>
                 <span className="text-[10px] text-zinc-400 uppercase tracking-wider block">Date &amp; Time</span>
-                <span className="font-bold block mt-1 text-[#FF5500] truncate">
+                <span className="font-bold block mt-1 text-brand truncate">
                   {confirmedBooking.date} • {confirmedBooking.time}
                 </span>
                 <span className="text-[9.5px] text-zinc-500 block truncate">{confirmedBooking.timezone}</span>
@@ -513,8 +513,8 @@ export const BookingAppointmentSection: React.FC<BookingAppointmentSectionProps>
             }`}
           >
             <div className="flex items-center justify-between">
-              <label className="text-xs font-mono font-black uppercase tracking-wider text-[#FF5500] flex items-center gap-1.5">
-                <span className="w-5 h-5 rounded-full bg-[#FF5500] text-white flex items-center justify-center text-[10px]">
+              <label className="text-xs font-mono font-black uppercase tracking-wider text-brand flex items-center gap-1.5">
+                <span className="w-5 h-5 rounded-full bg-brand text-white flex items-center justify-center text-[10px]">
                   1
                 </span>
                 <span>Choose Service Domain</span>
@@ -530,7 +530,7 @@ export const BookingAppointmentSection: React.FC<BookingAppointmentSectionProps>
                 onClick={() => setServiceType('pixelfix')}
                 className={`p-4 sm:p-5 rounded-2xl border text-left flex items-start gap-3.5 sm:gap-4 transition-all cursor-pointer relative overflow-hidden ${
                   serviceType === 'pixelfix'
-                    ? 'bg-[#FF5500]/10 border-[#FF5500] shadow-md shadow-[#FF5500]/10'
+                    ? 'bg-brand/10 border-brand shadow-md shadow-brand/10'
                     : isLight
                     ? 'bg-slate-50 hover:bg-slate-100 border-slate-200 text-slate-800'
                     : 'bg-black/40 hover:bg-black/60 border-white/10 text-zinc-300'
@@ -538,7 +538,7 @@ export const BookingAppointmentSection: React.FC<BookingAppointmentSectionProps>
               >
                 <div
                   className={`p-3 rounded-xl shrink-0 ${
-                    serviceType === 'pixelfix' ? 'bg-[#FF5500] text-white' : 'bg-orange-500/10 text-[#FF5500]'
+                    serviceType === 'pixelfix' ? 'bg-brand text-white' : 'bg-orange-500/10 text-brand'
                   }`}
                 >
                   <Laptop size={22} />
@@ -549,7 +549,7 @@ export const BookingAppointmentSection: React.FC<BookingAppointmentSectionProps>
                       TechVanta IT Support
                     </span>
                     {serviceType === 'pixelfix' && (
-                      <CheckCircle2 size={16} className="text-[#FF5500] shrink-0" />
+                      <CheckCircle2 size={16} className="text-brand shrink-0" />
                     )}
                   </div>
                   <p className="text-[11px] text-zinc-400 leading-relaxed font-normal">
@@ -566,7 +566,7 @@ export const BookingAppointmentSection: React.FC<BookingAppointmentSectionProps>
                 onClick={() => setServiceType('pixelframe')}
                 className={`p-4 sm:p-5 rounded-2xl border text-left flex items-start gap-3.5 sm:gap-4 transition-all cursor-pointer relative overflow-hidden ${
                   serviceType === 'pixelframe'
-                    ? 'bg-[#FF5500]/10 border-[#FF5500] shadow-md shadow-[#FF5500]/10'
+                    ? 'bg-brand/10 border-brand shadow-md shadow-brand/10'
                     : isLight
                     ? 'bg-slate-50 hover:bg-slate-100 border-slate-200 text-slate-800'
                     : 'bg-black/40 hover:bg-black/60 border-white/10 text-zinc-300'
@@ -574,7 +574,7 @@ export const BookingAppointmentSection: React.FC<BookingAppointmentSectionProps>
               >
                 <div
                   className={`p-3 rounded-xl shrink-0 ${
-                    serviceType === 'pixelframe' ? 'bg-[#FF5500] text-white' : 'bg-orange-500/10 text-[#FF5500]'
+                    serviceType === 'pixelframe' ? 'bg-brand text-white' : 'bg-orange-500/10 text-brand'
                   }`}
                 >
                   <Camera size={22} />
@@ -585,7 +585,7 @@ export const BookingAppointmentSection: React.FC<BookingAppointmentSectionProps>
                       Pixel Frame Photography
                     </span>
                     {serviceType === 'pixelframe' && (
-                      <CheckCircle2 size={16} className="text-[#FF5500] shrink-0" />
+                      <CheckCircle2 size={16} className="text-brand shrink-0" />
                     )}
                   </div>
                   <p className="text-[11px] text-zinc-400 leading-relaxed font-normal">
@@ -619,9 +619,9 @@ export const BookingAppointmentSection: React.FC<BookingAppointmentSectionProps>
                           onClick={() => setItDeviceCount(num)}
                           className={`h-10 rounded-xl text-xs font-mono font-bold border transition-all cursor-pointer flex items-center justify-center ${
                             itDeviceCount === num
-                              ? 'bg-[#FF5500] text-white border-[#FF5500]'
+                              ? 'bg-brand text-white border-brand'
                               : isLight
-                              ? 'bg-white text-slate-700 border-slate-300 hover:border-[#FF5500]'
+                              ? 'bg-white text-slate-700 border-slate-300 hover:border-brand'
                               : 'bg-zinc-900 text-zinc-300 border-white/10 hover:border-white/30'
                           }`}
                         >
@@ -639,7 +639,7 @@ export const BookingAppointmentSection: React.FC<BookingAppointmentSectionProps>
                       onClick={() => setItNeedOS(!itNeedOS)}
                       className={`p-3 rounded-xl border text-left flex items-center justify-between transition-all cursor-pointer min-h-[50px] ${
                         itNeedOS
-                          ? 'bg-[#FF5500]/10 border-[#FF5500] text-[#FF5500] font-bold'
+                          ? 'bg-brand/10 border-brand text-brand font-bold'
                           : isLight
                           ? 'bg-white border-slate-200 text-slate-700'
                           : 'bg-zinc-900 border-white/10 text-zinc-300'
@@ -649,7 +649,7 @@ export const BookingAppointmentSection: React.FC<BookingAppointmentSectionProps>
                         <span className="text-xs font-bold block truncate">Windows 10/11 Setup</span>
                         <span className="text-[10px] text-zinc-500 block truncate">Clean OS &amp; drivers</span>
                       </div>
-                      <CheckCircle2 size={16} className={`shrink-0 ${itNeedOS ? 'text-[#FF5500]' : 'text-zinc-500'}`} />
+                      <CheckCircle2 size={16} className={`shrink-0 ${itNeedOS ? 'text-brand' : 'text-zinc-500'}`} />
                     </button>
 
                     <button
@@ -657,7 +657,7 @@ export const BookingAppointmentSection: React.FC<BookingAppointmentSectionProps>
                       onClick={() => setItNeedOffice(!itNeedOffice)}
                       className={`p-3 rounded-xl border text-left flex items-center justify-between transition-all cursor-pointer min-h-[50px] ${
                         itNeedOffice
-                          ? 'bg-[#FF5500]/10 border-[#FF5500] text-[#FF5500] font-bold'
+                          ? 'bg-brand/10 border-brand text-brand font-bold'
                           : isLight
                           ? 'bg-white border-slate-200 text-slate-700'
                           : 'bg-zinc-900 border-white/10 text-zinc-300'
@@ -667,7 +667,7 @@ export const BookingAppointmentSection: React.FC<BookingAppointmentSectionProps>
                         <span className="text-xs font-bold block truncate">MS Office Setup</span>
                         <span className="text-[10px] text-zinc-500 block truncate">Word, Excel, PPT</span>
                       </div>
-                      <CheckCircle2 size={16} className={`shrink-0 ${itNeedOffice ? 'text-[#FF5500]' : 'text-zinc-500'}`} />
+                      <CheckCircle2 size={16} className={`shrink-0 ${itNeedOffice ? 'text-brand' : 'text-zinc-500'}`} />
                     </button>
 
                     <button
@@ -675,7 +675,7 @@ export const BookingAppointmentSection: React.FC<BookingAppointmentSectionProps>
                       onClick={() => setItSsdUpgrade(!itSsdUpgrade)}
                       className={`p-3 rounded-xl border text-left flex items-center justify-between transition-all cursor-pointer min-h-[50px] ${
                         itSsdUpgrade
-                          ? 'bg-[#FF5500]/10 border-[#FF5500] text-[#FF5500] font-bold'
+                          ? 'bg-brand/10 border-brand text-brand font-bold'
                           : isLight
                           ? 'bg-white border-slate-200 text-slate-700'
                           : 'bg-zinc-900 border-white/10 text-zinc-300'
@@ -685,7 +685,7 @@ export const BookingAppointmentSection: React.FC<BookingAppointmentSectionProps>
                         <span className="text-xs font-bold block truncate">SSD Speed Upgrade</span>
                         <span className="text-[10px] text-zinc-500 block truncate">Fast NVMe clone</span>
                       </div>
-                      <CheckCircle2 size={16} className={`shrink-0 ${itSsdUpgrade ? 'text-[#FF5500]' : 'text-zinc-500'}`} />
+                      <CheckCircle2 size={16} className={`shrink-0 ${itSsdUpgrade ? 'text-brand' : 'text-zinc-500'}`} />
                     </button>
                   </div>
                 </div>
@@ -709,7 +709,7 @@ export const BookingAppointmentSection: React.FC<BookingAppointmentSectionProps>
                           onClick={() => setPhotoType(item.id as any)}
                           className={`p-2.5 rounded-xl text-xs font-bold border text-center transition-all cursor-pointer min-h-[44px] flex items-center justify-center truncate ${
                             photoType === item.id
-                              ? 'bg-[#FF5500] text-white border-[#FF5500]'
+                              ? 'bg-brand text-white border-brand'
                               : isLight
                               ? 'bg-white border-slate-300 text-slate-700'
                               : 'bg-zinc-900 border-white/10 text-zinc-300'
@@ -728,7 +728,7 @@ export const BookingAppointmentSection: React.FC<BookingAppointmentSectionProps>
                       onClick={() => setPhotoNeedPreWedding(!photoNeedPreWedding)}
                       className={`p-3 rounded-xl border text-left flex items-center justify-between transition-all cursor-pointer min-h-[50px] ${
                         photoNeedPreWedding
-                          ? 'bg-[#FF5500]/10 border-[#FF5500] text-[#FF5500] font-bold'
+                          ? 'bg-brand/10 border-brand text-brand font-bold'
                           : isLight
                           ? 'bg-white border-slate-200 text-slate-700'
                           : 'bg-zinc-900 border-white/10 text-zinc-300'
@@ -738,7 +738,7 @@ export const BookingAppointmentSection: React.FC<BookingAppointmentSectionProps>
                         <span className="text-xs font-bold block truncate">Pre-Wedding Shoot</span>
                         <span className="text-[10px] text-zinc-500 block truncate">Cinematic session</span>
                       </div>
-                      <CheckCircle2 size={16} className={`shrink-0 ${photoNeedPreWedding ? 'text-[#FF5500]' : 'text-zinc-500'}`} />
+                      <CheckCircle2 size={16} className={`shrink-0 ${photoNeedPreWedding ? 'text-brand' : 'text-zinc-500'}`} />
                     </button>
 
                     <button
@@ -746,7 +746,7 @@ export const BookingAppointmentSection: React.FC<BookingAppointmentSectionProps>
                       onClick={() => setPhotoNeedDrone(!photoNeedDrone)}
                       className={`p-3 rounded-xl border text-left flex items-center justify-between transition-all cursor-pointer min-h-[50px] ${
                         photoNeedDrone
-                          ? 'bg-[#FF5500]/10 border-[#FF5500] text-[#FF5500] font-bold'
+                          ? 'bg-brand/10 border-brand text-brand font-bold'
                           : isLight
                           ? 'bg-white border-slate-200 text-slate-700'
                           : 'bg-zinc-900 border-white/10 text-zinc-300'
@@ -756,7 +756,7 @@ export const BookingAppointmentSection: React.FC<BookingAppointmentSectionProps>
                         <span className="text-xs font-bold block truncate">4K Aerial Drone</span>
                         <span className="text-[10px] text-zinc-500 block truncate">Cinematic aerials</span>
                       </div>
-                      <CheckCircle2 size={16} className={`shrink-0 ${photoNeedDrone ? 'text-[#FF5500]' : 'text-zinc-500'}`} />
+                      <CheckCircle2 size={16} className={`shrink-0 ${photoNeedDrone ? 'text-brand' : 'text-zinc-500'}`} />
                     </button>
 
                     <button
@@ -764,7 +764,7 @@ export const BookingAppointmentSection: React.FC<BookingAppointmentSectionProps>
                       onClick={() => setPhotoNeedAlbum(!photoNeedAlbum)}
                       className={`p-3 rounded-xl border text-left flex items-center justify-between transition-all cursor-pointer min-h-[50px] ${
                         photoNeedAlbum
-                          ? 'bg-[#FF5500]/10 border-[#FF5500] text-[#FF5500] font-bold'
+                          ? 'bg-brand/10 border-brand text-brand font-bold'
                           : isLight
                           ? 'bg-white border-slate-200 text-slate-700'
                           : 'bg-zinc-900 border-white/10 text-zinc-300'
@@ -774,7 +774,7 @@ export const BookingAppointmentSection: React.FC<BookingAppointmentSectionProps>
                         <span className="text-xs font-bold block truncate">Hardbound Album</span>
                         <span className="text-[10px] text-zinc-500 block truncate">30-page photobook</span>
                       </div>
-                      <CheckCircle2 size={16} className={`shrink-0 ${photoNeedAlbum ? 'text-[#FF5500]' : 'text-zinc-500'}`} />
+                      <CheckCircle2 size={16} className={`shrink-0 ${photoNeedAlbum ? 'text-brand' : 'text-zinc-500'}`} />
                     </button>
                   </div>
                 </div>
@@ -791,8 +791,8 @@ export const BookingAppointmentSection: React.FC<BookingAppointmentSectionProps>
             {/* Step 2: Date Selection */}
             <div className="space-y-3">
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-                <label className="text-xs font-mono font-black uppercase tracking-wider text-[#FF5500] flex items-center gap-1.5">
-                  <span className="w-5 h-5 rounded-full bg-[#FF5500] text-white flex items-center justify-center text-[10px]">
+                <label className="text-xs font-mono font-black uppercase tracking-wider text-brand flex items-center gap-1.5">
+                  <span className="w-5 h-5 rounded-full bg-brand text-white flex items-center justify-center text-[10px]">
                     2
                   </span>
                   <span>Select Preferred Date</span>
@@ -811,8 +811,8 @@ export const BookingAppointmentSection: React.FC<BookingAppointmentSectionProps>
                     }}
                     className={`px-3 py-1.5 rounded-xl text-xs font-mono border outline-none transition-all cursor-pointer ${
                       isLight
-                        ? 'bg-slate-50 border-slate-300 text-slate-800 focus:border-[#FF5500]'
-                        : 'bg-zinc-900 border-white/15 text-white focus:border-[#FF5500]'
+                        ? 'bg-slate-50 border-slate-300 text-slate-800 focus:border-brand'
+                        : 'bg-zinc-900 border-white/15 text-white focus:border-brand'
                     }`}
                   />
                 </div>
@@ -829,7 +829,7 @@ export const BookingAppointmentSection: React.FC<BookingAppointmentSectionProps>
                       onClick={() => setSelectedDate(item.dateStr)}
                       className={`min-w-[70px] sm:min-w-0 flex-1 snap-center p-2.5 sm:p-3 rounded-2xl border text-center transition-all cursor-pointer flex flex-col items-center justify-center ${
                         isSelected
-                          ? 'bg-[#FF5500] text-white border-[#FF5500] shadow-md shadow-[#FF5500]/25'
+                          ? 'bg-brand text-white border-brand shadow-md shadow-brand/25'
                           : isLight
                           ? 'bg-slate-50 hover:bg-slate-100 border-slate-200 text-slate-700'
                           : 'bg-zinc-900/80 hover:bg-zinc-900 border-white/10 text-zinc-300'
@@ -849,8 +849,8 @@ export const BookingAppointmentSection: React.FC<BookingAppointmentSectionProps>
             {/* Step 3: Available Time Slots */}
             <div className="space-y-3 pt-3 border-t border-white/10">
               <div className="flex items-center justify-between flex-wrap gap-2">
-                <label className="text-xs font-mono font-black uppercase tracking-wider text-[#FF5500] flex items-center gap-1.5">
-                  <span className="w-5 h-5 rounded-full bg-[#FF5500] text-white flex items-center justify-center text-[10px]">
+                <label className="text-xs font-mono font-black uppercase tracking-wider text-brand flex items-center gap-1.5">
+                  <span className="w-5 h-5 rounded-full bg-brand text-white flex items-center justify-center text-[10px]">
                     3
                   </span>
                   <span>Available Time Slots</span>
@@ -858,7 +858,7 @@ export const BookingAppointmentSection: React.FC<BookingAppointmentSectionProps>
 
                 <div className="flex items-center gap-2">
                   <span className="text-[10px] font-mono text-zinc-400 flex items-center gap-1">
-                    <Clock size={12} className="text-[#FF5500]" />
+                    <Clock size={12} className="text-brand" />
                     <span>IST (Asia/Kolkata)</span>
                   </span>
                   {loadingSlots && (
@@ -881,7 +881,7 @@ export const BookingAppointmentSection: React.FC<BookingAppointmentSectionProps>
                         !slot.isAvailable
                           ? 'opacity-40 cursor-not-allowed bg-zinc-900/30 border-white/5 text-zinc-600'
                           : isSelected
-                          ? 'bg-[#FF5500] text-white border-[#FF5500] shadow-md shadow-[#FF5500]/25 cursor-pointer'
+                          ? 'bg-brand text-white border-brand shadow-md shadow-brand/25 cursor-pointer'
                           : isLight
                           ? 'bg-slate-50 hover:bg-slate-100 border-slate-200 text-slate-800 cursor-pointer'
                           : 'bg-zinc-900/90 hover:bg-zinc-800 border-white/10 text-zinc-200 cursor-pointer'
@@ -915,8 +915,8 @@ export const BookingAppointmentSection: React.FC<BookingAppointmentSectionProps>
             }`}
           >
             <div className="flex items-center justify-between">
-              <label className="text-xs font-mono font-black uppercase tracking-wider text-[#FF5500] flex items-center gap-1.5">
-                <span className="w-5 h-5 rounded-full bg-[#FF5500] text-white flex items-center justify-center text-[10px]">
+              <label className="text-xs font-mono font-black uppercase tracking-wider text-brand flex items-center gap-1.5">
+                <span className="w-5 h-5 rounded-full bg-brand text-white flex items-center justify-center text-[10px]">
                   4
                 </span>
                 <span>Customer &amp; Location Details</span>
@@ -939,8 +939,8 @@ export const BookingAppointmentSection: React.FC<BookingAppointmentSectionProps>
                     placeholder="e.g. Rahul Sharma"
                     className={`w-full pl-10 pr-4 py-3 rounded-xl text-xs sm:text-sm outline-none transition-all ${
                       isLight
-                        ? 'bg-slate-50 border border-slate-300 text-slate-900 focus:border-[#FF5500]'
-                        : 'bg-zinc-900 border border-white/15 text-white focus:border-[#FF5500]'
+                        ? 'bg-slate-50 border border-slate-300 text-slate-900 focus:border-brand'
+                        : 'bg-zinc-900 border border-white/15 text-white focus:border-brand'
                     }`}
                   />
                 </div>
@@ -960,8 +960,8 @@ export const BookingAppointmentSection: React.FC<BookingAppointmentSectionProps>
                     placeholder="e.g. +91 86388 75231"
                     className={`w-full pl-10 pr-4 py-3 rounded-xl text-xs sm:text-sm outline-none transition-all ${
                       isLight
-                        ? 'bg-slate-50 border border-slate-300 text-slate-900 focus:border-[#FF5500]'
-                        : 'bg-zinc-900 border border-white/15 text-white focus:border-[#FF5500]'
+                        ? 'bg-slate-50 border border-slate-300 text-slate-900 focus:border-brand'
+                        : 'bg-zinc-900 border border-white/15 text-white focus:border-brand'
                     }`}
                   />
                 </div>
@@ -979,7 +979,7 @@ export const BookingAppointmentSection: React.FC<BookingAppointmentSectionProps>
                 <button
                   type="button"
                   onClick={() => setShowInlineMap(!showInlineMap)}
-                  className="text-[11px] font-mono text-[#FF5500] hover:text-orange-400 font-bold flex items-center gap-1 cursor-pointer transition-colors"
+                  className="text-[11px] font-mono text-brand hover:text-orange-400 font-bold flex items-center gap-1 cursor-pointer transition-colors"
                 >
                   <MapIcon size={12} />
                   <span>{showInlineMap ? 'Hide Coverage Map' : 'Explore Coverage Map'}</span>
@@ -997,8 +997,8 @@ export const BookingAppointmentSection: React.FC<BookingAppointmentSectionProps>
                   placeholder="e.g. Dispur Last Gate, Beltola, Ulubari, Ganeshguri, Six Mile..."
                   className={`w-full pl-10 pr-4 py-3 rounded-xl text-xs sm:text-sm outline-none transition-all ${
                     isLight
-                      ? 'bg-slate-50 border border-slate-300 text-slate-900 focus:border-[#FF5500]'
-                      : 'bg-zinc-900 border border-white/15 text-white focus:border-[#FF5500]'
+                      ? 'bg-slate-50 border border-slate-300 text-slate-900 focus:border-brand'
+                      : 'bg-zinc-900 border border-white/15 text-white focus:border-brand'
                   }`}
                 />
               </div>
@@ -1018,7 +1018,7 @@ export const BookingAppointmentSection: React.FC<BookingAppointmentSectionProps>
                     }}
                     className={`px-2.5 py-1 rounded-lg text-[10.5px] font-mono font-bold whitespace-nowrap transition-colors cursor-pointer border shrink-0 ${
                       customerAddress.toLowerCase().includes(area.toLowerCase())
-                        ? 'bg-[#FF5500] text-white border-[#FF5500]'
+                        ? 'bg-brand text-white border-brand'
                         : isLight
                         ? 'bg-slate-100 hover:bg-slate-200 text-slate-700 border-slate-200'
                         : 'bg-zinc-900/90 hover:bg-zinc-800 text-zinc-300 border-white/10'
@@ -1065,7 +1065,7 @@ export const BookingAppointmentSection: React.FC<BookingAppointmentSectionProps>
                     <div className="p-3 sm:p-4 rounded-2xl border border-white/15 bg-black/40 space-y-3">
                       <div className="flex items-center justify-between text-xs font-mono">
                         <span className="text-zinc-300 font-bold flex items-center gap-1.5">
-                          <MapPin size={13} className="text-[#FF5500]" />
+                          <MapPin size={13} className="text-brand" />
                           <span>Tap any pin to select your doorstep area:</span>
                         </span>
                         <button
@@ -1103,8 +1103,8 @@ export const BookingAppointmentSection: React.FC<BookingAppointmentSectionProps>
                 placeholder="Describe fault symptoms (e.g. laptop blue screen, RAM beep error, or photography venue preferences)..."
                 className={`w-full px-4 py-2.5 rounded-xl text-xs sm:text-sm outline-none transition-all resize-none ${
                   isLight
-                    ? 'bg-slate-50 border border-slate-300 text-slate-900 focus:border-[#FF5500]'
-                    : 'bg-zinc-900 border border-white/15 text-white focus:border-[#FF5500]'
+                    ? 'bg-slate-50 border border-slate-300 text-slate-900 focus:border-brand'
+                    : 'bg-zinc-900 border border-white/15 text-white focus:border-brand'
                 }`}
               />
             </div>
@@ -1115,12 +1115,12 @@ export const BookingAppointmentSection: React.FC<BookingAppointmentSectionProps>
             className={`p-4 sm:p-6 md:p-7 rounded-2xl sm:rounded-3xl border shadow-xl space-y-4 sm:space-y-5 transition-all ${
               isLight
                 ? 'bg-amber-50/70 border-amber-200'
-                : 'bg-gradient-to-r from-amber-500/10 via-orange-500/5 to-transparent border-[#FF5500]/30'
+                : 'bg-gradient-to-r from-amber-500/10 via-orange-500/5 to-transparent border-brand/30'
             }`}
           >
             <div className="flex items-center justify-between">
-              <label className="text-xs font-mono font-black uppercase tracking-wider text-[#FF5500] flex items-center gap-1.5">
-                <span className="w-5 h-5 rounded-full bg-[#FF5500] text-white flex items-center justify-center text-[10px]">
+              <label className="text-xs font-mono font-black uppercase tracking-wider text-brand flex items-center gap-1.5">
+                <span className="w-5 h-5 rounded-full bg-brand text-white flex items-center justify-center text-[10px]">
                   5
                 </span>
                 <span>Booking Summary</span>
@@ -1142,14 +1142,14 @@ export const BookingAppointmentSection: React.FC<BookingAppointmentSectionProps>
 
               <div className={`p-3 rounded-xl border ${isLight ? 'bg-white border-amber-200' : 'bg-black/50 border-white/10'}`}>
                 <span className="text-[10px] text-zinc-400 block uppercase">Reserved Slot</span>
-                <span className="font-bold text-[#FF5500] block mt-0.5 truncate">
+                <span className="font-bold text-brand block mt-0.5 truncate">
                   {selectedDate} • {selectedSlot || 'Select slot'}
                 </span>
               </div>
 
               <div className={`p-3 rounded-xl border ${isLight ? 'bg-white border-amber-200' : 'bg-black/50 border-white/10'}`}>
                 <span className="text-[10px] text-zinc-400 block uppercase">Estimated Fee</span>
-                <span className="text-lg font-black text-[#FF5500] block mt-0.5">
+                <span className="text-lg font-black text-brand block mt-0.5">
                   ₹{estimatedPrice}
                 </span>
               </div>
@@ -1167,7 +1167,7 @@ export const BookingAppointmentSection: React.FC<BookingAppointmentSectionProps>
               <button
                 type="submit"
                 disabled={isSubmitting}
-                className="flex-1 py-3.5 px-5 rounded-2xl bg-[#FF5500] hover:bg-orange-500 disabled:opacity-50 text-white font-mono font-black text-xs sm:text-sm uppercase tracking-wider flex items-center justify-center gap-2 cursor-pointer shadow-lg shadow-[#FF5500]/25 active:scale-[0.98] transition-all min-h-[48px]"
+                className="flex-1 py-3.5 px-5 rounded-2xl bg-brand hover:bg-orange-500 disabled:opacity-50 text-white font-mono font-black text-xs sm:text-sm uppercase tracking-wider flex items-center justify-center gap-2 cursor-pointer shadow-lg shadow-brand/25 active:scale-[0.98] transition-all min-h-[48px]"
               >
                 {isSubmitting ? (
                   <>

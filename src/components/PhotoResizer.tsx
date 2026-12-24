@@ -355,15 +355,15 @@ export default function PhotoResizer({ currentTheme }: PhotoResizerProps) {
       {/* Main Container */}
       <div className={`border rounded-3xl ${isDark ? 'bg-zinc-950/40 border-white/5' : 'bg-slate-50 border-slate-200'} p-6 md:p-8 relative overflow-hidden`}>
         {/* Ambient Glows */}
-        <div className="absolute top-0 left-0 w-48 h-48 bg-[#FF5500]/5 rounded-full blur-3xl pointer-events-none" />
-        <div className="absolute bottom-0 right-0 w-64 h-64 bg-[#FF5500]/5 rounded-full blur-3xl pointer-events-none" />
+        <div className="absolute top-0 left-0 w-48 h-48 bg-brand/5 rounded-full blur-3xl pointer-events-none" />
+        <div className="absolute bottom-0 right-0 w-64 h-64 bg-brand/5 rounded-full blur-3xl pointer-events-none" />
 
         {/* Section Header */}
         <div className="relative z-10 flex flex-col md:flex-row md:items-center justify-between gap-4 mb-6 pb-6 border-b border-dashed border-slate-200/50 dark:border-white/5">
           <div className="space-y-1">
             <div className="flex items-center gap-2">
-              <span className="flex h-2 w-2 rounded-full bg-[#FF5500]" />
-              <span className="text-[10px] uppercase font-mono tracking-widest text-[#FF5500] font-bold">Advanced Utility</span>
+              <span className="flex h-2 w-2 rounded-full bg-brand" />
+              <span className="text-[10px] uppercase font-mono tracking-widest text-brand font-bold">Advanced Utility</span>
             </div>
             <h3 className={`text-2xl font-black uppercase tracking-tight ${isDark ? 'text-white' : 'text-slate-900'}`}>
               High-Speed Image Optimizer & Resizer
@@ -412,10 +412,10 @@ export default function PhotoResizer({ currentTheme }: PhotoResizerProps) {
                 onClick={triggerFileInput}
                 className={`w-full aspect-video md:h-80 border-2 border-dashed rounded-2xl flex flex-col items-center justify-center p-6 text-center cursor-pointer transition-all ${
                   dragActive
-                    ? 'border-[#FF5500] bg-[#FF5500]/5 scale-[0.99] shadow-inner'
+                    ? 'border-brand bg-brand/5 scale-[0.99] shadow-inner'
                     : isDark 
-                      ? 'border-white/10 hover:border-[#FF5500]/40 bg-white/2 hover:bg-[#FF5500]/2' 
-                      : 'border-slate-200 hover:border-[#FF5500]/40 bg-white hover:bg-slate-50 shadow-sm'
+                      ? 'border-white/10 hover:border-brand/40 bg-white/2 hover:bg-brand/2' 
+                      : 'border-slate-200 hover:border-brand/40 bg-white hover:bg-slate-50 shadow-sm'
                 }`}
               >
                 <input
@@ -430,7 +430,7 @@ export default function PhotoResizer({ currentTheme }: PhotoResizerProps) {
                   <div className={`mx-auto w-16 h-16 rounded-full flex items-center justify-center ${
                     isDark ? 'bg-zinc-900 text-slate-300 border border-white/5' : 'bg-slate-100 text-slate-600 border border-slate-200'
                   }`}>
-                    <UploadCloud className={`w-8 h-8 ${dragActive ? 'text-[#FF5500] animate-bounce' : ''}`} />
+                    <UploadCloud className={`w-8 h-8 ${dragActive ? 'text-brand animate-bounce' : ''}`} />
                   </div>
                   <div className="space-y-1">
                     <p className={`text-sm font-extrabold ${isDark ? 'text-white' : 'text-slate-900'}`}>
@@ -442,7 +442,7 @@ export default function PhotoResizer({ currentTheme }: PhotoResizerProps) {
                   </div>
                   <button
                     type="button"
-                    className="inline-flex bg-[#FF5500] text-white text-xs font-extrabold uppercase px-5 py-2.5 rounded-lg shadow hover:bg-[#FF4400] transition-colors"
+                    className="inline-flex bg-brand text-white text-xs font-extrabold uppercase px-5 py-2.5 rounded-lg shadow hover:bg-brand-hover transition-colors"
                   >
                     Select File From Device
                   </button>
@@ -466,7 +466,7 @@ export default function PhotoResizer({ currentTheme }: PhotoResizerProps) {
                   isDark ? 'bg-zinc-900/50 border-white/5' : 'bg-white border-slate-200 shadow-sm'
                 } space-y-3`}>
                   <h4 className={`text-xs font-extrabold uppercase tracking-wider ${isDark ? 'text-slate-200' : 'text-slate-800'} flex items-center gap-1.5`}>
-                    <FileImage size={13} className="text-[#FF5500]" /> Source Image Info
+                    <FileImage size={13} className="text-brand" /> Source Image Info
                   </h4>
                   <div className="grid grid-cols-2 gap-3 text-xs">
                     <div>
@@ -479,7 +479,7 @@ export default function PhotoResizer({ currentTheme }: PhotoResizerProps) {
                     </div>
                     <div>
                       <span className={`block text-[10px] ${isDark ? 'text-slate-500' : 'text-slate-400'} uppercase font-mono`}>Original Dimensions</span>
-                      <strong className="block text-[#FF5500] font-mono">{originalWidth} x {originalHeight} px</strong>
+                      <strong className="block text-brand font-mono">{originalWidth} x {originalHeight} px</strong>
                     </div>
                     <div>
                       <span className={`block text-[10px] ${isDark ? 'text-slate-500' : 'text-slate-400'} uppercase font-mono`}>Aspect Ratio</span>
@@ -491,16 +491,16 @@ export default function PhotoResizer({ currentTheme }: PhotoResizerProps) {
                 {/* Sizing Preset Selector */}
                 <div className="space-y-2">
                   <label className={`text-xs font-black uppercase tracking-wide ${isDark ? 'text-slate-300' : 'text-slate-700'} flex items-center gap-1.5`}>
-                    <Scaling size={13} className="text-[#FF5500]" /> Dimensions Preset
+                    <Scaling size={13} className="text-brand" /> Dimensions Preset
                   </label>
                   <div className="relative">
                     <select
                       value={selectedPreset}
                       onChange={(e) => handlePresetChange(e.target.value)}
-                      className={`w-full text-xs font-bold p-3 rounded-xl border appearance-none outline-none focus:ring-1 focus:ring-[#FF5500]/30 transition-all ${
+                      className={`w-full text-xs font-bold p-3 rounded-xl border appearance-none outline-none focus:ring-1 focus:ring-brand/30 transition-all ${
                         isDark 
-                          ? 'bg-zinc-900 border-white/5 text-white focus:border-[#FF5500]' 
-                          : 'bg-white border-slate-200 text-slate-800 focus:border-[#FF5500] shadow-sm'
+                          ? 'bg-zinc-900 border-white/5 text-white focus:border-brand' 
+                          : 'bg-white border-slate-200 text-slate-800 focus:border-brand shadow-sm'
                       }`}
                     >
                       {PRESETS.map((preset) => (
@@ -524,7 +524,7 @@ export default function PhotoResizer({ currentTheme }: PhotoResizerProps) {
                 } space-y-4`}>
                   <div className="flex items-center justify-between">
                     <h4 className={`text-xs font-extrabold uppercase tracking-wider ${isDark ? 'text-slate-200' : 'text-slate-800'} flex items-center gap-1.5`}>
-                      <Settings size={13} className="text-[#FF5500]" /> Target Dimensions
+                      <Settings size={13} className="text-brand" /> Target Dimensions
                     </h4>
                     
                     {/* Aspect Ratio Lock Button */}
@@ -539,7 +539,7 @@ export default function PhotoResizer({ currentTheme }: PhotoResizerProps) {
                       }}
                       className={`px-2.5 py-1 text-[10px] font-bold uppercase rounded-lg border flex items-center gap-1 transition-all cursor-pointer ${
                         aspectRatioLocked
-                          ? 'bg-[#FF5500]/10 border-[#FF5500]/25 text-[#FF5500]'
+                          ? 'bg-brand/10 border-brand/25 text-brand'
                           : 'bg-transparent border-slate-200 dark:border-white/10 text-slate-500'
                       }`}
                     >
@@ -557,7 +557,7 @@ export default function PhotoResizer({ currentTheme }: PhotoResizerProps) {
                         onChange={(e) => handleWidthChange(parseInt(e.target.value))}
                         min="1"
                         max="8000"
-                        className={`w-full text-xs font-mono font-bold p-2.5 rounded-lg border outline-none focus:border-[#FF5500] focus:ring-1 focus:ring-[#FF5500]/20 transition-all ${
+                        className={`w-full text-xs font-mono font-bold p-2.5 rounded-lg border outline-none focus:border-brand focus:ring-1 focus:ring-brand/20 transition-all ${
                           isDark ? 'bg-zinc-950 border-white/5 text-white' : 'bg-slate-50 border-slate-200 text-slate-800'
                         }`}
                       />
@@ -570,7 +570,7 @@ export default function PhotoResizer({ currentTheme }: PhotoResizerProps) {
                         onChange={(e) => handleHeightChange(parseInt(e.target.value))}
                         min="1"
                         max="8000"
-                        className={`w-full text-xs font-mono font-bold p-2.5 rounded-lg border outline-none focus:border-[#FF5500] focus:ring-1 focus:ring-[#FF5500]/20 transition-all ${
+                        className={`w-full text-xs font-mono font-bold p-2.5 rounded-lg border outline-none focus:border-brand focus:ring-1 focus:ring-brand/20 transition-all ${
                           isDark ? 'bg-zinc-950 border-white/5 text-white' : 'bg-slate-50 border-slate-200 text-slate-800'
                         }`}
                       />
@@ -583,7 +583,7 @@ export default function PhotoResizer({ currentTheme }: PhotoResizerProps) {
                   isDark ? 'bg-zinc-900/50 border-white/5' : 'bg-white border-slate-200 shadow-sm'
                 } space-y-4`}>
                   <h4 className={`text-xs font-extrabold uppercase tracking-wider ${isDark ? 'text-slate-200' : 'text-slate-800'} flex items-center gap-1.5`}>
-                    <Sliders size={13} className="text-[#FF5500]" /> Format & Quality Controls
+                    <Sliders size={13} className="text-brand" /> Format & Quality Controls
                   </h4>
 
                   {/* Format Selector */}
@@ -601,7 +601,7 @@ export default function PhotoResizer({ currentTheme }: PhotoResizerProps) {
                           onClick={() => setExportFormat(fmt.id)}
                           className={`py-2 text-[10px] font-extrabold uppercase rounded-lg border transition-all cursor-pointer ${
                             exportFormat === fmt.id
-                              ? 'bg-[#FF5500] border-[#FF5500] text-white shadow-md'
+                              ? 'bg-brand border-brand text-white shadow-md'
                               : isDark
                                 ? 'bg-zinc-950 border-white/5 text-slate-400 hover:text-white'
                                 : 'bg-slate-50 border-slate-200 text-slate-600 hover:bg-slate-100'
@@ -617,7 +617,7 @@ export default function PhotoResizer({ currentTheme }: PhotoResizerProps) {
                   <div className="space-y-2">
                     <div className="flex justify-between items-center text-[10px]">
                       <span className={`uppercase font-mono ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>Compression Quality</span>
-                      <span className="font-extrabold text-[#FF5500] font-mono bg-[#FF5500]/10 px-2 py-0.5 rounded-md">
+                      <span className="font-extrabold text-brand font-mono bg-brand/10 px-2 py-0.5 rounded-md">
                         {exportFormat === 'image/png' ? 'N/A' : `${quality}%`}
                       </span>
                     </div>
@@ -629,7 +629,7 @@ export default function PhotoResizer({ currentTheme }: PhotoResizerProps) {
                       value={quality}
                       disabled={exportFormat === 'image/png'}
                       onChange={(e) => setQuality(parseInt(e.target.value))}
-                      className="w-full accent-[#FF5500] h-1.5 rounded-lg bg-slate-200 dark:bg-zinc-850 cursor-pointer disabled:opacity-30 disabled:cursor-not-allowed"
+                      className="w-full accent-brand h-1.5 rounded-lg bg-slate-200 dark:bg-zinc-850 cursor-pointer disabled:opacity-30 disabled:cursor-not-allowed"
                     />
 
                     <div className="flex justify-between items-center">
@@ -646,12 +646,12 @@ export default function PhotoResizer({ currentTheme }: PhotoResizerProps) {
                 
                 {/* Real-time Compression Metrics Banner */}
                 <div className={`p-4 rounded-2xl border ${
-                  isDark ? 'bg-[#FF5500]/5 border-[#FF5500]/20' : 'bg-orange-50/50 border-orange-200 shadow-sm'
+                  isDark ? 'bg-brand/5 border-brand/20' : 'bg-orange-50/50 border-orange-200 shadow-sm'
                 } flex items-center justify-between gap-4 relative overflow-hidden`}>
                   <div className="space-y-1 relative z-10">
                     <div className="flex items-center gap-1.5">
-                      <TrendingDown className="w-4 h-4 text-[#FF5500]" />
-                      <span className="text-[10px] uppercase font-mono tracking-wider font-extrabold text-[#FF5500]">
+                      <TrendingDown className="w-4 h-4 text-brand" />
+                      <span className="text-[10px] uppercase font-mono tracking-wider font-extrabold text-brand">
                         Optimization Metrics
                       </span>
                     </div>
@@ -666,7 +666,7 @@ export default function PhotoResizer({ currentTheme }: PhotoResizerProps) {
                   </div>
 
                   {sizeReductionPercent > 0 && (
-                    <div className="bg-[#FF5500] text-white px-3 py-2 rounded-xl text-center shadow-lg relative z-10">
+                    <div className="bg-brand text-white px-3 py-2 rounded-xl text-center shadow-lg relative z-10">
                       <span className="block text-[8px] font-bold uppercase tracking-wider opacity-90">Shrunk by</span>
                       <span className="text-sm font-black font-mono">
                         {sizeReductionPercent.toFixed(1)}%
@@ -675,7 +675,7 @@ export default function PhotoResizer({ currentTheme }: PhotoResizerProps) {
                   )}
 
                   {/* Backdrop accent icon */}
-                  <Sparkles className="absolute right-[-10px] bottom-[-10px] w-24 h-24 text-[#FF5500]/5 pointer-events-none" />
+                  <Sparkles className="absolute right-[-10px] bottom-[-10px] w-24 h-24 text-brand/5 pointer-events-none" />
                 </div>
 
                 {/* Tab select before/after vs output preview */}
@@ -686,7 +686,7 @@ export default function PhotoResizer({ currentTheme }: PhotoResizerProps) {
                         onClick={() => setActivePreviewTab('before_after')}
                         className={`px-3 py-1.5 text-xs uppercase font-extrabold rounded-lg transition-colors cursor-pointer ${
                           activePreviewTab === 'before_after'
-                            ? 'bg-[#FF5500]/10 text-[#FF5500]'
+                            ? 'bg-brand/10 text-brand'
                             : isDark ? 'text-slate-400 hover:text-white' : 'text-slate-600 hover:text-slate-900'
                         }`}
                       >
@@ -696,7 +696,7 @@ export default function PhotoResizer({ currentTheme }: PhotoResizerProps) {
                         onClick={() => setActivePreviewTab('optimized')}
                         className={`px-3 py-1.5 text-xs uppercase font-extrabold rounded-lg transition-colors cursor-pointer ${
                           activePreviewTab === 'optimized'
-                            ? 'bg-[#FF5500]/10 text-[#FF5500]'
+                            ? 'bg-brand/10 text-brand'
                             : isDark ? 'text-slate-400 hover:text-white' : 'text-slate-600 hover:text-slate-900'
                         }`}
                       >
@@ -706,7 +706,7 @@ export default function PhotoResizer({ currentTheme }: PhotoResizerProps) {
 
                     <div className="flex items-center gap-1.5">
                       {isProcessing && (
-                        <div className="flex items-center gap-1 text-[10px] text-[#FF5500] font-bold font-mono">
+                        <div className="flex items-center gap-1 text-[10px] text-brand font-bold font-mono">
                           <RefreshCw size={11} className="animate-spin" />
                           <span>Processing...</span>
                         </div>
@@ -746,7 +746,7 @@ export default function PhotoResizer({ currentTheme }: PhotoResizerProps) {
                         </div>
 
                         {/* After Frame */}
-                        <div className="relative h-full rounded-xl overflow-hidden flex flex-col justify-between border border-dashed border-[#FF5500]/20 p-2 bg-[#FF5500]/2">
+                        <div className="relative h-full rounded-xl overflow-hidden flex flex-col justify-between border border-dashed border-brand/20 p-2 bg-brand/2">
                           <div className="w-full flex-1 min-h-0 flex items-center justify-center relative">
                             {optimizedImage && (
                               <img
@@ -758,11 +758,11 @@ export default function PhotoResizer({ currentTheme }: PhotoResizerProps) {
                             )}
                           </div>
                           <div className="pt-2 text-center">
-                            <span className="inline-block px-2 py-0.5 text-[8px] font-extrabold bg-[#FF5500]/20 text-[#FF5500] rounded-md mb-1">COMPRESSED FILE</span>
+                            <span className="inline-block px-2 py-0.5 text-[8px] font-extrabold bg-brand/20 text-brand rounded-md mb-1">COMPRESSED FILE</span>
                             <p className={`text-[10px] font-extrabold ${isDark ? 'text-slate-300' : 'text-slate-800'}`}>
                               {optimizedWidth} x {optimizedHeight} px
                             </p>
-                            <p className={`text-[9px] text-[#FF5500] font-mono font-black`}>
+                            <p className={`text-[9px] text-brand font-mono font-black`}>
                               {formatFileSize(optimizedSize)}
                             </p>
                           </div>
@@ -784,7 +784,7 @@ export default function PhotoResizer({ currentTheme }: PhotoResizerProps) {
 
                         {/* Image overlay display format info pill */}
                         <div className="absolute top-2 left-2 bg-black/60 backdrop-blur border border-white/10 px-2 py-1 rounded-lg text-[9px] font-bold text-white flex items-center gap-1.5">
-                          <ImageIcon size={10} className="text-[#FF5500]" />
+                          <ImageIcon size={10} className="text-brand" />
                           <span>{exportFormat.replace('image/', '').toUpperCase()} • {optimizedWidth}x{optimizedHeight}</span>
                         </div>
                       </div>
@@ -798,7 +798,7 @@ export default function PhotoResizer({ currentTheme }: PhotoResizerProps) {
                     type="button"
                     onClick={triggerDownload}
                     disabled={isProcessing || !optimizedImage}
-                    className="flex-1 bg-[#FF5500] hover:bg-[#FF4400] disabled:bg-slate-400 text-white font-extrabold uppercase text-xs tracking-wider py-4 rounded-xl shadow-lg hover:shadow-orange-500/20 active:scale-95 transition-all cursor-pointer flex items-center justify-center gap-2"
+                    className="flex-1 bg-brand hover:bg-brand-hover disabled:bg-slate-400 text-white font-extrabold uppercase text-xs tracking-wider py-4 rounded-xl shadow-lg hover:shadow-orange-500/20 active:scale-95 transition-all cursor-pointer flex items-center justify-center gap-2"
                   >
                     <Download size={14} /> Download Optimized Image
                   </button>

@@ -1,7 +1,7 @@
 import React, { useState, useRef, useEffect } from 'react';
 import {
   Lock,
-  Shield,
+  ShieldAlert,
   Eye,
   EyeOff,
   ArrowLeft,
@@ -9,10 +9,12 @@ import {
   AlertCircle,
   Loader2,
   RefreshCw,
-  X
+  X,
+  ShieldCheck
 } from 'lucide-react';
 import { INVALID_PASSWORD_TEXT, sanitizePasswordInput } from './vaultTypes';
 import { extractVaultErrorMessage } from './vaultApi';
+import { getVaultPalette } from './vaultTheme';
 
 interface VaultAuthGateProps {
   mode: 'vault' | 'private';
@@ -21,13 +23,14 @@ interface VaultAuthGateProps {
   ownerGoogleResetAvailable?: boolean;
   externalError?: string | null;
   externalNeedsReload?: boolean;
-  onUnlock: (password: string) => Promise<{ ok: boolean; error?: string; needsPageReload?: boolean }>;
+  onUnlock: (password: string) => Promise<{ ok: boolean; error?: string; needsPageReload?: boolean; retryAfterSec?: number }>;
   onSetupPassword?: (password: string) => Promise<{ ok: boolean; error?: string; needsPageReload?: boolean }>;
   onAdminResetPassword?: (adminKey: string, newPassword: string) => Promise<{ ok: boolean; error?: string; needsPageReload?: boolean }>;
   onOwnerGoogleReset?: (newPassword: string) => Promise<{ ok: boolean; error?: string; needsPageReload?: boolean }>;
   onBack?: () => void;
   onClose?: () => void;
   embedded?: boolean;
+  currentTheme?: string;
 }
 
 export const VaultAuthGate: React.FC<VaultAuthGateProps> = ({
@@ -43,7 +46,8 @@ export const VaultAuthGate: React.FC<VaultAuthGateProps> = ({
   onOwnerGoogleReset,
   onBack,
   onClose,
-  embedded = false
+  embedded = false,
+  currentTheme = 'normal'
 }) => {
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
@@ -53,8 +57,8 @@ export const VaultAuthGate: React.FC<VaultAuthGateProps> = ({
     externalError ? extractVaultErrorMessage(externalError, '') || null : null
   );
   const [needsReload, setNeedsReload] = useState<boolean>(externalNeedsReload);
+  const [lockoutSec, setLockoutSec] = useState<number>(0);
 
-  // Reset mode state (supports Owner Google Verification & Admin Key)
   const [showResetMode, setShowResetMode] = useState(false);
   const [resetMethod, setResetMethod] = useState<'google' | 'adminKey'>(
     ownerGoogleResetAvailable && onOwnerGoogleReset ? 'google' : 'adminKey'
@@ -65,39 +69,38 @@ export const VaultAuthGate: React.FC<VaultAuthGateProps> = ({
   const [showResetPw, setShowResetPw] = useState(false);
 
   const inputRef = useRef<HTMLInputElement | null>(null);
+  const isSecret = mode === 'private';
+  const p = getVaultPalette(currentTheme, isSecret);
 
   useEffect(() => {
-    if (externalError) {
-      setError(extractVaultErrorMessage(externalError, 'An error occurred. Please try again.'));
-    }
+    if (externalError) setError(extractVaultErrorMessage(externalError, 'Unable to verify credentials.'));
   }, [externalError]);
 
   useEffect(() => {
-    if (externalNeedsReload) {
-      setNeedsReload(true);
-    }
+    if (externalNeedsReload) setNeedsReload(true);
   }, [externalNeedsReload]);
 
   useEffect(() => {
-    const timer = setTimeout(() => {
-      inputRef.current?.focus();
-    }, 60);
+    if (lockoutSec <= 0) return;
+    const timer = setInterval(() => {
+      setLockoutSec((prev) => Math.max(0, prev - 1));
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [lockoutSec]);
+
+  useEffect(() => {
+    const timer = setTimeout(() => inputRef.current?.focus(), 70);
     return () => clearTimeout(timer);
   }, [mode, showResetMode, initialized]);
 
-  const isPrivate = mode === 'private';
-  const accentText = isPrivate ? 'text-rose-400' : 'text-[#FF5500]';
-  const accentBg = isPrivate ? 'bg-rose-600 hover:bg-rose-500' : 'bg-[#FF5500] hover:bg-[#e84d00]';
-  const accentRing = isPrivate ? 'focus:border-rose-500' : 'focus:border-[#FF5500]';
-
   const handleUnlockSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    // Always prefer live DOM value over React state so mobile IME composition and password-manager autofill never truncate input
+    if (lockoutSec > 0) return;
     const domValue = inputRef.current?.value;
     const raw = typeof domValue === 'string' && domValue.length > 0 ? domValue : password;
     const cleaned = sanitizePasswordInput(raw);
     if (!cleaned) {
-      setError(isPrivate ? 'Please enter the Private Folder password.' : 'Please enter your Vault password.');
+      setError(isSecret ? 'Enter your Secret Vault password.' : 'Enter your Vault password.');
       setNeedsReload(false);
       return;
     }
@@ -108,11 +111,12 @@ export const VaultAuthGate: React.FC<VaultAuthGateProps> = ({
     try {
       const result = await onUnlock(cleaned);
       if (!result.ok) {
+        if (result.retryAfterSec && result.retryAfterSec > 0) setLockoutSec(result.retryAfterSec);
         setError(extractVaultErrorMessage(result.error, INVALID_PASSWORD_TEXT));
         setNeedsReload(Boolean(result.needsPageReload));
       } else {
         setPassword('');
-        setNeedsReload(false);
+        setLockoutSec(0);
       }
     } finally {
       setIsSubmitting(false);
@@ -134,10 +138,8 @@ export const VaultAuthGate: React.FC<VaultAuthGateProps> = ({
       setError('Passwords do not match.');
       return;
     }
-
     setIsSubmitting(true);
     setError(null);
-    setNeedsReload(false);
     try {
       const result = await onSetupPassword(cleaned);
       if (!result.ok) {
@@ -156,7 +158,6 @@ export const VaultAuthGate: React.FC<VaultAuthGateProps> = ({
     e.preventDefault();
     const cleanedNew = sanitizePasswordInput(resetNewPw);
     const cleanedConfirm = sanitizePasswordInput(resetConfirmPw);
-
     if (cleanedNew.length < 8) {
       setError('New password must be at least 8 characters long.');
       return;
@@ -169,11 +170,10 @@ export const VaultAuthGate: React.FC<VaultAuthGateProps> = ({
     if (resetMethod === 'google' && onOwnerGoogleReset) {
       setIsSubmitting(true);
       setError(null);
-      setNeedsReload(false);
       try {
         const result = await onOwnerGoogleReset(cleanedNew);
         if (!result.ok) {
-          setError(extractVaultErrorMessage(result.error, 'Could not verify owner Google account.'));
+          setError(extractVaultErrorMessage(result.error, 'Owner verification failed.'));
           setNeedsReload(Boolean(result.needsPageReload));
         } else {
           setResetNewPw('');
@@ -187,21 +187,17 @@ export const VaultAuthGate: React.FC<VaultAuthGateProps> = ({
     }
 
     if (!onAdminResetPassword) return;
-    const domAdminKey = inputRef.current?.value;
-    const rawKey = typeof domAdminKey === 'string' && domAdminKey.length > 0 ? domAdminKey : adminKey;
-    const cleanedKey = sanitizePasswordInput(rawKey);
+    const cleanedKey = sanitizePasswordInput(inputRef.current?.value || adminKey);
     if (!cleanedKey) {
-      setError('Please enter your Admin Key.');
+      setError('Enter your server Admin Key.');
       return;
     }
-
     setIsSubmitting(true);
     setError(null);
-    setNeedsReload(false);
     try {
       const result = await onAdminResetPassword(cleanedKey, cleanedNew);
       if (!result.ok) {
-        setError(extractVaultErrorMessage(result.error, 'Could not reset password. Please check your Admin Key.'));
+        setError(extractVaultErrorMessage(result.error, 'Could not reset password. Verify your Admin Key.'));
         setNeedsReload(Boolean(result.needsPageReload));
       } else {
         setAdminKey('');
@@ -215,40 +211,33 @@ export const VaultAuthGate: React.FC<VaultAuthGateProps> = ({
   };
 
   const card = (
-    <div className="w-full max-w-md bg-[#0f111a] border border-white/10 rounded-xl p-6 sm:p-7 shadow-2xl">
-      <div className="flex items-start justify-between gap-3 mb-6">
-        <div className="flex items-center gap-3">
-          <div
-            className={`w-10 h-10 rounded-lg border flex items-center justify-center shrink-0 ${
-              isPrivate
-                ? 'bg-rose-500/10 border-rose-500/25 text-rose-400'
-                : 'bg-[#FF5500]/10 border-[#FF5500]/25 text-[#FF5500]'
-            }`}
-          >
-            {isPrivate ? <Shield size={18} /> : <Lock size={18} />}
+    <div
+      className={`relative w-full max-w-[440px] rounded-2xl border backdrop-blur-xl shadow-2xl p-6 sm:p-8 motion-safe:animate-[fadeIn_0.22s_ease-out] ${p.panel} ${p.monoFont}`}
+    >
+      {/* Header */}
+      <div className="flex items-start justify-between gap-4 mb-6">
+        <div className="flex items-center gap-3.5 min-w-0">
+          <div className={`w-11 h-11 rounded-xl border flex items-center justify-center shrink-0 ${p.accentIconBox}`}>
+            {isSecret ? <ShieldAlert size={20} /> : <Lock size={20} />}
           </div>
-          <div>
-            <h2 className="text-base font-semibold text-white tracking-tight">
+          <div className="min-w-0">
+            <h2 className={`text-lg font-semibold tracking-tight truncate ${p.heading}`}>
               {showResetMode
-                ? isPrivate
-                  ? 'Reset Private Folder Password'
-                  : 'Reset Vault Password'
+                ? isSecret ? 'Recover Secret Vault' : 'Recover Main Vault'
                 : !initialized
-                  ? isPrivate
-                    ? 'Set Private Folder Password'
-                    : 'Set Vault Password'
-                  : isPrivate
-                    ? 'Private Folder'
-                    : 'TechVanta Vault'}
+                  ? isSecret ? 'Initialize Secret Vault' : 'Initialize TechVanta Vault'
+                  : isSecret ? 'Secret Vault' : 'TechVanta Vault'}
             </h2>
-            <p className="text-xs text-slate-400 mt-0.5">
+            <p className={`text-xs mt-0.5 leading-relaxed ${p.muted}`}>
               {showResetMode
-                ? 'Verify with your server Admin Key to set a new password.'
+                ? 'Verify ownership to set a new independent password.'
                 : !initialized
-                  ? 'Create a password with at least 8 characters.'
-                  : isPrivate
-                    ? 'Independent second-layer authentication required.'
-                    : 'Enter your Vault password to unlock your workspace.'}
+                  ? isSecret
+                    ? 'Choose a unique password separate from the Main Vault.'
+                    : 'Set an encrypted access password (8+ characters).'
+                  : isSecret
+                    ? 'Isolated secondary layer · Separate credentials required.'
+                    : 'Encrypted workspace · Sign in to access files and notes.'}
             </p>
           </div>
         </div>
@@ -256,66 +245,63 @@ export const VaultAuthGate: React.FC<VaultAuthGateProps> = ({
           <button
             type="button"
             onClick={onClose}
-            aria-label="Close"
-            className="w-9 h-9 rounded-lg text-slate-400 hover:text-white hover:bg-white/5 flex items-center justify-center transition-colors cursor-pointer shrink-0"
+            aria-label="Close Vault"
+            className={`w-10 h-10 rounded-xl flex items-center justify-center transition-colors cursor-pointer shrink-0 ${p.muted} ${p.hoverBg}`}
           >
             <X size={18} />
           </button>
         )}
       </div>
 
+      {/* Error / Lockout Alert */}
       {error && (
         <div
           role="alert"
-          className="mb-4 px-3.5 py-2.5 rounded-lg bg-rose-500/10 border border-rose-500/30 text-rose-300 text-xs flex flex-col gap-2"
+          className={`mb-5 px-3.5 py-3 rounded-xl border text-xs flex flex-col gap-2 ${p.dangerBox}`}
         >
           <div className="flex items-start gap-2.5">
-            <AlertCircle size={15} className="shrink-0 mt-0.5 text-rose-400" />
-            <span className="leading-relaxed">
-              {typeof error === 'string' ? error : extractVaultErrorMessage(error, 'An error occurred. Please try again.')}
-            </span>
+            <AlertCircle size={15} className="shrink-0 mt-0.5" />
+            <div className="leading-relaxed">
+              <span>{error}</span>
+              {lockoutSec > 0 && (
+                <span className="block mt-1 font-semibold tabular-nums">
+                  Retry available in {lockoutSec}s.
+                </span>
+              )}
+            </div>
           </div>
           {needsReload && (
             <button
               type="button"
               onClick={() => window.location.reload()}
-              className="self-start inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-rose-500/20 hover:bg-rose-500/30 border border-rose-400/40 text-rose-100 text-xs font-medium transition-colors cursor-pointer"
+              className={`self-start inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium cursor-pointer ${p.secondaryBtn}`}
             >
               <RefreshCw size={13} />
-              <span>Refresh Page</span>
+              <span>Reload Page</span>
             </button>
           )}
         </div>
       )}
 
+      {/* Forms */}
       {showResetMode ? (
-        <form onSubmit={handleResetSubmit} className="space-y-3.5">
+        <form onSubmit={handleResetSubmit} className="space-y-4">
           {ownerGoogleResetAvailable && onOwnerGoogleReset && adminResetAvailable && onAdminResetPassword && (
-            <div className="grid grid-cols-2 gap-1.5 p-1 rounded-lg bg-[#090b11] border border-white/10">
+            <div className={`grid grid-cols-2 gap-1 p-1 rounded-xl border ${p.border} ${p.subtleSurface}`}>
               <button
                 type="button"
-                onClick={() => {
-                  setResetMethod('google');
-                  setError(null);
-                }}
-                className={`h-8 rounded-md text-xs font-medium transition-colors cursor-pointer ${
-                  resetMethod === 'google'
-                    ? 'bg-white/12 text-white'
-                    : 'text-slate-400 hover:text-slate-200'
+                onClick={() => { setResetMethod('google'); setError(null); }}
+                className={`h-9 rounded-lg text-xs font-medium transition-colors cursor-pointer ${
+                  resetMethod === 'google' ? p.navActive : p.navIdle
                 }`}
               >
                 Owner Google
               </button>
               <button
                 type="button"
-                onClick={() => {
-                  setResetMethod('adminKey');
-                  setError(null);
-                }}
-                className={`h-8 rounded-md text-xs font-medium transition-colors cursor-pointer ${
-                  resetMethod === 'adminKey'
-                    ? 'bg-white/12 text-white'
-                    : 'text-slate-400 hover:text-slate-200'
+                onClick={() => { setResetMethod('adminKey'); setError(null); }}
+                className={`h-9 rounded-lg text-xs font-medium transition-colors cursor-pointer ${
+                  resetMethod === 'adminKey' ? p.navActive : p.navIdle
                 }`}
               >
                 Admin Key
@@ -325,26 +311,23 @@ export const VaultAuthGate: React.FC<VaultAuthGateProps> = ({
 
           {resetMethod === 'adminKey' && (
             <div>
-              <label className="block text-xs font-medium text-slate-300 mb-1.5">Admin Key</label>
+              <label className={`block text-xs font-medium mb-1.5 ${p.text}`}>Server Admin Key</label>
               <div className="relative">
                 <input
                   ref={inputRef}
                   type={showResetPw ? 'text' : 'password'}
                   value={adminKey}
-                  onChange={(e) => {
-                    setAdminKey(e.target.value);
-                    setError(null);
-                  }}
-                  placeholder="Enter server Admin Key"
+                  onChange={(e) => { setAdminKey(e.target.value); setError(null); }}
+                  placeholder="Enter Admin Key"
                   autoComplete="off"
                   disabled={isSubmitting}
-                  className={`w-full h-11 bg-[#090b11] border border-white/15 ${accentRing} rounded-lg pl-3.5 pr-11 text-sm text-white placeholder-slate-500 outline-none transition-colors`}
+                  className={`w-full h-11 border rounded-xl pl-3.5 pr-11 text-sm outline-none transition-colors ${p.input}`}
                 />
                 <button
                   type="button"
                   onClick={() => setShowResetPw((v) => !v)}
-                  aria-label={showResetPw ? 'Hide characters' : 'Show characters'}
-                  className="absolute right-1.5 top-1/2 -translate-y-1/2 w-9 h-9 flex items-center justify-center text-slate-400 hover:text-white cursor-pointer"
+                  aria-label={showResetPw ? 'Hide secret' : 'Show secret'}
+                  className={`absolute right-1 top-1/2 -translate-y-1/2 w-10 h-10 flex items-center justify-center cursor-pointer ${p.muted}`}
                 >
                   {showResetPw ? <EyeOff size={16} /> : <Eye size={16} />}
                 </button>
@@ -353,26 +336,23 @@ export const VaultAuthGate: React.FC<VaultAuthGateProps> = ({
           )}
 
           <div>
-            <label className="block text-xs font-medium text-slate-300 mb-1.5">New Password</label>
+            <label className={`block text-xs font-medium mb-1.5 ${p.text}`}>New Password</label>
             <div className="relative">
               <input
                 ref={resetMethod === 'google' ? inputRef : undefined}
                 type={showResetPw ? 'text' : 'password'}
                 value={resetNewPw}
-                onChange={(e) => {
-                  setResetNewPw(e.target.value);
-                  setError(null);
-                }}
+                onChange={(e) => { setResetNewPw(e.target.value); setError(null); }}
                 placeholder="Minimum 8 characters"
                 autoComplete="new-password"
                 disabled={isSubmitting}
-                className={`w-full h-11 bg-[#090b11] border border-white/15 ${accentRing} rounded-lg pl-3.5 pr-11 text-sm text-white placeholder-slate-500 outline-none transition-colors`}
+                className={`w-full h-11 border rounded-xl pl-3.5 pr-11 text-sm outline-none transition-colors ${p.input}`}
               />
               <button
                 type="button"
                 onClick={() => setShowResetPw((v) => !v)}
-                aria-label={showResetPw ? 'Hide characters' : 'Show characters'}
-                className="absolute right-1.5 top-1/2 -translate-y-1/2 w-9 h-9 flex items-center justify-center text-slate-400 hover:text-white cursor-pointer"
+                aria-label={showResetPw ? 'Hide password' : 'Show password'}
+                className={`absolute right-1 top-1/2 -translate-y-1/2 w-10 h-10 flex items-center justify-center cursor-pointer ${p.muted}`}
               >
                 {showResetPw ? <EyeOff size={16} /> : <Eye size={16} />}
               </button>
@@ -380,72 +360,59 @@ export const VaultAuthGate: React.FC<VaultAuthGateProps> = ({
           </div>
 
           <div>
-            <label className="block text-xs font-medium text-slate-300 mb-1.5">Confirm New Password</label>
+            <label className={`block text-xs font-medium mb-1.5 ${p.text}`}>Confirm New Password</label>
             <input
               type={showResetPw ? 'text' : 'password'}
               value={resetConfirmPw}
-              onChange={(e) => {
-                setResetConfirmPw(e.target.value);
-                setError(null);
-              }}
+              onChange={(e) => { setResetConfirmPw(e.target.value); setError(null); }}
               placeholder="Re-enter new password"
               autoComplete="new-password"
               disabled={isSubmitting}
-              className={`w-full h-11 bg-[#090b11] border border-white/15 ${accentRing} rounded-lg px-3.5 text-sm text-white placeholder-slate-500 outline-none transition-colors`}
+              className={`w-full h-11 border rounded-xl px-3.5 text-sm outline-none transition-colors ${p.input}`}
             />
           </div>
 
           <div className="flex items-center gap-2.5 pt-1">
             <button
               type="button"
-              onClick={() => {
-                setShowResetMode(false);
-                setError(null);
-              }}
+              onClick={() => { setShowResetMode(false); setError(null); }}
               disabled={isSubmitting}
-              className="h-11 px-4 rounded-lg border border-white/10 bg-white/5 hover:bg-white/10 text-sm font-medium text-slate-200 transition-colors cursor-pointer"
+              className={`h-11 px-4 rounded-xl text-sm font-medium transition-colors cursor-pointer ${p.secondaryBtn}`}
             >
               Back
             </button>
             <button
               type="submit"
               disabled={isSubmitting}
-              className={`flex-1 h-11 rounded-lg ${accentBg} text-white text-sm font-semibold flex items-center justify-center gap-2 transition-colors cursor-pointer disabled:opacity-50`}
+              className={`flex-1 h-11 rounded-xl text-sm font-semibold flex items-center justify-center gap-2 transition-all cursor-pointer disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 ${p.primaryBtn}`}
             >
               {isSubmitting ? <Loader2 size={16} className="animate-spin" /> : <KeyRound size={16} />}
               <span>
-                {isSubmitting
-                  ? 'Verifying...'
-                  : resetMethod === 'google'
-                    ? 'Verify with Google & Reset'
-                    : 'Reset & Unlock'}
+                {isSubmitting ? 'Verifying...' : resetMethod === 'google' ? 'Verify & Reset' : 'Reset & Unlock'}
               </span>
             </button>
           </div>
         </form>
       ) : !initialized ? (
-        <form onSubmit={handleSetupSubmit} className="space-y-3.5">
+        <form onSubmit={handleSetupSubmit} className="space-y-4">
           <div>
-            <label className="block text-xs font-medium text-slate-300 mb-1.5">Create Password</label>
+            <label className={`block text-xs font-medium mb-1.5 ${p.text}`}>Create Access Password</label>
             <div className="relative">
               <input
                 ref={inputRef}
                 type={showPassword ? 'text' : 'password'}
                 value={password}
-                onChange={(e) => {
-                  setPassword(e.target.value);
-                  setError(null);
-                }}
+                onChange={(e) => { setPassword(e.target.value); setError(null); }}
                 placeholder="At least 8 characters"
                 autoComplete="new-password"
                 disabled={isSubmitting}
-                className={`w-full h-11 bg-[#090b11] border border-white/15 ${accentRing} rounded-lg pl-3.5 pr-11 text-sm text-white placeholder-slate-500 outline-none transition-colors`}
+                className={`w-full h-11 border rounded-xl pl-3.5 pr-11 text-sm outline-none transition-colors ${p.input}`}
               />
               <button
                 type="button"
                 onClick={() => setShowPassword((v) => !v)}
                 aria-label={showPassword ? 'Hide password' : 'Show password'}
-                className="absolute right-1.5 top-1/2 -translate-y-1/2 w-9 h-9 flex items-center justify-center text-slate-400 hover:text-white cursor-pointer"
+                className={`absolute right-1 top-1/2 -translate-y-1/2 w-10 h-10 flex items-center justify-center cursor-pointer ${p.muted}`}
               >
                 {showPassword ? <EyeOff size={16} /> : <Eye size={16} />}
               </button>
@@ -453,87 +420,80 @@ export const VaultAuthGate: React.FC<VaultAuthGateProps> = ({
           </div>
 
           <div>
-            <label className="block text-xs font-medium text-slate-300 mb-1.5">Confirm Password</label>
+            <label className={`block text-xs font-medium mb-1.5 ${p.text}`}>Confirm Password</label>
             <input
               type={showPassword ? 'text' : 'password'}
               value={confirmPassword}
-              onChange={(e) => {
-                setConfirmPassword(e.target.value);
-                setError(null);
-              }}
+              onChange={(e) => { setConfirmPassword(e.target.value); setError(null); }}
               placeholder="Re-enter password"
               autoComplete="new-password"
               disabled={isSubmitting}
-              className={`w-full h-11 bg-[#090b11] border border-white/15 ${accentRing} rounded-lg px-3.5 text-sm text-white placeholder-slate-500 outline-none transition-colors`}
+              className={`w-full h-11 border rounded-xl px-3.5 text-sm outline-none transition-colors ${p.input}`}
             />
           </div>
 
           <button
             type="submit"
             disabled={isSubmitting}
-            className={`w-full h-11 rounded-lg ${accentBg} text-white text-sm font-semibold flex items-center justify-center gap-2 transition-colors cursor-pointer disabled:opacity-50`}
+            className={`w-full h-11 rounded-xl text-sm font-semibold flex items-center justify-center gap-2 transition-all cursor-pointer disabled:opacity-50 ${p.primaryBtn}`}
           >
-            {isSubmitting ? <Loader2 size={16} className="animate-spin" /> : <Lock size={16} />}
+            {isSubmitting ? <Loader2 size={16} className="animate-spin" /> : <ShieldCheck size={16} />}
             <span>{isSubmitting ? 'Saving...' : 'Save Password & Unlock'}</span>
           </button>
         </form>
       ) : (
         <form onSubmit={handleUnlockSubmit} className="space-y-4">
           <div>
-            <label className="block text-xs font-medium text-slate-300 mb-1.5">
-              {isPrivate ? 'Private Folder Password' : 'Vault Password'}
+            <label className={`block text-xs font-medium mb-1.5 ${p.text}`}>
+              {isSecret ? 'Secret Vault Password' : 'Vault Password'}
             </label>
             <div className="relative">
               <input
                 ref={inputRef}
-                name={isPrivate ? 'private-folder-password' : 'vault-password'}
+                name={isSecret ? 'secret-vault-password' : 'vault-password'}
                 type={showPassword ? 'text' : 'password'}
                 value={password}
-                onChange={(e) => {
-                  setPassword(e.target.value);
-                  setError(null);
-                  setNeedsReload(false);
-                }}
+                onChange={(e) => { setPassword(e.target.value); setError(null); setNeedsReload(false); }}
                 onInput={(e) => {
                   const val = e.currentTarget.value;
-                  if (val !== password) {
-                    setPassword(val);
-                  }
+                  if (val !== password) setPassword(val);
                   setError(null);
                   setNeedsReload(false);
                 }}
-                placeholder={isPrivate ? 'Enter Private Folder password' : 'Enter Vault password'}
+                placeholder={isSecret ? 'Enter Secret Vault password' : 'Enter Main Vault password'}
                 autoComplete="current-password"
                 autoCapitalize="none"
                 autoCorrect="off"
                 spellCheck={false}
                 enterKeyHint="go"
-                disabled={isSubmitting}
-                className={`w-full h-11 bg-[#090b11] border border-white/15 ${accentRing} rounded-lg pl-3.5 pr-11 text-sm text-white placeholder-slate-500 outline-none transition-colors`}
+                disabled={isSubmitting || lockoutSec > 0}
+                className={`w-full h-12 border rounded-xl pl-3.5 pr-12 text-sm outline-none transition-colors disabled:opacity-50 ${p.input}`}
               />
               <button
                 type="button"
                 onClick={() => setShowPassword((v) => !v)}
                 aria-label={showPassword ? 'Hide password' : 'Show password'}
-                className="absolute right-1.5 top-1/2 -translate-y-1/2 w-9 h-9 flex items-center justify-center text-slate-400 hover:text-white cursor-pointer"
+                className={`absolute right-1 top-1/2 -translate-y-1/2 w-10 h-10 flex items-center justify-center cursor-pointer ${p.muted}`}
               >
-                {showPassword ? <EyeOff size={16} /> : <Eye size={16} />}
+                {showPassword ? <EyeOff size={17} /> : <Eye size={17} />}
               </button>
             </div>
           </div>
 
           <button
             type="submit"
-            disabled={isSubmitting}
-            className={`w-full h-11 rounded-lg ${accentBg} text-white text-sm font-semibold flex items-center justify-center gap-2 transition-colors cursor-pointer disabled:opacity-50`}
+            disabled={isSubmitting || lockoutSec > 0}
+            className={`w-full h-12 rounded-xl text-sm font-semibold flex items-center justify-center gap-2 transition-all active:scale-[0.99] cursor-pointer disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 ${p.primaryBtn}`}
           >
-            {isSubmitting ? <Loader2 size={16} className="animate-spin" /> : <Lock size={16} />}
+            {isSubmitting ? <Loader2 size={16} className="animate-spin" /> : isSecret ? <ShieldAlert size={16} /> : <Lock size={16} />}
             <span>
               {isSubmitting
-                ? 'Verifying...'
-                : isPrivate
-                  ? 'Unlock Private Folder'
-                  : 'Unlock Vault'}
+                ? 'Verifying credentials...'
+                : lockoutSec > 0
+                  ? `Paused (${lockoutSec}s)`
+                  : isSecret
+                    ? 'Unlock Secret Vault'
+                    : 'Unlock Vault'}
             </span>
           </button>
 
@@ -549,36 +509,44 @@ export const VaultAuthGate: React.FC<VaultAuthGateProps> = ({
                   setResetNewPw('');
                   setResetConfirmPw('');
                 }}
-                className={`text-xs text-slate-400 hover:${accentText} underline underline-offset-4 transition-colors cursor-pointer`}
+                className={`text-xs transition-colors cursor-pointer underline underline-offset-4 ${p.muted} hover:opacity-80`}
               >
-                Forgot password? Reset Password
+                Forgot password? Recover access
               </button>
             </div>
           )}
         </form>
       )}
 
+      {/* Security footnote */}
+      <div className={`mt-6 pt-4 border-t flex items-center justify-between text-[11px] ${p.border} ${p.subtle}`}>
+        <span>AES-256 encrypted storage</span>
+        <span>Auto-lock protected</span>
+      </div>
+
       {onBack && !embedded && (
-        <div className="mt-5 pt-4 border-t border-white/10">
-          <button
-            type="button"
-            onClick={onBack}
-            className="w-full h-10 rounded-lg text-xs font-medium text-slate-400 hover:text-white hover:bg-white/5 flex items-center justify-center gap-2 transition-colors cursor-pointer"
-          >
-            <ArrowLeft size={14} />
-            <span>{isPrivate ? 'Back to Main Vault' : 'Return to TechVanta'}</span>
-          </button>
-        </div>
+        <button
+          type="button"
+          onClick={onBack}
+          className={`mt-3 w-full h-10 rounded-xl text-xs font-medium flex items-center justify-center gap-2 transition-colors cursor-pointer ${p.muted} ${p.hoverBg}`}
+        >
+          <ArrowLeft size={14} />
+          <span>{isSecret ? 'Return to Main Vault' : 'Return to TechVanta'}</span>
+        </button>
       )}
     </div>
   );
 
   if (embedded) {
-    return <div className="py-6 flex items-center justify-center">{card}</div>;
+    return (
+      <div className={`w-full min-h-[60vh] py-10 px-4 flex items-center justify-center ${p.authBackdrop}`}>
+        {card}
+      </div>
+    );
   }
 
   return (
-    <div className="min-h-full w-full flex items-center justify-center p-4 sm:p-6 bg-[#080a0f]">
+    <div className={`min-h-[85vh] w-full flex items-center justify-center p-4 sm:p-6 ${p.authBackdrop}`}>
       {card}
     </div>
   );

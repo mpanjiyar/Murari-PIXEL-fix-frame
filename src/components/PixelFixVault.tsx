@@ -1,955 +1,761 @@
 import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import {
   Lock,
-  Unlock,
-  Shield,
-  Folder,
+  ShieldAlert,
+  ShieldCheck,
+  FolderOpen,
   FolderPlus,
+  FolderArchive,
   FileText,
+  FileImage,
+  FileSpreadsheet,
+  FileArchive,
   File as FileIcon,
-  Image as ImageIcon,
-  Archive,
-  Search,
-  Plus,
   Upload,
-  Download,
-  Edit3,
+  Plus,
+  Search,
+  LayoutGrid,
+  List,
   Trash2,
-  FolderInput,
+  RotateCcw,
+  Download,
   Eye,
-  Clock,
-  RefreshCw,
+  Pencil,
+  MoreVertical,
   ArrowLeft,
   Menu,
   X,
-  LayoutGrid,
-  List,
-  Link as LinkIcon,
-  ExternalLink,
+  RefreshCw,
+  LogOut,
   KeyRound,
-  AlertCircle,
-  Check,
+  LayoutDashboard,
+  Link2,
+  ChevronRight,
+  ChevronDown,
+  Wifi,
   WifiOff,
-  Pencil
+  Loader2,
+  Clock,
+  CheckCircle2,
+  AlertCircle,
+  ArrowUpDown,
+  ExternalLink
 } from 'lucide-react';
 import {
   VaultItem,
   VaultFolder,
   VaultLink,
+  VaultSettings,
   SyncStatus,
-  VAULT_INACTIVITY_TIMEOUT_MS,
-  PRIVATE_FOLDER_KEY,
+  SortField,
+  SortDirection,
+  QueuedOfflineOp,
+  SECRET_VAULT_KEY,
+  TRASH_VIEW_KEY,
+  DASHBOARD_VIEW_KEY,
   TECH_LINKS_KEY,
   DEFAULT_VAULT_FOLDER,
-  DEFAULT_PRIVATE_SUBFOLDER,
+  DEFAULT_SECRET_FOLDER,
   INVALID_PASSWORD_TEXT,
-  formatCountdown,
+  buildFolderBreadcrumbs,
+  buildFolderTree,
   formatBytes,
+  formatCountdown,
   formatShortDate,
-  upsertItemList,
-  isSafeExternalUrl,
-  isImageItem,
-  isPdfItem,
-  isTextItem,
   getItemTypeLabel,
+  isImageItem,
+  isSafeExternalUrl,
+  upsertItemList,
   createClientRequestId,
   publishVaultBroadcast,
   subscribeVaultBroadcast
 } from './vault/vaultTypes';
-import { vaultRequest, fetchVaultBlob, extractVaultErrorMessage } from './vault/vaultApi';
+import {
+  vaultRequest,
+  fetchVaultBlob,
+  extractVaultErrorMessage
+} from './vault/vaultApi';
+import { getVaultPalette } from './vault/vaultTheme';
 import { VaultAuthGate } from './vault/VaultAuthGate';
-
-// Lazy-load modals so the Vault login gate and workspace open immediately with minimal JS
-const ItemPreviewModal = React.lazy(() => import('./vault/VaultModals').then((m) => ({ default: m.ItemPreviewModal })));
-const DocumentEditorModal = React.lazy(() => import('./vault/VaultModals').then((m) => ({ default: m.DocumentEditorModal })));
-const FileUploadModal = React.lazy(() => import('./vault/VaultModals').then((m) => ({ default: m.FileUploadModal })));
-const RenameMoveModal = React.lazy(() => import('./vault/VaultModals').then((m) => ({ default: m.RenameMoveModal })));
-const FolderFormModal = React.lazy(() => import('./vault/VaultModals').then((m) => ({ default: m.FolderFormModal })));
-const PasswordSettingsModal = React.lazy(() => import('./vault/VaultModals').then((m) => ({ default: m.PasswordSettingsModal })));
-const ConfirmDeleteModal = React.lazy(() => import('./vault/VaultModals').then((m) => ({ default: m.ConfirmDeleteModal })));
-
-export type { VaultItem, VaultFolder, VaultLink };
+import {
+  ItemPreviewModal,
+  DocumentEditorModal,
+  FileUploadModal,
+  RenameMoveModal,
+  FolderFormModal,
+  PasswordSettingsModal,
+  ConfirmActionModal
+} from './vault/VaultModals';
+import { VaultDashboardPanel } from './vault/VaultDashboardPanel';
 
 export interface PixelFixVaultProps {
   isOpen: boolean;
   onClose: () => void;
-  currentTheme?: 'normal' | 'mono' | 'light' | string;
+  currentTheme?: string;
   isFullScreenPage?: boolean;
   onBackToWebsite?: () => void;
   onSessionTimeout?: () => void;
   isEmbeddedTab?: boolean;
 }
 
-type TypeFilter = 'all' | 'text' | 'files' | 'images' | 'pdf';
+interface ToastMessage {
+  id: number;
+  type: 'success' | 'error' | 'info';
+  message: string;
+}
+
+type ConfirmState = {
+  title: string;
+  message: string;
+  confirmLabel: string;
+  tone: 'danger' | 'warning' | 'primary';
+  action: () => Promise<void>;
+};
+
+const PAGE_SIZE = 24;
+
+function getFileIcon(item: VaultItem, isSecret: boolean, isMono: boolean) {
+  if (isMono) {
+    if (isImageItem(item)) return <FileImage size={18} className="text-zinc-300 shrink-0" />;
+    if (item.fileType === 'xls' || item.fileType === 'xlsx') return <FileSpreadsheet size={18} className="text-zinc-300 shrink-0" />;
+    if (item.fileType === 'zip') return <FileArchive size={18} className="text-zinc-300 shrink-0" />;
+    if (item.fileType === 'text' || item.fileType === 'pdf') return <FileText size={18} className="text-zinc-200 shrink-0" />;
+    return <FileIcon size={18} className="text-zinc-400 shrink-0" />;
+  }
+  const accent = isSecret ? 'text-violet-500' : 'text-brand';
+  if (isImageItem(item)) return <FileImage size={18} className="text-cyan-500 shrink-0" />;
+  switch (item.fileType) {
+    case 'text': return <FileText size={18} className={`${accent} shrink-0`} />;
+    case 'pdf': return <FileText size={18} className="text-rose-500 shrink-0" />;
+    case 'xls':
+    case 'xlsx': return <FileSpreadsheet size={18} className="text-emerald-500 shrink-0" />;
+    case 'zip': return <FileArchive size={18} className="text-amber-500 shrink-0" />;
+    default: return <FileIcon size={18} className="text-slate-400 shrink-0" />;
+  }
+}
+
+async function computeBlobSha256(blob: Blob): Promise<string | null> {
+  try {
+    if (typeof crypto === 'undefined' || !crypto.subtle) return null;
+    const buffer = await blob.arrayBuffer();
+    const hash = await crypto.subtle.digest('SHA-256', buffer);
+    return Array.from(new Uint8Array(hash))
+      .map((b) => b.toString(16).padStart(2, '0'))
+      .join('');
+  } catch {
+    return null;
+  }
+}
 
 export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
   isOpen,
   onClose,
+  currentTheme = 'normal',
   isFullScreenPage = false,
   onBackToWebsite,
   onSessionTimeout,
   isEmbeddedTab = false
 }) => {
-  const tabSourceIdRef = useRef<string>(createClientRequestId('tab'));
+  const sourceIdRef = useRef<string>(createClientRequestId('tab'));
 
-  // Auth initialization flags (optimistic defaults so UI renders immediately without waiting)
-  const [vaultInitialized, setVaultInitialized] = useState<boolean>(true);
-  const [privateInitialized, setPrivateInitialized] = useState<boolean>(true);
-  const [adminResetAvailable, setAdminResetAvailable] = useState<boolean>(true);
-  const [ownerGoogleResetAvailable, setOwnerGoogleResetAvailable] = useState<boolean>(true);
+  // Auth / bootstrap state
+  const [bootLoading, setBootLoading] = useState(true);
+  const [mainInitialized, setMainInitialized] = useState(true);
+  const [secretInitialized, setSecretInitialized] = useState(false);
+  const [adminResetAvailable, setAdminResetAvailable] = useState(false);
+  const [ownerGoogleResetAvailable, setOwnerGoogleResetAvailable] = useState(true);
+  const [vaultSettings, setVaultSettings] = useState<VaultSettings>({
+    mainTimeoutMinutes: 5,
+    secretTimeoutMinutes: 5,
+    maxUploadMb: 50,
+    defaultDuplicateMode: 'rename'
+  });
 
-  // Strict in-memory tokens (NEVER persisted in browser storage)
+  // Main Vault session
   const [vaultToken, setVaultToken] = useState<string | null>(null);
   const vaultTokenRef = useRef<string | null>(null);
-  const initialVaultStreamTicketRef = useRef<string | null>(null);
-  const [vaultLockReason, setVaultLockReason] = useState<string | null>(null);
-  const [vaultNeedsReload, setVaultNeedsReload] = useState<boolean>(false);
+  const [vaultExpiresAt, setVaultExpiresAt] = useState<number | null>(null);
+  const [mainRemainingSec, setMainRemainingSec] = useState(0);
+  const [mainAuthError, setMainAuthError] = useState<string | null>(null);
+  const [mainNeedsReload, setMainNeedsReload] = useState(false);
 
+  // Secret Vault session
   const [privateToken, setPrivateToken] = useState<string | null>(null);
   const privateTokenRef = useRef<string | null>(null);
-  const initialPrivateStreamTicketRef = useRef<string | null>(null);
-  const [privateLockReason, setPrivateLockReason] = useState<string | null>(null);
+  const [privateExpiresAt, setPrivateExpiresAt] = useState<number | null>(null);
+  const [secretRemainingSec, setSecretRemainingSec] = useState(0);
+  const [secretAuthError, setSecretAuthError] = useState<string | null>(null);
+  const [secretNeedsReload, setSecretNeedsReload] = useState(false);
 
-  // Main Vault data
-  const [items, setItems] = useState<VaultItem[]>([]);
-  const [folders, setFolders] = useState<VaultFolder[]>([]);
-  const [isLoadingVault, setIsLoadingVault] = useState<boolean>(false);
-  const vaultRevisionRef = useRef<number>(0);
-  const vaultItemsCountRef = useRef<number>(0);
+  // Data state (strictly separated)
+  const [mainItems, setMainItems] = useState<VaultItem[]>([]);
+  const [mainFolders, setMainFolders] = useState<VaultFolder[]>([]);
+  const [mainRevision, setMainRevision] = useState<number>(0);
 
-  // Private Folder data (strictly isolated)
-  const [privateItems, setPrivateItems] = useState<VaultItem[]>([]);
-  const [privateFolders, setPrivateFolders] = useState<VaultFolder[]>([]);
-  const [isLoadingPrivate, setIsLoadingPrivate] = useState<boolean>(false);
-  const privateRevisionRef = useRef<number>(0);
-  const privateItemsCountRef = useRef<number>(0);
+  const [secretItems, setSecretItems] = useState<VaultItem[]>([]);
+  const [secretFolders, setSecretFolders] = useState<VaultFolder[]>([]);
+  const [secretRevision, setSecretRevision] = useState<number>(0);
 
-  // Navigation & Filters
+  // Navigation & view state
   const [activeView, setActiveView] = useState<string>('ALL');
-  const [activePrivateFolder, setActivePrivateFolder] = useState<string>('ALL');
-  const [searchQuery, setSearchQuery] = useState<string>('');
-  const [typeFilter, setTypeFilter] = useState<TypeFilter>('all');
+  const [activeSecretFolder, setActiveSecretFolder] = useState<string>('ALL');
+  const [secretTrashMode, setSecretTrashMode] = useState(false);
+  const [collapsedFolders, setCollapsedFolders] = useState<Set<string>>(new Set());
+  const [sidebarOpen, setSidebarOpen] = useState(false);
+
+  // Search, filter, sort, layout, pagination
+  const [searchQuery, setSearchQuery] = useState('');
+  const [typeFilter, setTypeFilter] = useState<'all' | 'text' | 'docs' | 'images' | 'archive'>('all');
+  const [sortField, setSortField] = useState<SortField>('updatedAt');
+  const [sortDir, setSortDir] = useState<SortDirection>('desc');
   const [viewMode, setViewMode] = useState<'list' | 'grid'>('list');
-  const [mobileSidebarOpen, setMobileSidebarOpen] = useState<boolean>(false);
+  const [visibleCount, setVisibleCount] = useState(PAGE_SIZE);
 
-  // Sync & Session status
-  const [syncStatus, setSyncStatus] = useState<SyncStatus>('live');
-  const [remainingSeconds, setRemainingSeconds] = useState<number>(Math.round(VAULT_INACTIVITY_TIMEOUT_MS / 1000));
-  const deadlineRef = useRef<number>(0);
-  const lastPingRef = useRef<number>(0);
-  const isPingingRef = useRef<boolean>(false);
+  // Sync & offline queue
+  const [syncStatus, setSyncStatus] = useState<SyncStatus>(
+    typeof navigator !== 'undefined' && navigator.onLine === false ? 'offline' : 'live'
+  );
+  const [isSyncing, setIsSyncing] = useState(false);
+  const [offlineQueue, setOfflineQueue] = useState<QueuedOfflineOp[]>([]);
+  const offlineQueueRef = useRef<QueuedOfflineOp[]>([]);
+  const [openMenuId, setOpenMenuId] = useState<string | null>(null);
 
-  // Modals & Toast
+  // Modals
   const [previewItem, setPreviewItem] = useState<VaultItem | null>(null);
-  const [editorState, setEditorState] = useState<{ open: boolean; item: VaultItem | null }>({ open: false, item: null });
-  const [uploadOpen, setUploadOpen] = useState<boolean>(false);
-  const [renameMoveItem, setRenameMoveItem] = useState<VaultItem | null>(null);
-  const [folderModalState, setFolderModalState] = useState<{ open: boolean; folder: VaultFolder | null }>({
-    open: false,
-    folder: null
-  });
+  const [editorItem, setEditorItem] = useState<VaultItem | null | undefined>(undefined);
+  const [uploadOpen, setUploadOpen] = useState(false);
+  const [renameItem, setRenameItem] = useState<VaultItem | null>(null);
+  const [folderModal, setFolderModal] = useState<{ open: boolean; initial?: VaultFolder | null; parentId?: string | null }>({ open: false });
   const [passwordModalMode, setPasswordModalMode] = useState<'vault' | 'private' | null>(null);
-  const [deleteTarget, setDeleteTarget] = useState<
-    { kind: 'item'; item: VaultItem } | { kind: 'folder'; folder: VaultFolder } | null
-  >(null);
-  const [toast, setToast] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
+  const [confirmState, setConfirmState] = useState<ConfirmState | null>(null);
+  const [confirmBusy, setConfirmBusy] = useState(false);
 
-  const isInPrivateSection = activeView === PRIVATE_FOLDER_KEY;
-  const isInLinksSection = activeView === TECH_LINKS_KEY;
+  // Toasts
+  const [toasts, setToasts] = useState<ToastMessage[]>([]);
+  const toastIdRef = useRef(1);
 
-  const showToast = useCallback((type: 'success' | 'error', text: string) => {
-    setToast({ type, text });
+  const showToast = useCallback((type: 'success' | 'error' | 'info', message: string) => {
+    const id = toastIdRef.current++;
+    setToasts((prev) => [...prev.slice(-3), { id, type, message }]);
+    setTimeout(() => {
+      setToasts((prev) => prev.filter((t) => t.id !== id));
+    }, 3800);
+  }, []);
+
+  useEffect(() => { vaultTokenRef.current = vaultToken; }, [vaultToken]);
+  useEffect(() => { privateTokenRef.current = privateToken; }, [privateToken]);
+  useEffect(() => { offlineQueueRef.current = offlineQueue; }, [offlineQueue]);
+
+  useEffect(() => {
+    setVisibleCount(PAGE_SIZE);
+    setOpenMenuId(null);
+  }, [activeView, activeSecretFolder, secretTrashMode, searchQuery, typeFilter, sortField, sortDir]);
+
+  useEffect(() => {
+    if (!openMenuId) return;
+    const close = () => setOpenMenuId(null);
+    window.addEventListener('click', close);
+    return () => window.removeEventListener('click', close);
+  }, [openMenuId]);
+
+  const isSecretView = activeView === SECRET_VAULT_KEY;
+  const isSecretUnlocked = Boolean(privateToken);
+  const isSecretScopeActive = isSecretView && isSecretUnlocked;
+  const isMainTrash = activeView === TRASH_VIEW_KEY;
+  const isDashboard = activeView === DASHBOARD_VIEW_KEY;
+  const isLinksView = activeView === TECH_LINKS_KEY;
+  const currentApiBase = isSecretScopeActive ? '/api/vault/private-folder' : '/api/vault';
+
+  // Active theme palette synced with TechVanta theme + dynamic --brand-accent
+  const p = getVaultPalette(currentTheme, isSecretView);
+  const pMain = getVaultPalette(currentTheme, false);
+
+  const fetchAuthStatus = useCallback(async () => {
+    const res = await vaultRequest('/api/vault/auth-status', { retry: true });
+    if (res.ok && res.data) {
+      setMainInitialized(Boolean(res.data.initialized));
+      setSecretInitialized(Boolean(res.data.secretInitialized ?? res.data.privateInitialized));
+      setAdminResetAvailable(Boolean(res.data.adminResetAvailable));
+      setOwnerGoogleResetAvailable(res.data.ownerGoogleResetAvailable !== false);
+      setVaultSettings({
+        mainTimeoutMinutes: Number(res.data.mainTimeoutMinutes) || 5,
+        secretTimeoutMinutes: Number(res.data.secretTimeoutMinutes) || 5,
+        maxUploadMb: Number(res.data.maxUploadMb) || 50,
+        defaultDuplicateMode: res.data.defaultDuplicateMode || 'rename'
+      });
+    }
+    setBootLoading(false);
   }, []);
 
   useEffect(() => {
-    if (!toast) return;
-    const t = setTimeout(() => setToast(null), 3200);
-    return () => clearTimeout(t);
-  }, [toast]);
+    if (!isOpen && !isEmbeddedTab && !isFullScreenPage) return;
+    void fetchAuthStatus();
+  }, [fetchAuthStatus, isEmbeddedTab, isFullScreenPage, isOpen]);
 
-  useEffect(() => {
-    vaultItemsCountRef.current = items.length;
-  }, [items.length]);
-
-  useEffect(() => {
-    privateItemsCountRef.current = privateItems.length;
-  }, [privateItems.length]);
-
-  // Load non-sensitive auth initialization flags
-  useEffect(() => {
-    if (!isOpen && !isFullScreenPage && !isEmbeddedTab) return;
-    let active = true;
-    vaultRequest('/api/vault/auth-status', { method: 'GET', retry: true })
-      .then((res) => {
-        if (!active) return;
-        if (res.needsPageReload) {
-          setVaultLockReason(res.errorMessage);
-          setVaultNeedsReload(true);
-          return;
-        }
-        if (!res.ok || !res.data?.success) return;
-        setVaultNeedsReload(false);
-        setVaultInitialized(Boolean(res.data.initialized));
-        setPrivateInitialized(Boolean(res.data.privateInitialized));
-        setAdminResetAvailable(Boolean(res.data.adminResetAvailable));
-        if (typeof res.data.ownerGoogleResetAvailable === 'boolean') {
-          setOwnerGoogleResetAvailable(res.data.ownerGoogleResetAvailable);
-        }
-      })
-      .catch(() => {});
-    return () => {
-      active = false;
-    };
-  }, [isOpen, isFullScreenPage, isEmbeddedTab]);
-
-  // Lock Private Folder only
-  const lockPrivateFolder = useCallback((reason?: string, notifyServer = true) => {
-    const activeVaultTok = vaultTokenRef.current;
-    const activePrivTok = privateTokenRef.current;
-    privateTokenRef.current = null;
-    privateRevisionRef.current = 0;
-    privateItemsCountRef.current = 0;
+  const clearSecretSession = useCallback((reason?: string, notify = false) => {
     setPrivateToken(null);
-    setPrivateItems([]);
-    setPrivateFolders([]);
-    setActivePrivateFolder('ALL');
-    if (reason) setPrivateLockReason(reason);
+    privateTokenRef.current = null;
+    setPrivateExpiresAt(null);
+    setSecretRemainingSec(0);
+    setSecretItems([]);
+    setSecretFolders([]);
+    setSecretRevision(0);
+    setSecretTrashMode(false);
+    setActiveSecretFolder('ALL');
+    setPreviewItem((prev) => (prev && prev.category === 'Secret Vault' ? null : prev));
+    if (notify && reason) showToast('info', reason);
+  }, [showToast]);
 
-    if (notifyServer && activeVaultTok && activePrivTok) {
-      fetch('/api/vault/private-folder/lock', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${activeVaultTok}`,
-          'x-private-folder-token': activePrivTok
-        },
-        body: JSON.stringify({ privateToken: activePrivTok }),
-        keepalive: true
-      }).catch(() => {});
-    }
+  const clearMainSession = useCallback((reason?: string, triggeredTimeout = false) => {
+    clearSecretSession();
+    setVaultToken(null);
+    vaultTokenRef.current = null;
+    setVaultExpiresAt(null);
+    setMainRemainingSec(0);
+    setMainItems([]);
+    setMainFolders([]);
+    setMainRevision(0);
+    setPreviewItem(null);
+    setEditorItem(undefined);
+    setUploadOpen(false);
+    setRenameItem(null);
+    setFolderModal({ open: false });
+    setPasswordModalMode(null);
+    setConfirmState(null);
+    setActiveView('ALL');
+    if (reason) setMainAuthError(reason);
+    if (triggeredTimeout) onSessionTimeout?.();
+  }, [clearSecretSession, onSessionTimeout]);
+
+  const applyMainAuthSuccess = useCallback((data: any) => {
+    setVaultToken(data.token);
+    vaultTokenRef.current = data.token;
+    const exp = typeof data.expiresAt === 'number'
+      ? data.expiresAt
+      : Date.now() + ((Number(data.expiresIn) || 300) * 1000);
+    setVaultExpiresAt(exp);
+    setMainRemainingSec(Math.max(0, Math.round((exp - Date.now()) / 1000)));
+    setMainInitialized(true);
+    setMainAuthError(null);
+    setMainNeedsReload(false);
+    if (Array.isArray(data.items)) setMainItems(data.items);
+    if (Array.isArray(data.folders)) setMainFolders(data.folders);
+    if (typeof data.revision === 'number') setMainRevision(data.revision);
+    if (data.settings) setVaultSettings((prev) => ({ ...prev, ...data.settings }));
+    setSyncStatus('live');
   }, []);
 
-  // Lock entire Vault (and Private Folder)
-  const lockVault = useCallback(
-    (reason?: string, isTimeout = false) => {
-      const activeVaultTok = vaultTokenRef.current;
-      vaultTokenRef.current = null;
-      privateTokenRef.current = null;
-      deadlineRef.current = 0;
-      vaultRevisionRef.current = 0;
-      privateRevisionRef.current = 0;
-      vaultItemsCountRef.current = 0;
-      privateItemsCountRef.current = 0;
+  const applySecretAuthSuccess = useCallback((data: any) => {
+    setPrivateToken(data.privateToken);
+    privateTokenRef.current = data.privateToken;
+    const exp = typeof data.expiresAt === 'number'
+      ? data.expiresAt
+      : Date.now() + ((Number(data.expiresIn) || 300) * 1000);
+    setPrivateExpiresAt(exp);
+    setSecretRemainingSec(Math.max(0, Math.round((exp - Date.now()) / 1000)));
+    setSecretInitialized(true);
+    setSecretAuthError(null);
+    setSecretNeedsReload(false);
+    if (Array.isArray(data.items)) setSecretItems(data.items);
+    if (Array.isArray(data.folders)) setSecretFolders(data.folders);
+    if (typeof data.revision === 'number') setSecretRevision(data.revision);
+  }, []);
 
-      if (activeVaultTok) {
-        fetch('/api/vault/lock', {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            Authorization: `Bearer ${activeVaultTok}`
-          },
-          body: JSON.stringify({ token: activeVaultTok }),
-          keepalive: true
-        }).catch(() => {});
-      }
-
-      setVaultToken(null);
-      setPrivateToken(null);
-      setItems([]);
-      setFolders([]);
-      setPrivateItems([]);
-      setPrivateFolders([]);
-      setPreviewItem(null);
-      setEditorState({ open: false, item: null });
-      setUploadOpen(false);
-      setRenameMoveItem(null);
-      setFolderModalState({ open: false, folder: null });
-      setPasswordModalMode(null);
-      setDeleteTarget(null);
-      setRemainingSeconds(Math.round(VAULT_INACTIVITY_TIMEOUT_MS / 1000));
-      setSyncStatus('live');
-      if (reason) setVaultLockReason(reason);
-      if (isTimeout && onSessionTimeout) {
-        onSessionTimeout();
-      }
-    },
-    [onSessionTimeout]
-  );
-
-  // Keepalive ping that silently refreshes HMAC tokens in refs without resetting effects
-  const pingSession = useCallback(
-    async (force = false) => {
-      const tok = vaultTokenRef.current;
-      if (!tok || isPingingRef.current) return;
-      const now = Date.now();
-      if (!force && now - lastPingRef.current < 25000) return;
-
-      isPingingRef.current = true;
-      lastPingRef.current = now;
-      try {
-        const res = await vaultRequest('/api/vault/session/ping', {
-          method: 'POST',
-          token: tok,
-          privateToken: privateTokenRef.current,
-          retry: false
-        });
-        if (res.status === 401 && res.data?.code === 'VAULT_AUTH_REQUIRED') {
-          lockVault('Vault session expired. Please sign in again.', true);
-          return;
-        }
-        if (res.ok && res.data?.success) {
-          if (typeof res.data.token === 'string' && res.data.token) {
-            vaultTokenRef.current = res.data.token;
-          }
-          if (typeof res.data.privateToken === 'string' && res.data.privateToken) {
-            privateTokenRef.current = res.data.privateToken;
-          } else if (privateTokenRef.current && res.data.privateActive === false) {
-            lockPrivateFolder('Private Folder session expired. Please unlock again.', false);
-          }
-          if (typeof res.data.expiresIn === 'number') {
-            deadlineRef.current = Date.now() + res.data.expiresIn * 1000;
-            setRemainingSeconds(Math.max(0, Math.ceil(res.data.expiresIn)));
-          }
-        }
-      } finally {
-        isPingingRef.current = false;
-      }
-    },
-    [lockVault, lockPrivateFolder]
-  );
-
-  // Fetch Main Vault items + folders (supports lightweight ?since=<rev> delta check)
-  const fetchVaultData = useCallback(
-    async (deltaOnly = false): Promise<boolean> => {
-      const tok = vaultTokenRef.current;
-      if (!tok) return false;
-      if (!deltaOnly) {
-        setIsLoadingVault(true);
-        setSyncStatus('syncing');
-      }
-      try {
-        const useDelta = deltaOnly && vaultRevisionRef.current > 0 && vaultItemsCountRef.current > 0;
-        const url = useDelta ? `/api/vault/items?since=${vaultRevisionRef.current}` : '/api/vault/items';
-        const res = await vaultRequest(url, { method: 'GET', token: tok, retry: !deltaOnly });
-
-        if (res.status === 401 && res.data?.code === 'VAULT_AUTH_REQUIRED') {
-          lockVault('Vault session expired. Please sign in again.', true);
-          return false;
-        }
-        if (!res.ok || !res.data?.success) {
-          if (!deltaOnly) setSyncStatus('offline');
-          return false;
-        }
-
-        if (typeof res.data.revision === 'number') {
-          vaultRevisionRef.current = res.data.revision;
-        }
-        if (!res.data.unchanged) {
-          if (Array.isArray(res.data.items)) {
-            vaultItemsCountRef.current = res.data.items.length;
-            setItems(res.data.items);
-          }
-          if (Array.isArray(res.data.folders)) {
-            setFolders(res.data.folders);
-          }
-        }
-        setSyncStatus('live');
-        return true;
-      } finally {
-        if (!deltaOnly) setIsLoadingVault(false);
-      }
-    },
-    [lockVault]
-  );
-
-  // Fetch Private Folder items + folders (supports lightweight ?since=<rev> delta check)
-  const fetchPrivateData = useCallback(
-    async (deltaOnly = false): Promise<boolean> => {
-      const tok = vaultTokenRef.current;
-      const pTok = privateTokenRef.current;
-      if (!tok || !pTok) return false;
-      if (!deltaOnly) setIsLoadingPrivate(true);
-      try {
-        const useDelta = deltaOnly && privateRevisionRef.current > 0 && privateItemsCountRef.current > 0;
-        const url = useDelta
-          ? `/api/vault/private-folder/items?since=${privateRevisionRef.current}`
-          : '/api/vault/private-folder/items';
-        const res = await vaultRequest(url, { method: 'GET', token: tok, privateToken: pTok, retry: !deltaOnly });
-
-        if (res.status === 401) {
-          if (res.data?.code === 'VAULT_AUTH_REQUIRED') {
-            lockVault('Vault session expired. Please sign in again.', true);
-          } else {
-            lockPrivateFolder('Private Folder session expired. Please unlock again.', false);
-          }
-          return false;
-        }
-        if (!res.ok || !res.data?.success) {
-          return false;
-        }
-        if (typeof res.data.revision === 'number') {
-          privateRevisionRef.current = res.data.revision;
-        }
-        if (!res.data.unchanged) {
-          if (Array.isArray(res.data.items)) {
-            privateItemsCountRef.current = res.data.items.length;
-            setPrivateItems(res.data.items);
-          }
-          if (Array.isArray(res.data.folders)) {
-            setPrivateFolders(res.data.folders);
-          }
-        }
-        return true;
-      } finally {
-        if (!deltaOnly) setIsLoadingPrivate(false);
-      }
-    },
-    [lockVault, lockPrivateFolder]
-  );
-
-  // Wall-clock 5-minute inactivity countdown clock
-  useEffect(() => {
-    if (!vaultToken) return;
-    let locked = false;
-    if (!deadlineRef.current || deadlineRef.current <= Date.now()) {
-      deadlineRef.current = Date.now() + VAULT_INACTIVITY_TIMEOUT_MS;
+  const syncMainVault = useCallback(async (forceFull = false) => {
+    const token = vaultTokenRef.current;
+    if (!token) return;
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+      setSyncStatus('offline');
+      return;
     }
-    setRemainingSeconds(Math.max(0, Math.ceil((deadlineRef.current - Date.now()) / 1000)));
+    setIsSyncing(true);
+    setSyncStatus('syncing');
+    const url = !forceFull && mainRevision > 0 ? `/api/vault/items?since=${mainRevision}` : '/api/vault/items';
+    const res = await vaultRequest(url, { token, retry: true });
+    setIsSyncing(false);
+    if (res.status === 401) {
+      clearMainSession('Your session expired. Sign in again to continue.', true);
+      return;
+    }
+    if (!res.ok || !res.data) {
+      setSyncStatus(res.networkError ? 'offline' : 'live');
+      return;
+    }
+    if (!res.data.unchanged) {
+      if (Array.isArray(res.data.items)) setMainItems(res.data.items);
+      if (Array.isArray(res.data.folders)) setMainFolders(res.data.folders);
+    }
+    if (typeof res.data.revision === 'number') setMainRevision(res.data.revision);
+    setSyncStatus('live');
+  }, [clearMainSession, mainRevision]);
 
-    const triggerTimeout = () => {
-      if (locked) return;
-      locked = true;
-      lockVault('Vault locked automatically after 5 minutes of inactivity.', true);
-    };
-
-    const handleActivity = () => {
-      if (locked) return;
-      const now = Date.now();
-      if (deadlineRef.current > 0 && now >= deadlineRef.current) {
-        triggerTimeout();
-        return;
-      }
-      deadlineRef.current = now + VAULT_INACTIVITY_TIMEOUT_MS;
-      setRemainingSeconds(Math.round(VAULT_INACTIVITY_TIMEOUT_MS / 1000));
-      void pingSession(false);
-    };
-
-    const timer = setInterval(() => {
-      if (locked || !deadlineRef.current) return;
-      const diffMs = deadlineRef.current - Date.now();
-      if (diffMs <= 0) {
-        setRemainingSeconds(0);
-        triggerTimeout();
-        return;
-      }
-      setRemainingSeconds(Math.ceil(diffMs / 1000));
-    }, 250);
-
-    const events: Array<keyof WindowEventMap> = ['mousemove', 'mousedown', 'keydown', 'scroll', 'touchstart', 'click'];
-    events.forEach((evt) => window.addEventListener(evt, handleActivity, { passive: true }));
-
-    return () => {
-      clearInterval(timer);
-      events.forEach((evt) => window.removeEventListener(evt, handleActivity));
-    };
-  }, [vaultToken, lockVault, pingSession]);
-
-  // Instant cross-tab synchronization via BroadcastChannel
-  useEffect(() => {
-    if (!vaultToken) return;
-    return subscribeVaultBroadcast(tabSourceIdRef.current, (msg) => {
-      if (msg.scope === 'vault') {
-        if (typeof msg.revision === 'number') vaultRevisionRef.current = Math.max(vaultRevisionRef.current, msg.revision);
-        if (msg.action === 'upsert' && msg.item) {
-          setItems((prev) => upsertItemList(prev, msg.item!));
-        } else if (msg.action === 'delete' && msg.id) {
-          setItems((prev) => prev.filter((it) => it.id !== msg.id));
-        } else if (msg.action === 'folders' && Array.isArray(msg.folders)) {
-          setFolders(msg.folders);
-        } else if (msg.action === 'sync') {
-          void fetchVaultData(true);
-        }
-      } else if (msg.scope === 'private' && privateTokenRef.current) {
-        if (typeof msg.revision === 'number') privateRevisionRef.current = Math.max(privateRevisionRef.current, msg.revision);
-        if (msg.action === 'upsert' && msg.item) {
-          setPrivateItems((prev) => upsertItemList(prev, msg.item!));
-        } else if (msg.action === 'delete' && msg.id) {
-          setPrivateItems((prev) => prev.filter((it) => it.id !== msg.id));
-        } else if (msg.action === 'folders' && Array.isArray(msg.folders)) {
-          setPrivateFolders(msg.folders);
-        } else if (msg.action === 'sync') {
-          void fetchPrivateData(true);
-        }
-      }
-    });
-  }, [vaultToken, fetchVaultData, fetchPrivateData]);
-
-  // Resilient Main Vault SSE + Adaptive Delta Fallback Sync
-  useEffect(() => {
-    if (!vaultToken) return;
-
-    let cancelled = false;
-    let es: EventSource | null = null;
-    let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
-    let pollTimer: ReturnType<typeof setInterval> | null = null;
-    let sseOpen = false;
-    let attempt = 0;
-    let pollFailures = 0;
-
-    const closeSse = () => {
-      sseOpen = false;
-      if (reconnectTimer) {
-        clearTimeout(reconnectTimer);
-        reconnectTimer = null;
-      }
-      if (es) {
-        try {
-          es.close();
-        } catch {}
-        es = null;
-      }
-    };
-
-    const stopPoll = () => {
-      if (pollTimer) {
-        clearInterval(pollTimer);
-        pollTimer = null;
-      }
-    };
-
-    const startPoll = () => {
-      if (pollTimer || cancelled) return;
-      pollTimer = setInterval(async () => {
-        if (cancelled || sseOpen || !vaultTokenRef.current || document.hidden) return;
-        const ok = await fetchVaultData(true);
-        if (cancelled) return;
-        if (ok) {
-          pollFailures = 0;
-          setSyncStatus('live');
-        } else {
-          pollFailures += 1;
-          if (pollFailures >= 2 || (typeof navigator !== 'undefined' && navigator.onLine === false)) {
-            setSyncStatus('offline');
-          }
-        }
-      }, 3500);
-    };
-
-    const scheduleReconnect = () => {
-      if (cancelled || !vaultTokenRef.current) return;
-      startPoll();
-      if (typeof navigator !== 'undefined' && navigator.onLine === false) {
-        setSyncStatus('offline');
-      }
-      const delay = Math.min(20000, 1500 * Math.pow(2, attempt));
-      attempt += 1;
-      reconnectTimer = setTimeout(() => {
-        void connect(true);
-      }, delay);
-    };
-
-    const connect = async (isReconnect: boolean) => {
-      if (cancelled || !vaultTokenRef.current) return;
-      closeSse();
-
-      let ticket = !isReconnect ? initialVaultStreamTicketRef.current : null;
-      if (ticket) {
-        initialVaultStreamTicketRef.current = null;
+  const syncSecretVault = useCallback(async (forceFull = false) => {
+    const token = vaultTokenRef.current;
+    const sToken = privateTokenRef.current;
+    if (!token || !sToken) return;
+    const url = !forceFull && secretRevision > 0
+      ? `/api/vault/private-folder/items?since=${secretRevision}`
+      : '/api/vault/private-folder/items';
+    const res = await vaultRequest(url, { token, privateToken: sToken, retry: true });
+    if (res.status === 401) {
+      if (res.code === 'VAULT_AUTH_REQUIRED') {
+        clearMainSession('Session expired. Sign in again.', true);
       } else {
-        const ticketRes = await vaultRequest('/api/vault/stream-ticket', {
-          method: 'POST',
-          token: vaultTokenRef.current,
-          retry: true
-        });
-        if (cancelled) return;
-
-        if (ticketRes.status === 401 && ticketRes.data?.code === 'VAULT_AUTH_REQUIRED') {
-          lockVault('Vault session expired. Please sign in again.', true);
-          return;
-        }
-        if (!ticketRes.ok || !ticketRes.data?.ticket) {
-          scheduleReconnect();
-          return;
-        }
-        ticket = ticketRes.data.ticket;
+        clearSecretSession('Secret Vault session expired. Re-enter password to continue.', true);
       }
+      return;
+    }
+    if (res.ok && res.data) {
+      if (!res.data.unchanged) {
+        if (Array.isArray(res.data.items)) setSecretItems(res.data.items);
+        if (Array.isArray(res.data.folders)) setSecretFolders(res.data.folders);
+      }
+      if (typeof res.data.revision === 'number') setSecretRevision(res.data.revision);
+    }
+  }, [clearMainSession, clearSecretSession, secretRevision]);
 
-      const source = new EventSource(`/api/vault/events?ticket=${encodeURIComponent(ticket)}`, {
+  const flushOfflineQueue = useCallback(async () => {
+    const pending = offlineQueueRef.current;
+    if (pending.length === 0 || !vaultTokenRef.current) return;
+    const remaining: QueuedOfflineOp[] = [];
+    let syncedCount = 0;
+
+    for (const op of pending) {
+      if (op.scope === 'secret' && !privateTokenRef.current) {
+        remaining.push(op);
+        continue;
+      }
+      const res = await vaultRequest(op.url, {
+        method: op.method,
+        token: vaultTokenRef.current,
+        privateToken: op.scope === 'secret' ? privateTokenRef.current : undefined,
+        body: op.body,
+        retry: false
+      });
+      if (res.ok) syncedCount += 1;
+      else if (res.networkError) remaining.push(op);
+      else showToast('error', `Queued action failed (${op.label}): ${res.errorMessage}`);
+    }
+    setOfflineQueue(remaining);
+    if (syncedCount > 0) {
+      showToast('success', `Synced ${syncedCount} offline change${syncedCount === 1 ? '' : 's'}.`);
+      void syncMainVault(true);
+      if (privateTokenRef.current) void syncSecretVault(true);
+    }
+  }, [showToast, syncMainVault, syncSecretVault]);
+
+  useEffect(() => {
+    const handleOnline = () => {
+      setSyncStatus('syncing');
+      void flushOfflineQueue().then(() => {
+        void syncMainVault(true);
+        if (privateTokenRef.current) void syncSecretVault(true);
+      });
+    };
+    const handleOffline = () => setSyncStatus('offline');
+    window.addEventListener('online', handleOnline);
+    window.addEventListener('offline', handleOffline);
+    return () => {
+      window.removeEventListener('online', handleOnline);
+      window.removeEventListener('offline', handleOffline);
+    };
+  }, [flushOfflineQueue, syncMainVault, syncSecretVault]);
+
+  useEffect(() => {
+    if (!vaultToken || !vaultExpiresAt) return;
+    const tick = () => {
+      const now = Date.now();
+      const mLeft = Math.max(0, Math.round((vaultExpiresAt - now) / 1000));
+      setMainRemainingSec(mLeft);
+      if (mLeft <= 0) {
+        clearMainSession('Vault locked automatically after inactivity.', true);
+        return;
+      }
+      if (privateTokenRef.current && privateExpiresAt) {
+        const sLeft = Math.max(0, Math.round((privateExpiresAt - now) / 1000));
+        setSecretRemainingSec(sLeft);
+        if (sLeft <= 0) {
+          clearSecretSession('Secret Vault locked automatically after inactivity.', true);
+        }
+      }
+    };
+    tick();
+    const interval = setInterval(tick, 1000);
+    return () => clearInterval(interval);
+  }, [vaultToken, vaultExpiresAt, privateExpiresAt, clearMainSession, clearSecretSession]);
+
+  const lastPingRef = useRef<number>(0);
+  useEffect(() => {
+    if (!vaultToken) return;
+    const sendPing = async () => {
+      const now = Date.now();
+      if (now - lastPingRef.current < 35000) return;
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
+      lastPingRef.current = now;
+      const res = await vaultRequest('/api/vault/session/ping', {
+        method: 'POST',
+        token: vaultTokenRef.current,
+        privateToken: privateTokenRef.current,
+        retry: false
+      });
+      if (res.status === 401) {
+        clearMainSession('Your session expired. Please sign in again.', true);
+        return;
+      }
+      if (res.ok && res.data) {
+        if (res.data.token) {
+          setVaultToken(res.data.token);
+          vaultTokenRef.current = res.data.token;
+        }
+        if (typeof res.data.expiresAt === 'number') setVaultExpiresAt(res.data.expiresAt);
+        if (res.data.privateActive && res.data.privateToken) {
+          setPrivateToken(res.data.privateToken);
+          privateTokenRef.current = res.data.privateToken;
+          if (typeof res.data.privateExpiresAt === 'number') setPrivateExpiresAt(res.data.privateExpiresAt);
+        } else if (privateTokenRef.current && res.data.privateActive === false) {
+          clearSecretSession('Secret Vault locked after inactivity.', true);
+        }
+      }
+    };
+
+    const events: Array<keyof WindowEventMap> = ['pointerdown', 'keydown', 'scroll'];
+    events.forEach((ev) => window.addEventListener(ev, sendPing, { passive: true }));
+    return () => {
+      events.forEach((ev) => window.removeEventListener(ev, sendPing));
+    };
+  }, [vaultToken, clearMainSession, clearSecretSession]);
+
+  useEffect(() => {
+    if (!vaultToken) return;
+    let closed = false;
+    let es: EventSource | null = null;
+    let pollTimer: ReturnType<typeof setInterval> | null = null;
+
+    const connectSse = async () => {
+      const ticketRes = await vaultRequest('/api/vault/stream-ticket', {
+        method: 'POST',
+        token: vaultToken,
+        retry: false
+      });
+      if (closed || !ticketRes.ok || !ticketRes.data?.ticket) return;
+      es = new EventSource(`/api/vault/events?ticket=${encodeURIComponent(ticketRes.data.ticket)}`, {
         withCredentials: true
       });
-      es = source;
-
-      source.addEventListener('connected', () => {
-        attempt = 0;
-        pollFailures = 0;
-        sseOpen = true;
-        stopPoll();
-        setSyncStatus('live');
-        if (isReconnect) {
-          void fetchVaultData(true);
-        }
-      });
-
-      source.addEventListener('vault:item_upsert', (ev: MessageEvent) => {
+      es.addEventListener('connected', () => setSyncStatus('live'));
+      es.addEventListener('vault:item_upsert', (ev: MessageEvent) => {
         try {
           const payload = JSON.parse(ev.data);
-          if (typeof payload?.revision === 'number') vaultRevisionRef.current = payload.revision;
-          if (payload?.item) {
-            setItems((prev) => upsertItemList(prev, payload.item));
-            setPreviewItem((cur) => (cur && cur.id === payload.item.id ? payload.item : cur));
-          }
-        } catch {}
+          if (payload.item) setMainItems((prev) => upsertItemList(prev, payload.item));
+          if (typeof payload.revision === 'number') setMainRevision(payload.revision);
+        } catch { /* ignore */ }
       });
-
-      source.addEventListener('vault:item_delete', (ev: MessageEvent) => {
+      es.addEventListener('vault:item_delete', (ev: MessageEvent) => {
         try {
           const payload = JSON.parse(ev.data);
-          if (typeof payload?.revision === 'number') vaultRevisionRef.current = payload.revision;
-          if (payload?.id) {
-            setItems((prev) => prev.filter((it) => it.id !== payload.id));
-            setPreviewItem((cur) => (cur && cur.id === payload.id ? null : cur));
-          }
-        } catch {}
+          if (payload.id) setMainItems((prev) => prev.filter((it) => it.id !== payload.id));
+          if (typeof payload.revision === 'number') setMainRevision(payload.revision);
+        } catch { /* ignore */ }
       });
-
-      source.addEventListener('vault:items_sync', (ev: MessageEvent) => {
+      es.addEventListener('vault:items_sync', (ev: MessageEvent) => {
         try {
           const payload = JSON.parse(ev.data);
-          if (typeof payload?.revision === 'number') vaultRevisionRef.current = payload.revision;
-          if (Array.isArray(payload?.items)) setItems(payload.items);
-        } catch {}
+          if (Array.isArray(payload.items)) setMainItems(payload.items);
+          if (typeof payload.revision === 'number') setMainRevision(payload.revision);
+        } catch { /* ignore */ }
       });
-
-      source.addEventListener('vault:folders_sync', (ev: MessageEvent) => {
+      es.addEventListener('vault:folders_sync', (ev: MessageEvent) => {
         try {
           const payload = JSON.parse(ev.data);
-          if (typeof payload?.revision === 'number') vaultRevisionRef.current = payload.revision;
-          if (Array.isArray(payload?.folders)) setFolders(payload.folders);
-        } catch {}
+          if (Array.isArray(payload.folders)) setMainFolders(payload.folders);
+          if (typeof payload.revision === 'number') setMainRevision(payload.revision);
+        } catch { /* ignore */ }
       });
-
-      source.addEventListener('session_locked', () => {
-        closeSse();
-        stopPoll();
-        lockVault('Vault session was locked or expired.', true);
+      es.addEventListener('session_locked', () => {
+        clearMainSession('Your Vault session was locked.', true);
       });
-
-      source.onerror = () => {
-        if (cancelled) return;
-        closeSse();
-        scheduleReconnect();
+      es.onerror = () => {
+        if (typeof navigator !== 'undefined' && navigator.onLine === false) setSyncStatus('offline');
       };
     };
 
-    void connect(false);
-
-    const onOnline = () => {
-      if (cancelled || !vaultTokenRef.current) return;
-      attempt = 0;
-      pollFailures = 0;
-      setSyncStatus('syncing');
-      void fetchVaultData(true);
-      void connect(true);
-    };
-
-    const onOffline = () => {
-      if (!cancelled) setSyncStatus('offline');
-    };
-
-    const onVisibility = () => {
-      if (!document.hidden && !cancelled && vaultTokenRef.current) {
-        void fetchVaultData(true);
-      }
-    };
-
-    window.addEventListener('online', onOnline);
-    window.addEventListener('offline', onOffline);
-    document.addEventListener('visibilitychange', onVisibility);
+    void connectSse();
+    pollTimer = setInterval(() => {
+      if (document.visibilityState === 'visible') void syncMainVault(false);
+    }, 30000);
 
     return () => {
-      cancelled = true;
-      window.removeEventListener('online', onOnline);
-      window.removeEventListener('offline', onOffline);
-      document.removeEventListener('visibilitychange', onVisibility);
-      closeSse();
-      stopPoll();
+      closed = true;
+      es?.close();
+      if (pollTimer) clearInterval(pollTimer);
     };
-  }, [vaultToken, fetchVaultData, lockVault]);
+  }, [vaultToken, clearMainSession, syncMainVault]);
 
-  // Resilient Private Folder SSE + Adaptive Delta Fallback Sync
   useEffect(() => {
     if (!vaultToken || !privateToken) return;
-
-    let cancelled = false;
+    let closed = false;
     let es: EventSource | null = null;
-    let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
-    let pollTimer: ReturnType<typeof setInterval> | null = null;
-    let sseOpen = false;
-    let attempt = 0;
 
-    const closeSse = () => {
-      sseOpen = false;
-      if (reconnectTimer) {
-        clearTimeout(reconnectTimer);
-        reconnectTimer = null;
-      }
-      if (es) {
-        try {
-          es.close();
-        } catch {}
-        es = null;
-      }
-    };
-
-    const stopPoll = () => {
-      if (pollTimer) {
-        clearInterval(pollTimer);
-        pollTimer = null;
-      }
-    };
-
-    const startPoll = () => {
-      if (pollTimer || cancelled) return;
-      pollTimer = setInterval(() => {
-        if (cancelled || sseOpen || !vaultTokenRef.current || !privateTokenRef.current || document.hidden) return;
-        void fetchPrivateData(true);
-      }, 3500);
-    };
-
-    const scheduleReconnect = () => {
-      if (cancelled || !vaultTokenRef.current || !privateTokenRef.current) return;
-      startPoll();
-      const delay = Math.min(20000, 1500 * Math.pow(2, attempt));
-      attempt += 1;
-      reconnectTimer = setTimeout(() => {
-        void connect(true);
-      }, delay);
-    };
-
-    const connect = async (isReconnect: boolean) => {
-      if (cancelled || !vaultTokenRef.current || !privateTokenRef.current) return;
-      closeSse();
-
-      let ticket: string | null = null;
-      if (!isReconnect && initialPrivateStreamTicketRef.current) {
-        ticket = initialPrivateStreamTicketRef.current;
-        initialPrivateStreamTicketRef.current = null;
-      }
-
-      if (!ticket) {
-        const ticketRes = await vaultRequest('/api/vault/private-folder/stream-ticket', {
-          method: 'POST',
-          token: vaultTokenRef.current,
-          privateToken: privateTokenRef.current,
-          retry: true
-        });
-        if (cancelled) return;
-
-        if (ticketRes.status === 401) {
-          if (ticketRes.data?.code === 'VAULT_AUTH_REQUIRED') {
-            lockVault('Vault session expired. Please sign in again.', true);
-          } else {
-            lockPrivateFolder('Private Folder session expired. Please unlock again.', false);
-          }
-          return;
-        }
-        if (!ticketRes.ok || !ticketRes.data?.ticket) {
-          scheduleReconnect();
-          return;
-        }
-        ticket = ticketRes.data.ticket;
-      }
-
-      const source = new EventSource(
-        `/api/vault/private-folder/events?ticket=${encodeURIComponent(ticket)}`,
-        { withCredentials: true }
-      );
-      es = source;
-
-      source.addEventListener('connected', () => {
-        attempt = 0;
-        sseOpen = true;
-        stopPoll();
-        if (isReconnect) void fetchPrivateData(true);
+    const connectSecretSse = async () => {
+      const ticketRes = await vaultRequest('/api/vault/private-folder/stream-ticket', {
+        method: 'POST',
+        token: vaultToken,
+        privateToken,
+        retry: false
       });
-
-      source.addEventListener('private:item_upsert', (ev: MessageEvent) => {
+      if (closed || !ticketRes.ok || !ticketRes.data?.ticket) return;
+      es = new EventSource(`/api/vault/private-folder/events?ticket=${encodeURIComponent(ticketRes.data.ticket)}`, {
+        withCredentials: true
+      });
+      es.addEventListener('private:item_upsert', (ev: MessageEvent) => {
         try {
           const payload = JSON.parse(ev.data);
-          if (typeof payload?.revision === 'number') privateRevisionRef.current = payload.revision;
-          if (payload?.item) {
-            setPrivateItems((prev) => upsertItemList(prev, payload.item));
-            setPreviewItem((cur) => (cur && cur.id === payload.item.id ? payload.item : cur));
-          }
-        } catch {}
+          if (payload.item) setSecretItems((prev) => upsertItemList(prev, payload.item));
+          if (typeof payload.revision === 'number') setSecretRevision(payload.revision);
+        } catch { /* ignore */ }
       });
-
-      source.addEventListener('private:item_delete', (ev: MessageEvent) => {
+      es.addEventListener('private:item_delete', (ev: MessageEvent) => {
         try {
           const payload = JSON.parse(ev.data);
-          if (typeof payload?.revision === 'number') privateRevisionRef.current = payload.revision;
-          if (payload?.id) {
-            setPrivateItems((prev) => prev.filter((it) => it.id !== payload.id));
-            setPreviewItem((cur) => (cur && cur.id === payload.id ? null : cur));
-          }
-        } catch {}
+          if (payload.id) setSecretItems((prev) => prev.filter((it) => it.id !== payload.id));
+          if (typeof payload.revision === 'number') setSecretRevision(payload.revision);
+        } catch { /* ignore */ }
       });
-
-      source.addEventListener('private:items_sync', (ev: MessageEvent) => {
+      es.addEventListener('private:items_sync', (ev: MessageEvent) => {
         try {
           const payload = JSON.parse(ev.data);
-          if (typeof payload?.revision === 'number') privateRevisionRef.current = payload.revision;
-          if (Array.isArray(payload?.items)) setPrivateItems(payload.items);
-        } catch {}
+          if (Array.isArray(payload.items)) setSecretItems(payload.items);
+          if (typeof payload.revision === 'number') setSecretRevision(payload.revision);
+        } catch { /* ignore */ }
       });
-
-      source.addEventListener('private:folders_sync', (ev: MessageEvent) => {
+      es.addEventListener('private:folders_sync', (ev: MessageEvent) => {
         try {
           const payload = JSON.parse(ev.data);
-          if (typeof payload?.revision === 'number') privateRevisionRef.current = payload.revision;
-          if (Array.isArray(payload?.folders)) setPrivateFolders(payload.folders);
-        } catch {}
+          if (Array.isArray(payload.folders)) setSecretFolders(payload.folders);
+          if (typeof payload.revision === 'number') setSecretRevision(payload.revision);
+        } catch { /* ignore */ }
       });
-
-      source.addEventListener('session_locked', () => {
-        closeSse();
-        stopPoll();
-        lockPrivateFolder('Private Folder session was locked.', false);
-      });
-
-      source.onerror = () => {
-        if (cancelled) return;
-        closeSse();
-        scheduleReconnect();
-      };
+      const onLocked = () => clearSecretSession('Secret Vault locked.', true);
+      es.addEventListener('private_locked', onLocked);
+      es.addEventListener('session_locked', onLocked);
     };
 
-    void connect(false);
-
+    void connectSecretSse();
     return () => {
-      cancelled = true;
-      closeSse();
-      stopPoll();
+      closed = true;
+      es?.close();
     };
-  }, [vaultToken, privateToken, fetchPrivateData, lockVault, lockPrivateFolder]);
+  }, [vaultToken, privateToken, clearSecretSession]);
 
-  // =========================================================================
-  // AUTH HANDLERS
-  // =========================================================================
-  const applyVaultAuthSuccess = (data: any) => {
-    if (Array.isArray(data.items)) {
-      vaultItemsCountRef.current = data.items.length;
-      setItems(data.items);
-    }
-    if (Array.isArray(data.folders)) {
-      setFolders(data.folders);
-    }
-    if (typeof data.revision === 'number') {
-      vaultRevisionRef.current = data.revision;
-    }
-    const ttlSeconds = typeof data.expiresIn === 'number' ? data.expiresIn : Math.round(VAULT_INACTIVITY_TIMEOUT_MS / 1000);
-    deadlineRef.current = Date.now() + ttlSeconds * 1000;
-    lastPingRef.current = Date.now();
-    setRemainingSeconds(ttlSeconds);
-    setVaultInitialized(true);
-    setVaultLockReason(null);
-    setSyncStatus('live');
-    initialVaultStreamTicketRef.current = typeof data.streamTicket === 'string' ? data.streamTicket : null;
-    vaultTokenRef.current = data.token;
-    setVaultToken(data.token);
-  };
-
-  const applyPrivateAuthSuccess = (data: any) => {
-    if (Array.isArray(data.items)) {
-      privateItemsCountRef.current = data.items.length;
-      setPrivateItems(data.items);
-    }
-    if (Array.isArray(data.folders)) {
-      setPrivateFolders(data.folders);
-    }
-    if (typeof data.revision === 'number') {
-      privateRevisionRef.current = data.revision;
-    }
-    setPrivateInitialized(true);
-    setPrivateLockReason(null);
-    initialPrivateStreamTicketRef.current = typeof data.streamTicket === 'string' ? data.streamTicket : null;
-    privateTokenRef.current = data.privateToken;
-    setPrivateToken(data.privateToken);
-  };
-
-  const handleUnlockVault = async (password: string): Promise<{ ok: boolean; error?: string; needsPageReload?: boolean }> => {
-    const res = await vaultRequest('/api/vault/auth', {
-      method: 'POST',
-      body: { password },
-      retry: true
+  useEffect(() => {
+    const unsub = subscribeVaultBroadcast(sourceIdRef.current, (msg) => {
+      if (msg.scope === 'vault') {
+        if (msg.action === 'locked') clearMainSession('Vault locked from another tab.', false);
+        else if (msg.action === 'upsert' && msg.item) setMainItems((prev) => upsertItemList(prev, msg.item!));
+        else if (msg.action === 'delete' && msg.id) setMainItems((prev) => prev.filter((i) => i.id !== msg.id));
+        else if (msg.action === 'folders' && msg.folders) setMainFolders(msg.folders);
+        else if (msg.action === 'sync') void syncMainVault(true);
+      } else if (msg.scope === 'private') {
+        if (msg.action === 'locked') clearSecretSession('Secret Vault locked from another tab.', true);
+        else if (privateTokenRef.current) {
+          if (msg.action === 'upsert' && msg.item) setSecretItems((prev) => upsertItemList(prev, msg.item!));
+          else if (msg.action === 'delete' && msg.id) setSecretItems((prev) => prev.filter((i) => i.id !== msg.id));
+          else if (msg.action === 'folders' && msg.folders) setSecretFolders(msg.folders);
+          else if (msg.action === 'sync') void syncSecretVault(true);
+        }
+      }
     });
-    if (res.needsPageReload) {
-      return { ok: false, error: res.errorMessage, needsPageReload: true };
-    }
-    if (res.status === 428 || res.data?.code === 'VAULT_UNINITIALIZED') {
-      setVaultInitialized(false);
-      return { ok: false, error: extractVaultErrorMessage(res.data?.error, 'Please create a Vault password to continue.') };
-    }
-    if (res.status === 401 && (res.data?.code === 'INVALID_VAULT_PASSWORD' || res.data?.error === INVALID_PASSWORD_TEXT)) {
-      return { ok: false, error: INVALID_PASSWORD_TEXT };
-    }
-    if (res.status === 403 || res.status === 401) {
+    return unsub;
+  }, [clearMainSession, clearSecretSession, syncMainVault, syncSecretVault]);
+
+  // ---------------------------------------------------------------------------
+  // AUTH HANDLERS
+  // ---------------------------------------------------------------------------
+
+  const handleMainUnlock = async (password: string) => {
+    const res = await vaultRequest('/api/vault/auth', { method: 'POST', body: { password }, retry: true });
+    if (!res.ok || !res.data?.success || !res.data?.token) {
       return {
         ok: false,
-        error: extractVaultErrorMessage(
-          res.data?.error,
-          "This device's browser session could not reach the Vault server. Tap Refresh Page and try again."
-        ),
-        needsPageReload: true
+        error: extractVaultErrorMessage(res.errorMessage, INVALID_PASSWORD_TEXT),
+        needsPageReload: res.needsPageReload,
+        retryAfterSec: res.retryAfterSec
       };
     }
-    if (!res.ok || !res.data?.success || !res.data?.token) {
-      return { ok: false, error: extractVaultErrorMessage(res.data?.error || res.errorMessage, 'Unable to unlock Vault right now.') };
-    }
-    setVaultNeedsReload(false);
-    applyVaultAuthSuccess(res.data);
+    applyMainAuthSuccess(res.data);
+    showToast('success', 'Main Vault unlocked.');
     return { ok: true };
   };
 
-  const handleSetupVaultPassword = async (password: string): Promise<{ ok: boolean; error?: string; needsPageReload?: boolean }> => {
-    const res = await vaultRequest('/api/vault/setup-password', {
+  const handleMainSetup = async (password: string) => {
+    const res = await vaultRequest('/api/vault/setup-password', { method: 'POST', body: { password }, retry: true });
+    if (!res.ok || !res.data?.success || !res.data?.token) {
+      return { ok: false, error: res.errorMessage, needsPageReload: res.needsPageReload };
+    }
+    applyMainAuthSuccess(res.data);
+    showToast('success', 'Vault password configured and unlocked.');
+    return { ok: true };
+  };
+
+  const handleSecretUnlock = async (password: string) => {
+    const res = await vaultRequest('/api/vault/private-folder/auth', {
       method: 'POST',
+      token: vaultTokenRef.current,
       body: { password },
       retry: true
     });
-    if (res.needsPageReload) {
-      return { ok: false, error: res.errorMessage, needsPageReload: true };
+    if (res.status === 401 && res.code === 'VAULT_AUTH_REQUIRED') {
+      clearMainSession('Main Vault session expired.', true);
+      return { ok: false, error: 'Main Vault session expired.' };
     }
-    if (!res.ok || !res.data?.success || !res.data?.token) {
-      return { ok: false, error: extractVaultErrorMessage(res.data?.error, res.errorMessage || 'Could not configure Vault password.') };
+    if (!res.ok || !res.data?.success || !res.data?.privateToken) {
+      return {
+        ok: false,
+        error: extractVaultErrorMessage(res.errorMessage, INVALID_PASSWORD_TEXT),
+        needsPageReload: res.needsPageReload,
+        retryAfterSec: res.retryAfterSec
+      };
     }
-    setVaultNeedsReload(false);
-    applyVaultAuthSuccess(res.data);
+    applySecretAuthSuccess(res.data);
+    showToast('success', 'Secret Vault unlocked.');
     return { ok: true };
   };
 
-  const handleAdminResetVaultPassword = async (adminKey: string, newPassword: string): Promise<{ ok: boolean; error?: string; needsPageReload?: boolean }> => {
-    const res = await vaultRequest('/api/vault/admin-reset-password', {
+  const handleSecretSetup = async (password: string) => {
+    const res = await vaultRequest('/api/vault/private-folder/setup-password', {
       method: 'POST',
-      body: { adminKey, target: 'vault', newPassword },
+      token: vaultTokenRef.current,
+      body: { password },
       retry: true
     });
-    if (res.needsPageReload) {
-      return { ok: false, error: res.errorMessage, needsPageReload: true };
+    if (!res.ok || !res.data?.success || !res.data?.privateToken) {
+      return { ok: false, error: res.errorMessage, needsPageReload: res.needsPageReload };
     }
-    if (!res.ok || !res.data?.success || !res.data?.token) {
-      return { ok: false, error: extractVaultErrorMessage(res.data?.error, res.errorMessage || 'Could not reset Vault password.') };
-    }
-    setVaultNeedsReload(false);
-    applyVaultAuthSuccess(res.data);
-    showToast('success', 'Vault password reset successfully.');
+    applySecretAuthSuccess(res.data);
+    showToast('success', 'Secret Vault initialized and unlocked.');
     return { ok: true };
   };
 
-  const performOwnerGoogleReset = async (
-    target: 'vault' | 'private',
-    newPassword: string
-  ): Promise<{ ok: boolean; error?: string; needsPageReload?: boolean }> => {
+  const handleAdminReset = async (target: 'vault' | 'private', adminKey: string, newPassword: string) => {
+    const res = await vaultRequest('/api/vault/admin-reset-password', {
+      method: 'POST',
+      token: target === 'private' ? vaultTokenRef.current : undefined,
+      body: { adminKey, target, newPassword },
+      retry: false
+    });
+    if (!res.ok || !res.data?.success) {
+      return { ok: false, error: res.errorMessage, needsPageReload: res.needsPageReload };
+    }
+    if (target === 'vault' && res.data.token) {
+      applyMainAuthSuccess(res.data);
+      showToast('success', 'Main Vault password reset and unlocked.');
+    } else if (target === 'private') {
+      if (res.data.privateToken) applySecretAuthSuccess(res.data);
+      showToast('success', 'Secret Vault password reset.');
+    }
+    return { ok: true };
+  };
+
+  const handleOwnerGoogleReset = async (target: 'vault' | 'private', newPassword: string) => {
     try {
       const [{ auth }, { GoogleAuthProvider, signInWithPopup }] = await Promise.all([
         import('../firebase'),
@@ -961,127 +767,74 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
       const idToken = await credential.user.getIdToken(true);
       const res = await vaultRequest('/api/vault/owner-reset-password', {
         method: 'POST',
-        token: target === 'private' ? vaultTokenRef.current : null,
+        token: target === 'private' ? vaultTokenRef.current : undefined,
         body: { idToken, target, newPassword },
         retry: true
       });
-      if (res.needsPageReload) {
-        return { ok: false, error: res.errorMessage, needsPageReload: true };
-      }
       if (!res.ok || !res.data?.success) {
-        return {
-          ok: false,
-          error: extractVaultErrorMessage(res.data?.error, res.errorMessage || 'Google owner verification failed.')
-        };
+        return { ok: false, error: res.errorMessage, needsPageReload: res.needsPageReload };
       }
-      if (target === 'private') {
-        if (res.data.privateToken) applyPrivateAuthSuccess(res.data);
-        showToast('success', 'Private Folder password reset successfully.');
-        return { ok: true };
+      if (target === 'vault' && res.data.token) {
+        applyMainAuthSuccess(res.data);
+        showToast('success', 'Main Vault password reset via owner verification.');
+      } else if (target === 'private') {
+        if (res.data.privateToken) applySecretAuthSuccess(res.data);
+        showToast('success', 'Secret Vault password reset securely.');
       }
-      if (!res.data.token) {
-        return { ok: false, error: 'Password updated, please sign in with your new password.' };
-      }
-      setVaultNeedsReload(false);
-      applyVaultAuthSuccess(res.data);
-      showToast('success', 'Vault password reset successfully.');
       return { ok: true };
-    } catch (err: any) {
-      if (err?.code === 'auth/popup-closed-by-user') {
-        return { ok: false, error: 'Google sign-in window was closed. Please try again.' };
-      }
-      if (err?.code === 'auth/popup-blocked') {
-        return { ok: false, error: 'Popup was blocked by your browser. Please allow popups or use Admin Key reset.' };
-      }
-      return { ok: false, error: extractVaultErrorMessage(err, 'Could not complete Google owner verification.') };
+    } catch {
+      return { ok: false, error: 'Google sign-in was cancelled or failed. Try again or use Admin Key.' };
     }
   };
 
-  const handleOwnerGoogleResetVaultPassword = (newPassword: string) =>
-    performOwnerGoogleReset('vault', newPassword);
-
-  const handleOwnerGoogleResetPrivatePassword = (newPassword: string) =>
-    performOwnerGoogleReset('private', newPassword);
-
-  const handleUnlockPrivateFolder = async (password: string): Promise<{ ok: boolean; error?: string; needsPageReload?: boolean }> => {
-    const tok = vaultTokenRef.current;
-    if (!tok) return { ok: false, error: 'Main Vault session is required.' };
-    const res = await vaultRequest('/api/vault/private-folder/auth', {
-      method: 'POST',
-      token: tok,
-      body: { password },
-      retry: true
-    });
-    if (res.needsPageReload) {
-      return { ok: false, error: res.errorMessage, needsPageReload: true };
-    }
-    if (res.status === 428 || res.data?.code === 'PRIVATE_FOLDER_UNINITIALIZED') {
-      setPrivateInitialized(false);
-      return { ok: false, error: extractVaultErrorMessage(res.data?.error, 'Please set a Private Folder password.') };
-    }
-    if (res.status === 401) {
-      if (res.data?.code === 'VAULT_AUTH_REQUIRED') {
-        lockVault('Vault session expired. Please sign in again.', true);
-        return { ok: false, error: 'Vault session expired.' };
-      }
-      if (res.data?.code === 'INVALID_PRIVATE_PASSWORD' || res.data?.error === INVALID_PASSWORD_TEXT) {
-        return { ok: false, error: INVALID_PASSWORD_TEXT };
-      }
-      return {
-        ok: false,
-        error: extractVaultErrorMessage(res.data?.error, 'Session check failed. Tap Refresh Page and try again.'),
-        needsPageReload: true
-      };
-    }
-    if (!res.ok || !res.data?.success || !res.data?.privateToken) {
-      return { ok: false, error: extractVaultErrorMessage(res.data?.error || res.errorMessage, 'Unable to unlock Private Folder.') };
-    }
-    applyPrivateAuthSuccess(res.data);
-    return { ok: true };
+  const handleLockMain = async () => {
+    const token = vaultTokenRef.current;
+    if (token) await vaultRequest('/api/vault/lock', { method: 'POST', token, retry: false }).catch(() => {});
+    publishVaultBroadcast({ sourceId: sourceIdRef.current, scope: 'vault', action: 'locked', timestamp: Date.now() });
+    clearMainSession();
+    showToast('info', 'Vault locked.');
   };
 
-  const handleSetupPrivatePassword = async (password: string): Promise<{ ok: boolean; error?: string; needsPageReload?: boolean }> => {
-    const tok = vaultTokenRef.current;
-    if (!tok) return { ok: false, error: 'Main Vault session is required.' };
-    const res = await vaultRequest('/api/vault/private-folder/setup-password', {
-      method: 'POST',
-      token: tok,
-      body: { password },
-      retry: false
-    });
-    if (res.needsPageReload) {
-      return { ok: false, error: res.errorMessage, needsPageReload: true };
+  const handleLockSecret = async () => {
+    const token = vaultTokenRef.current;
+    const sToken = privateTokenRef.current;
+    if (token && sToken) {
+      await vaultRequest('/api/vault/private-folder/lock', {
+        method: 'POST',
+        token,
+        privateToken: sToken,
+        retry: false
+      }).catch(() => {});
     }
-    if (!res.ok || !res.data?.success || !res.data?.privateToken) {
-      return { ok: false, error: extractVaultErrorMessage(res.data?.error, res.errorMessage || 'Could not configure password.') };
-    }
-    applyPrivateAuthSuccess(res.data);
-    return { ok: true };
+    publishVaultBroadcast({ sourceId: sourceIdRef.current, scope: 'private', action: 'locked', timestamp: Date.now() });
+    clearSecretSession('Secret Vault locked.', true);
   };
 
-  const handleAdminResetPrivatePassword = async (adminKey: string, newPassword: string): Promise<{ ok: boolean; error?: string; needsPageReload?: boolean }> => {
-    const res = await vaultRequest('/api/vault/admin-reset-password', {
+  const handleChangePassword = async (mode: 'vault' | 'private', currentPassword: string, newPassword: string) => {
+    const url = mode === 'private' ? '/api/vault/private-folder/change-password' : '/api/vault/change-password';
+    const res = await vaultRequest(url, {
       method: 'POST',
       token: vaultTokenRef.current,
-      body: { adminKey, target: 'private', newPassword },
+      privateToken: mode === 'private' ? privateTokenRef.current : undefined,
+      body: { currentPassword, newPassword },
       retry: false
     });
-    if (res.needsPageReload) {
-      return { ok: false, error: res.errorMessage, needsPageReload: true };
-    }
-    if (!res.ok || !res.data?.success) {
-      return { ok: false, error: extractVaultErrorMessage(res.data?.error, res.errorMessage || 'Could not reset password.') };
-    }
-    if (res.data.privateToken) {
-      applyPrivateAuthSuccess(res.data);
-    }
-    showToast('success', 'Private Folder password reset successfully.');
+    if (!res.ok || !res.data?.success) return { ok: false, error: res.errorMessage };
+    if (mode === 'private') clearSecretSession('Secret Vault password updated. Unlock with your new password.', true);
+    else clearMainSession('Main Vault password updated. Sign in with your new password.');
     return { ok: true };
   };
 
-  // =========================================================================
-  // CRUD HANDLERS (SHARED BETWEEN MAIN VAULT & PRIVATE FOLDER)
-  // =========================================================================
+  // ---------------------------------------------------------------------------
+  // CRUD ACTIONS
+  // ---------------------------------------------------------------------------
+
+  const queueOfflineOp = (op: Omit<QueuedOfflineOp, 'id' | 'queuedAt'>) => {
+    const entry: QueuedOfflineOp = { ...op, id: createClientRequestId('op'), queuedAt: Date.now() };
+    setOfflineQueue((prev) => [...prev, entry]);
+    showToast('info', `Saved offline (${op.label}). Will sync automatically.`);
+  };
+
   const handleSaveDocument = async (payload: {
     id?: string;
     name: string;
@@ -1089,1370 +842,1347 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
     folder: string;
     content: string;
     links: VaultLink[];
-    isProtected?: boolean;
     expectedUpdatedAt?: string;
     forceOverwrite?: boolean;
-    clientRequestId: string;
   }): Promise<{ ok: boolean; error?: string; conflictItem?: VaultItem }> => {
-    const tok = vaultTokenRef.current;
-    if (!tok) return { ok: false, error: 'Session expired. Please sign in again.' };
+    const scope = isSecretScopeActive ? 'secret' : 'main';
+    const url = `${currentApiBase}/document`;
 
-    const isPriv = isInPrivateSection;
-    const url = isPriv ? '/api/vault/private-folder/document' : '/api/vault/document';
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+      queueOfflineOp({ scope, method: 'POST', url, body: payload, label: payload.name });
+      return { ok: true };
+    }
 
-    setSyncStatus('syncing');
     const res = await vaultRequest(url, {
       method: 'POST',
-      token: tok,
-      privateToken: isPriv ? privateTokenRef.current : null,
+      token: vaultTokenRef.current,
+      privateToken: isSecretScopeActive ? privateTokenRef.current : undefined,
       body: payload,
-      retry: true
+      retry: false
     });
-
-    if (res.status === 409 && res.data?.code === 'SYNC_CONFLICT' && res.data?.serverItem) {
-      setSyncStatus('live');
-      return {
-        ok: false,
-        error: extractVaultErrorMessage(res.data.error, 'A newer version exists on the server.'),
-        conflictItem: res.data.serverItem
-      };
+    if (res.status === 409 && res.data?.serverItem) return { ok: false, error: res.errorMessage, conflictItem: res.data.serverItem };
+    if (res.networkError) {
+      queueOfflineOp({ scope, method: 'POST', url, body: payload, label: payload.name });
+      return { ok: true };
     }
-
-    if (res.status === 401) {
-      if (res.data?.code === 'VAULT_AUTH_REQUIRED') {
-        lockVault('Vault session expired. Please sign in again.', true);
-      } else if (isPriv) {
-        lockPrivateFolder('Private Folder session expired.', false);
-      }
-      return { ok: false, error: 'Session expired.' };
-    }
-
-    if (!res.ok || !res.data?.success || !res.data?.item) {
-      setSyncStatus(res.networkError ? 'offline' : 'live');
-      return { ok: false, error: extractVaultErrorMessage(res.data?.error, res.errorMessage || 'Could not save document.') };
-    }
-
-    const savedItem: VaultItem = res.data.item;
-    if (isPriv) {
-      if (typeof res.data.revision === 'number') privateRevisionRef.current = res.data.revision;
-      setPrivateItems((prev) => upsertItemList(prev, savedItem));
+    if (!res.ok || !res.data?.item) return { ok: false, error: res.errorMessage };
+    const saved: VaultItem = res.data.item;
+    if (isSecretScopeActive) {
+      setSecretItems((prev) => upsertItemList(prev, saved));
+      if (typeof res.data.revision === 'number') setSecretRevision(res.data.revision);
+      publishVaultBroadcast({ sourceId: sourceIdRef.current, scope: 'private', action: 'upsert', item: saved, timestamp: Date.now() });
     } else {
-      if (typeof res.data.revision === 'number') vaultRevisionRef.current = res.data.revision;
-      setItems((prev) => upsertItemList(prev, savedItem));
+      setMainItems((prev) => upsertItemList(prev, saved));
+      if (typeof res.data.revision === 'number') setMainRevision(res.data.revision);
+      publishVaultBroadcast({ sourceId: sourceIdRef.current, scope: 'vault', action: 'upsert', item: saved, timestamp: Date.now() });
     }
-    setPreviewItem((cur) => (cur && cur.id === savedItem.id ? savedItem : cur));
-    publishVaultBroadcast({
-      sourceId: tabSourceIdRef.current,
-      scope: isPriv ? 'private' : 'vault',
-      action: 'upsert',
-      item: savedItem,
-      revision: res.data.revision,
-      timestamp: Date.now()
-    });
-    setSyncStatus('live');
-    showToast('success', payload.id ? 'Document updated.' : 'Document created.');
+    showToast('success', payload.id ? 'Note updated.' : 'Encrypted note created.');
     return { ok: true };
   };
 
-  const handleUploadFile = async (payload: {
-    fileName: string;
-    name: string;
-    description: string;
-    folder: string;
-    mimeType: string;
-    base64Data: string;
-    clientRequestId: string;
-  }): Promise<{ ok: boolean; error?: string }> => {
-    const tok = vaultTokenRef.current;
-    if (!tok) return { ok: false, error: 'Session expired.' };
+  const handleRenameMoveSave = async (payload: { id: string; name: string; folder: string; description: string }) => {
+    const scope = isSecretScopeActive ? 'secret' : 'main';
+    const url = `${currentApiBase}/items/${encodeURIComponent(payload.id)}`;
 
-    const isPriv = isInPrivateSection;
-    const url = isPriv ? '/api/vault/private-folder/upload' : '/api/vault/upload';
-
-    setSyncStatus('syncing');
-    const res = await vaultRequest(url, {
-      method: 'POST',
-      token: tok,
-      privateToken: isPriv ? privateTokenRef.current : null,
-      body: payload,
-      timeoutMs: 60000,
-      retry: true
-    });
-
-    if (res.status === 401) {
-      if (res.data?.code === 'VAULT_AUTH_REQUIRED') lockVault('Vault session expired.', true);
-      else if (isPriv) lockPrivateFolder('Private Folder session expired.', false);
-      return { ok: false, error: 'Session expired.' };
-    }
-    if (!res.ok || !res.data?.success || !res.data?.item) {
-      setSyncStatus(res.networkError ? 'offline' : 'live');
-      return { ok: false, error: extractVaultErrorMessage(res.data?.error, res.errorMessage || 'Upload failed.') };
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+      queueOfflineOp({ scope, method: 'PATCH', url, body: payload, label: `Update ${payload.name}` });
+      return { ok: true };
     }
 
-    const uploaded: VaultItem = res.data.item;
-    if (isPriv) {
-      if (typeof res.data.revision === 'number') privateRevisionRef.current = res.data.revision;
-      setPrivateItems((prev) => upsertItemList(prev, uploaded));
-    } else {
-      if (typeof res.data.revision === 'number') vaultRevisionRef.current = res.data.revision;
-      setItems((prev) => upsertItemList(prev, uploaded));
-    }
-    publishVaultBroadcast({
-      sourceId: tabSourceIdRef.current,
-      scope: isPriv ? 'private' : 'vault',
-      action: 'upsert',
-      item: uploaded,
-      revision: res.data.revision,
-      timestamp: Date.now()
-    });
-    setSyncStatus('live');
-    showToast('success', `Uploaded ${uploaded.name}`);
-    return { ok: true };
-  };
-
-  const handleDownloadItem = async (item: VaultItem) => {
-    const tok = vaultTokenRef.current;
-    if (!tok) return;
-    const isPriv = isInPrivateSection;
-    const url = isPriv
-      ? `/api/vault/private-folder/download/${encodeURIComponent(item.id)}`
-      : `/api/vault/download/${encodeURIComponent(item.id)}`;
-    try {
-      const res = await fetchVaultBlob(url, tok, isPriv ? privateTokenRef.current : null);
-      if (!res.ok || !res.blob) {
-        showToast('error', 'Download failed. Please try again.');
-        return;
-      }
-      const objectUrl = URL.createObjectURL(res.blob);
-      const link = document.createElement('a');
-      link.href = objectUrl;
-      link.download = item.originalFileName || (isTextItem(item) ? `${item.name}.txt` : item.name);
-      document.body.appendChild(link);
-      link.click();
-      document.body.removeChild(link);
-      setTimeout(() => URL.revokeObjectURL(objectUrl), 1500);
-    } catch {
-      showToast('error', 'Download failed. Check your connection.');
-    }
-  };
-
-  const handleRenameMoveItem = async (payload: { name: string; folder: string; description: string }) => {
-    const tok = vaultTokenRef.current;
-    if (!tok || !renameMoveItem) return { ok: false, error: 'Missing item or session.' };
-    const isPriv = isInPrivateSection;
-    const url = isPriv
-      ? `/api/vault/private-folder/items/${encodeURIComponent(renameMoveItem.id)}`
-      : `/api/vault/items/${encodeURIComponent(renameMoveItem.id)}`;
-
-    setSyncStatus('syncing');
     const res = await vaultRequest(url, {
       method: 'PATCH',
-      token: tok,
-      privateToken: isPriv ? privateTokenRef.current : null,
-      body: payload,
-      retry: true
+      token: vaultTokenRef.current,
+      privateToken: isSecretScopeActive ? privateTokenRef.current : undefined,
+      body: { name: payload.name, folder: payload.folder, description: payload.description },
+      retry: false
     });
-    if (!res.ok || !res.data?.success || !res.data?.item) {
-      setSyncStatus(res.networkError ? 'offline' : 'live');
-      return { ok: false, error: extractVaultErrorMessage(res.data?.error, res.errorMessage || 'Could not update item.') };
-    }
+    if (!res.ok || !res.data?.item) return { ok: false, error: res.errorMessage };
     const updated: VaultItem = res.data.item;
-    if (isPriv) {
-      if (typeof res.data.revision === 'number') privateRevisionRef.current = res.data.revision;
-      setPrivateItems((prev) => upsertItemList(prev, updated));
+    if (isSecretScopeActive) {
+      setSecretItems((prev) => upsertItemList(prev, updated));
+      publishVaultBroadcast({ sourceId: sourceIdRef.current, scope: 'private', action: 'upsert', item: updated, timestamp: Date.now() });
     } else {
-      if (typeof res.data.revision === 'number') vaultRevisionRef.current = res.data.revision;
-      setItems((prev) => upsertItemList(prev, updated));
+      setMainItems((prev) => upsertItemList(prev, updated));
+      publishVaultBroadcast({ sourceId: sourceIdRef.current, scope: 'vault', action: 'upsert', item: updated, timestamp: Date.now() });
     }
-    setPreviewItem((cur) => (cur && cur.id === updated.id ? updated : cur));
-    publishVaultBroadcast({
-      sourceId: tabSourceIdRef.current,
-      scope: isPriv ? 'private' : 'vault',
-      action: 'upsert',
-      item: updated,
-      revision: res.data.revision,
-      timestamp: Date.now()
-    });
-    setSyncStatus('live');
     showToast('success', 'Item updated.');
     return { ok: true };
   };
 
-  const handleSaveFolder = async (payload: { name: string; color: string; clientRequestId: string }) => {
-    const tok = vaultTokenRef.current;
-    if (!tok) return { ok: false, error: 'Session expired.' };
-    const isPriv = isInPrivateSection;
-    const editing = folderModalState.folder;
-    const base = isPriv ? '/api/vault/private-folder/folders' : '/api/vault/folders';
-    const url = editing ? `${base}/${encodeURIComponent(editing.id)}` : base;
-
-    setSyncStatus('syncing');
-    const res = await vaultRequest(url, {
-      method: editing ? 'PATCH' : 'POST',
-      token: tok,
-      privateToken: isPriv ? privateTokenRef.current : null,
-      body: payload,
-      retry: true
+  const handleTrashOrDelete = (item: VaultItem) => {
+    const isPermanent = Boolean(item.deletedAt);
+    setConfirmState({
+      title: isPermanent ? 'Delete Forever?' : 'Move to Trash?',
+      message: isPermanent
+        ? `"${item.name}" and its encrypted data will be permanently removed. This cannot be undone.`
+        : `"${item.name}" will move to Trash. You can restore it anytime.`,
+      confirmLabel: isPermanent ? 'Delete Forever' : 'Move to Trash',
+      tone: 'danger',
+      action: async () => {
+        const url = `${currentApiBase}/items/${encodeURIComponent(item.id)}${isPermanent ? '?permanent=true' : ''}`;
+        const res = await vaultRequest(url, {
+          method: 'DELETE',
+          token: vaultTokenRef.current,
+          privateToken: isSecretScopeActive ? privateTokenRef.current : undefined,
+          retry: false
+        });
+        if (!res.ok) {
+          showToast('error', res.errorMessage || 'Action failed.');
+          return;
+        }
+        if (isPermanent) {
+          if (isSecretScopeActive) {
+            setSecretItems((prev) => prev.filter((i) => i.id !== item.id));
+            publishVaultBroadcast({ sourceId: sourceIdRef.current, scope: 'private', action: 'delete', id: item.id, timestamp: Date.now() });
+          } else {
+            setMainItems((prev) => prev.filter((i) => i.id !== item.id));
+            publishVaultBroadcast({ sourceId: sourceIdRef.current, scope: 'vault', action: 'delete', id: item.id, timestamp: Date.now() });
+          }
+          showToast('success', 'Item permanently deleted.');
+        } else if (res.data?.item) {
+          const trashed: VaultItem = res.data.item;
+          if (isSecretScopeActive) {
+            setSecretItems((prev) => upsertItemList(prev, trashed));
+            publishVaultBroadcast({ sourceId: sourceIdRef.current, scope: 'private', action: 'upsert', item: trashed, timestamp: Date.now() });
+          } else {
+            setMainItems((prev) => upsertItemList(prev, trashed));
+            publishVaultBroadcast({ sourceId: sourceIdRef.current, scope: 'vault', action: 'upsert', item: trashed, timestamp: Date.now() });
+          }
+          showToast('success', 'Moved to Trash.');
+        }
+        setPreviewItem((prev) => (prev?.id === item.id ? null : prev));
+      }
     });
-    if (!res.ok || !res.data?.success) {
-      setSyncStatus(res.networkError ? 'offline' : 'live');
-      return { ok: false, error: extractVaultErrorMessage(res.data?.error, res.errorMessage || 'Could not save folder.') };
-    }
-    if (isPriv) {
-      if (typeof res.data.revision === 'number') privateRevisionRef.current = res.data.revision;
-      if (Array.isArray(res.data.folders)) setPrivateFolders(res.data.folders);
-      if (Array.isArray(res.data.items)) setPrivateItems(res.data.items);
-      if (editing && activePrivateFolder === editing.name) setActivePrivateFolder(payload.name);
-    } else {
-      if (typeof res.data.revision === 'number') vaultRevisionRef.current = res.data.revision;
-      if (Array.isArray(res.data.folders)) setFolders(res.data.folders);
-      if (Array.isArray(res.data.items)) setItems(res.data.items);
-      if (editing && activeView === editing.name) setActiveView(payload.name);
-    }
-    publishVaultBroadcast({
-      sourceId: tabSourceIdRef.current,
-      scope: isPriv ? 'private' : 'vault',
-      action: 'sync',
-      revision: res.data.revision,
-      timestamp: Date.now()
-    });
-    setSyncStatus('live');
-    showToast('success', editing ? 'Folder updated.' : 'Folder created.');
-    return { ok: true };
   };
 
-  const handleConfirmDelete = async (): Promise<{ ok: boolean; error?: string }> => {
-    const tok = vaultTokenRef.current;
-    if (!tok || !deleteTarget) return { ok: false, error: 'Nothing selected.' };
-    const isPriv = isInPrivateSection;
-
-    setSyncStatus('syncing');
-    if (deleteTarget.kind === 'item') {
-      const id = deleteTarget.item.id;
-      const url = isPriv
-        ? `/api/vault/private-folder/items/${encodeURIComponent(id)}`
-        : `/api/vault/items/${encodeURIComponent(id)}`;
-      const res = await vaultRequest(url, {
-        method: 'DELETE',
-        token: tok,
-        privateToken: isPriv ? privateTokenRef.current : null,
-        retry: true
-      });
-      if (!res.ok || !res.data?.success) {
-        setSyncStatus(res.networkError ? 'offline' : 'live');
-        return { ok: false, error: extractVaultErrorMessage(res.data?.error, res.errorMessage || 'Could not delete item.') };
-      }
-      if (isPriv) {
-        if (typeof res.data.revision === 'number') privateRevisionRef.current = res.data.revision;
-        setPrivateItems((prev) => prev.filter((it) => it.id !== id));
-      } else {
-        if (typeof res.data.revision === 'number') vaultRevisionRef.current = res.data.revision;
-        setItems((prev) => prev.filter((it) => it.id !== id));
-      }
-      setPreviewItem((cur) => (cur && cur.id === id ? null : cur));
-      publishVaultBroadcast({
-        sourceId: tabSourceIdRef.current,
-        scope: isPriv ? 'private' : 'vault',
-        action: 'delete',
-        id,
-        revision: res.data.revision,
-        timestamp: Date.now()
-      });
-      setSyncStatus('live');
-      showToast('success', 'Item deleted.');
-      return { ok: true };
-    }
-
-    // Folder deletion
-    const folder = deleteTarget.folder;
-    const url = isPriv
-      ? `/api/vault/private-folder/folders/${encodeURIComponent(folder.id)}`
-      : `/api/vault/folders/${encodeURIComponent(folder.id)}`;
-    const res = await vaultRequest(url, {
-      method: 'DELETE',
-      token: tok,
-      privateToken: isPriv ? privateTokenRef.current : null,
-      retry: true
-    });
-    if (!res.ok || !res.data?.success) {
-      setSyncStatus(res.networkError ? 'offline' : 'live');
-      return { ok: false, error: extractVaultErrorMessage(res.data?.error, res.errorMessage || 'Could not delete folder.') };
-    }
-    if (isPriv) {
-      if (typeof res.data.revision === 'number') privateRevisionRef.current = res.data.revision;
-      if (Array.isArray(res.data.folders)) setPrivateFolders(res.data.folders);
-      if (Array.isArray(res.data.items)) setPrivateItems(res.data.items);
-      if (activePrivateFolder === folder.name) setActivePrivateFolder('ALL');
-    } else {
-      if (typeof res.data.revision === 'number') vaultRevisionRef.current = res.data.revision;
-      if (Array.isArray(res.data.folders)) setFolders(res.data.folders);
-      if (Array.isArray(res.data.items)) setItems(res.data.items);
-      if (activeView === folder.name) setActiveView('ALL');
-    }
-    publishVaultBroadcast({
-      sourceId: tabSourceIdRef.current,
-      scope: isPriv ? 'private' : 'vault',
-      action: 'sync',
-      revision: res.data.revision,
-      timestamp: Date.now()
-    });
-    setSyncStatus('live');
-    showToast('success', 'Folder deleted. Items were safely preserved.');
-    return { ok: true };
-  };
-
-  const handleChangePassword = async (currentPassword: string, newPassword: string) => {
-    const tok = vaultTokenRef.current;
-    if (!tok || !passwordModalMode) return { ok: false, error: 'Session expired.' };
-    const isPriv = passwordModalMode === 'private';
-    const url = isPriv ? '/api/vault/private-folder/change-password' : '/api/vault/change-password';
-    const res = await vaultRequest(url, {
+  const handleRestoreItem = async (item: VaultItem) => {
+    const res = await vaultRequest(`${currentApiBase}/items/${encodeURIComponent(item.id)}/restore`, {
       method: 'POST',
-      token: tok,
-      privateToken: isPriv ? privateTokenRef.current : null,
-      body: { currentPassword, newPassword },
+      token: vaultTokenRef.current,
+      privateToken: isSecretScopeActive ? privateTokenRef.current : undefined,
       retry: false
     });
-    if (!res.ok || !res.data?.success) {
-      return { ok: false, error: extractVaultErrorMessage(res.data?.error, res.errorMessage || 'Could not change password.') };
+    if (!res.ok || !res.data?.item) {
+      showToast('error', res.errorMessage || 'Could not restore item.');
+      return;
     }
-    setTimeout(() => {
-      if (isPriv) {
-        lockPrivateFolder('Private Folder password changed. Please sign in with your new password.', false);
-      } else {
-        lockVault('Vault password changed. Please sign in with your new password.', false);
-      }
-    }, 850);
-    return { ok: true, message: res.data.message };
+    const restored: VaultItem = res.data.item;
+    if (isSecretScopeActive) setSecretItems((prev) => upsertItemList(prev, restored));
+    else setMainItems((prev) => upsertItemList(prev, restored));
+    setPreviewItem((prev) => (prev?.id === item.id ? null : prev));
+    showToast('success', `Restored to ${restored.folder || 'Vault'}.`);
   };
 
-  // =========================================================================
-  // DERIVED DATA & FILTERING
-  // =========================================================================
-  const activeDataset = isInPrivateSection ? privateItems : items;
-  const activeFolders = isInPrivateSection ? privateFolders : folders;
+  const handleEmptyTrash = () => {
+    const count = isSecretScopeActive
+      ? secretItems.filter((i) => i.deletedAt).length
+      : mainItems.filter((i) => i.deletedAt).length;
+    if (count === 0) return;
+    setConfirmState({
+      title: 'Empty Trash?',
+      message: `Permanently delete ${count} item${count === 1 ? '' : 's'} from ${isSecretScopeActive ? 'Secret Vault' : 'Main Vault'} Trash? This cannot be undone.`,
+      confirmLabel: 'Empty Trash',
+      tone: 'danger',
+      action: async () => {
+        const res = await vaultRequest(`${currentApiBase}/trash/empty`, {
+          method: 'POST',
+          token: vaultTokenRef.current,
+          privateToken: isSecretScopeActive ? privateTokenRef.current : undefined,
+          retry: false
+        });
+        if (!res.ok) {
+          showToast('error', res.errorMessage || 'Could not empty Trash.');
+          return;
+        }
+        if (isSecretScopeActive) setSecretItems((prev) => prev.filter((i) => !i.deletedAt));
+        else setMainItems((prev) => prev.filter((i) => !i.deletedAt));
+        showToast('success', 'Trash emptied.');
+      }
+    });
+  };
 
-  const folderCounts = useMemo(() => {
-    const map = new Map<string, number>();
-    for (const item of items) {
-      const f = item.folder || DEFAULT_VAULT_FOLDER;
-      map.set(f, (map.get(f) || 0) + 1);
+  const handleSaveFolder = async (payload: { id?: string; name: string; parentId: string | null; color: string }) => {
+    const isEdit = Boolean(payload.id);
+    const url = isEdit ? `${currentApiBase}/folders/${encodeURIComponent(payload.id!)}` : `${currentApiBase}/folders`;
+    const res = await vaultRequest(url, {
+      method: isEdit ? 'PATCH' : 'POST',
+      token: vaultTokenRef.current,
+      privateToken: isSecretScopeActive ? privateTokenRef.current : undefined,
+      body: { name: payload.name, parentId: payload.parentId, color: payload.color },
+      retry: false
+    });
+    if (!res.ok) return { ok: false, error: res.errorMessage };
+    if (Array.isArray(res.data?.folders)) {
+      if (isSecretScopeActive) {
+        setSecretFolders(res.data.folders);
+        if (Array.isArray(res.data.items)) setSecretItems(res.data.items);
+        publishVaultBroadcast({ sourceId: sourceIdRef.current, scope: 'private', action: 'folders', folders: res.data.folders, timestamp: Date.now() });
+      } else {
+        setMainFolders(res.data.folders);
+        if (Array.isArray(res.data.items)) setMainItems(res.data.items);
+        publishVaultBroadcast({ sourceId: sourceIdRef.current, scope: 'vault', action: 'folders', folders: res.data.folders, timestamp: Date.now() });
+      }
     }
-    return map;
-  }, [items]);
+    showToast('success', isEdit ? 'Folder updated.' : 'Folder created.');
+    return { ok: true };
+  };
 
-  const privateFolderCounts = useMemo(() => {
-    const map = new Map<string, number>();
-    for (const item of privateItems) {
-      const f = item.folder || DEFAULT_PRIVATE_SUBFOLDER;
-      map.set(f, (map.get(f) || 0) + 1);
+  const handleDeleteFolder = (folder: VaultFolder) => {
+    setConfirmState({
+      title: `Delete "${folder.name}"?`,
+      message: 'Files inside this folder will be moved safely to the parent or default folder instead of being deleted.',
+      confirmLabel: 'Delete Folder',
+      tone: 'warning',
+      action: async () => {
+        const res = await vaultRequest(`${currentApiBase}/folders/${encodeURIComponent(folder.id)}`, {
+          method: 'DELETE',
+          token: vaultTokenRef.current,
+          privateToken: isSecretScopeActive ? privateTokenRef.current : undefined,
+          retry: false
+        });
+        if (!res.ok) {
+          showToast('error', res.errorMessage || 'Could not delete folder.');
+          return;
+        }
+        if (isSecretScopeActive) {
+          if (Array.isArray(res.data?.folders)) setSecretFolders(res.data.folders);
+          if (Array.isArray(res.data?.items)) setSecretItems(res.data.items);
+          if (activeSecretFolder === folder.name) setActiveSecretFolder('ALL');
+        } else {
+          if (Array.isArray(res.data?.folders)) setMainFolders(res.data.folders);
+          if (Array.isArray(res.data?.items)) setMainItems(res.data.items);
+          if (activeView === folder.name) setActiveView('ALL');
+        }
+        showToast('success', 'Folder removed.');
+      }
+    });
+  };
+
+  const handleDownloadItem = async (item: VaultItem) => {
+    const token = vaultTokenRef.current;
+    if (!token) return;
+    showToast('info', `Preparing "${item.name}"...`);
+    const ticketRes = await vaultRequest(`${currentApiBase}/download-ticket/${encodeURIComponent(item.id)}`, {
+      method: 'POST',
+      token,
+      privateToken: isSecretScopeActive ? privateTokenRef.current : undefined,
+      retry: false
+    });
+    const dlUrl = ticketRes.ok && ticketRes.data?.url
+      ? ticketRes.data.url
+      : `${currentApiBase}/download/${encodeURIComponent(item.id)}`;
+    const blobRes = await fetchVaultBlob(dlUrl, token, isSecretScopeActive ? privateTokenRef.current : undefined);
+    if (!blobRes.ok || !blobRes.blob) {
+      showToast('error', 'Download failed. Please retry.');
+      return;
     }
-    return map;
-  }, [privateItems]);
+    const expectedSum = blobRes.checksum || item.checksum;
+    if (expectedSum && item.storedFileName) {
+      const actualSum = await computeBlobSha256(blobRes.blob);
+      if (actualSum && actualSum !== expectedSum) {
+        showToast('error', 'Integrity verification mismatch. Download cancelled.');
+        return;
+      }
+    }
+    const objectUrl = URL.createObjectURL(blobRes.blob);
+    const a = document.createElement('a');
+    a.href = objectUrl;
+    a.download = item.originalFileName || (item.fileType === 'text' ? `${item.name}.txt` : item.name);
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(objectUrl), 1500);
+    showToast('success', 'Download started.');
+  };
+
+  const handleDownloadFolderZip = async (folder: VaultFolder) => {
+    const token = vaultTokenRef.current;
+    if (!token) return;
+    showToast('info', `Building ZIP archive for "${folder.name}"...`);
+    const blobRes = await fetchVaultBlob(
+      `${currentApiBase}/folders/${encodeURIComponent(folder.id)}/download`,
+      token,
+      isSecretScopeActive ? privateTokenRef.current : undefined
+    );
+    if (!blobRes.ok || !blobRes.blob) {
+      showToast('error', 'Folder archive could not be created (it may be empty).');
+      return;
+    }
+    const objectUrl = URL.createObjectURL(blobRes.blob);
+    const a = document.createElement('a');
+    a.href = objectUrl;
+    a.download = `${folder.name.replace(/[^\w\- ]+/g, '_')}.zip`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(objectUrl), 1500);
+    showToast('success', 'Folder ZIP downloaded.');
+  };
+
+  // ---------------------------------------------------------------------------
+  // DERIVED LISTS
+  // ---------------------------------------------------------------------------
+
+  const activeItemsSource = isSecretScopeActive ? secretItems : mainItems;
+  const activeFoldersSource = isSecretScopeActive ? secretFolders : mainFolders;
+  const currentTrashCount = useMemo(() => activeItemsSource.filter((i) => Boolean(i.deletedAt)).length, [activeItemsSource]);
+  const mainTrashCount = useMemo(() => mainItems.filter((i) => Boolean(i.deletedAt)).length, [mainItems]);
+
+  const orderedFolders = useMemo(() => buildFolderTree(activeFoldersSource), [activeFoldersSource]);
+  const mainFolderTree = useMemo(() => buildFolderTree(mainFolders), [mainFolders]);
+  const secretFolderTree = useMemo(() => buildFolderTree(secretFolders), [secretFolders]);
+
+  const visibleFolderCounts = useMemo(() => {
+    const counts: Record<string, number> = {};
+    for (const it of activeItemsSource) {
+      if (it.deletedAt) continue;
+      const key = it.folder || (isSecretScopeActive ? DEFAULT_SECRET_FOLDER : DEFAULT_VAULT_FOLDER);
+      counts[key] = (counts[key] || 0) + 1;
+    }
+    return counts;
+  }, [activeItemsSource, isSecretScopeActive]);
+
+  const filteredItems = useMemo(() => {
+    const inTrashView = isSecretScopeActive ? secretTrashMode : isMainTrash;
+    const selectedFolderName = isSecretScopeActive ? activeSecretFolder : activeView;
+    const q = searchQuery.trim().toLowerCase();
+
+    return activeItemsSource
+      .filter((it) => {
+        if (inTrashView) return Boolean(it.deletedAt);
+        if (it.deletedAt) return false;
+        if (selectedFolderName !== 'ALL' && selectedFolderName !== TECH_LINKS_KEY && selectedFolderName !== DASHBOARD_VIEW_KEY && selectedFolderName !== TRASH_VIEW_KEY && selectedFolderName !== SECRET_VAULT_KEY) {
+          if ((it.folder || '') !== selectedFolderName) return false;
+        }
+        if (typeFilter === 'text' && it.fileType !== 'text') return false;
+        if (typeFilter === 'docs' && !['pdf', 'doc', 'docx', 'xls', 'xlsx'].includes(it.fileType)) return false;
+        if (typeFilter === 'images' && !isImageItem(it)) return false;
+        if (typeFilter === 'archive' && it.fileType !== 'zip') return false;
+        if (q) {
+          const hay = `${it.name} ${it.description || ''} ${it.folder || ''} ${it.originalFileName || ''} ${it.content || ''}`.toLowerCase();
+          if (!hay.includes(q)) return false;
+        }
+        return true;
+      })
+      .sort((a, b) => {
+        let cmp = 0;
+        if (sortField === 'name') cmp = a.name.localeCompare(b.name);
+        else if (sortField === 'sizeBytes') cmp = (a.sizeBytes || 0) - (b.sizeBytes || 0);
+        else if (sortField === 'fileType') cmp = a.fileType.localeCompare(b.fileType);
+        else cmp = new Date(a.updatedAt).getTime() - new Date(b.updatedAt).getTime();
+        return sortDir === 'asc' ? cmp : -cmp;
+      });
+  }, [activeItemsSource, activeSecretFolder, activeView, isMainTrash, isSecretScopeActive, searchQuery, secretTrashMode, sortDir, sortField, typeFilter]);
+
+  const pagedItems = filteredItems.slice(0, visibleCount);
+  const hasMoreItems = filteredItems.length > visibleCount;
 
   const aggregatedLinks = useMemo(() => {
-    const result: Array<{ title: string; url: string; sourceName: string; folder: string }> = [];
-    for (const item of items) {
-      if (!Array.isArray(item.links)) continue;
-      for (const link of item.links) {
-        if (link && isSafeExternalUrl(link.url)) {
-          result.push({
-            title: link.title || link.url,
-            url: link.url,
-            sourceName: item.name,
-            folder: item.folder || DEFAULT_VAULT_FOLDER
-          });
+    const out: Array<{ title: string; url: string; itemName: string; itemId: string }> = [];
+    for (const it of mainItems) {
+      if (it.deletedAt || !Array.isArray(it.links)) continue;
+      for (const l of it.links) {
+        if (isSafeExternalUrl(l.url)) {
+          out.push({ title: l.title || l.url, url: l.url, itemName: it.name, itemId: it.id });
         }
       }
     }
-    const q = searchQuery.trim().toLowerCase();
-    if (!q) return result;
-    return result.filter(
-      (entry) =>
-        entry.title.toLowerCase().includes(q) ||
-        entry.url.toLowerCase().includes(q) ||
-        entry.sourceName.toLowerCase().includes(q)
-    );
-  }, [items, searchQuery]);
+    return out;
+  }, [mainItems]);
 
-  const visibleItems = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
-    return activeDataset.filter((item) => {
-      if (isInPrivateSection) {
-        if (activePrivateFolder !== 'ALL' && (item.folder || DEFAULT_PRIVATE_SUBFOLDER) !== activePrivateFolder) {
-          return false;
-        }
-      } else if (activeView !== 'ALL' && activeView !== TECH_LINKS_KEY) {
-        if ((item.folder || DEFAULT_VAULT_FOLDER) !== activeView) {
-          return false;
-        }
-      }
+  const breadcrumbs = useMemo(() => {
+    if (isSecretScopeActive) {
+      if (secretTrashMode) return [{ id: 'secret-trash', name: 'Trash' }];
+      if (activeSecretFolder === 'ALL') return [];
+      return buildFolderBreadcrumbs(secretFolders, activeSecretFolder);
+    }
+    if (isMainTrash || isDashboard || isLinksView || activeView === 'ALL' || isSecretView) return [];
+    return buildFolderBreadcrumbs(mainFolders, activeView);
+  }, [activeSecretFolder, activeView, isDashboard, isLinksView, isMainTrash, isSecretScopeActive, isSecretView, mainFolders, secretFolders, secretTrashMode]);
 
-      if (typeFilter === 'text' && !isTextItem(item)) return false;
-      if (typeFilter === 'images' && !isImageItem(item)) return false;
-      if (typeFilter === 'pdf' && !isPdfItem(item)) return false;
-      if (typeFilter === 'files' && isTextItem(item)) return false;
-
-      if (!q) return true;
-      return (
-        item.name.toLowerCase().includes(q) ||
-        (item.description && item.description.toLowerCase().includes(q)) ||
-        (item.folder && item.folder.toLowerCase().includes(q)) ||
-        (item.originalFileName && item.originalFileName.toLowerCase().includes(q)) ||
-        (item.content && item.content.toLowerCase().includes(q))
-      );
-    });
-  }, [activeDataset, isInPrivateSection, activePrivateFolder, activeView, typeFilter, searchQuery]);
-
-  const totalStorageBytes = useMemo(
-    () => activeDataset.reduce((sum, item) => sum + (item.sizeBytes || 0), 0),
-    [activeDataset]
-  );
-
-  const defaultTargetFolder = isInPrivateSection
-    ? activePrivateFolder !== 'ALL'
-      ? activePrivateFolder
-      : privateFolders[0]?.name || DEFAULT_PRIVATE_SUBFOLDER
-    : activeView !== 'ALL' && activeView !== TECH_LINKS_KEY && activeView !== PRIVATE_FOLDER_KEY
-      ? activeView
-      : folders[0]?.name || DEFAULT_VAULT_FOLDER;
-
-  if (!isOpen && !isFullScreenPage && !isEmbeddedTab) {
+  const currentFolderObject = useMemo(() => {
+    if (isSecretScopeActive && !secretTrashMode && activeSecretFolder !== 'ALL') {
+      return secretFolders.find((f) => f.name === activeSecretFolder) || null;
+    }
+    if (!isSecretScopeActive && !isMainTrash && !isDashboard && !isLinksView && !isSecretView && activeView !== 'ALL') {
+      return mainFolders.find((f) => f.name === activeView) || null;
+    }
     return null;
+  }, [activeSecretFolder, activeView, isDashboard, isLinksView, isMainTrash, isSecretScopeActive, isSecretView, mainFolders, secretFolders, secretTrashMode]);
+
+  if (!isOpen && !isEmbeddedTab && !isFullScreenPage) return null;
+
+  const shellClass = isEmbeddedTab
+    ? `min-h-[680px] rounded-2xl border overflow-hidden ${p.border}`
+    : 'min-h-screen';
+
+  if (bootLoading) {
+    return (
+      <div className={`${shellClass} ${p.shellBg} flex items-center justify-center p-6`}>
+        <div className="flex flex-col items-center gap-3">
+          <Loader2 size={24} className={`animate-spin ${p.accentText}`} />
+          <span className={`text-sm ${p.muted}`}>Initializing encrypted workspace...</span>
+        </div>
+      </div>
+    );
   }
 
-  const handleExit = () => {
-    if (onBackToWebsite) onBackToWebsite();
-    else onClose();
-  };
-
-  const renderItemIcon = (item: VaultItem) => {
-    if (isTextItem(item)) return <FileText size={16} className="text-sky-400 shrink-0" />;
-    if (isImageItem(item)) return <ImageIcon size={16} className="text-emerald-400 shrink-0" />;
-    if (isPdfItem(item)) return <FileIcon size={16} className="text-rose-400 shrink-0" />;
-    if (item.fileType === 'zip') return <Archive size={16} className="text-amber-400 shrink-0" />;
-    return <FileIcon size={16} className="text-slate-400 shrink-0" />;
-  };
-
-  const containerClasses = isEmbeddedTab
-    ? 'w-full min-h-[680px] rounded-xl border border-white/10 bg-[#080a0f] text-slate-100 overflow-hidden flex flex-col'
-    : 'fixed inset-0 z-[100] bg-[#080a0f] text-slate-100 flex flex-col overflow-hidden';
-
-  // Locked state: clean focused Vault Auth Gate
   if (!vaultToken) {
     return (
-      <div className={containerClasses}>
+      <div className={isEmbeddedTab ? `rounded-2xl overflow-hidden border ${p.border}` : 'min-h-screen'}>
         <VaultAuthGate
           mode="vault"
-          initialized={vaultInitialized}
+          currentTheme={currentTheme}
+          initialized={mainInitialized}
           adminResetAvailable={adminResetAvailable}
           ownerGoogleResetAvailable={ownerGoogleResetAvailable}
-          externalError={vaultLockReason}
-          externalNeedsReload={vaultNeedsReload}
-          onUnlock={handleUnlockVault}
-          onSetupPassword={handleSetupVaultPassword}
-          onAdminResetPassword={handleAdminResetVaultPassword}
-          onOwnerGoogleReset={handleOwnerGoogleResetVaultPassword}
-          onBack={isEmbeddedTab ? undefined : handleExit}
-          onClose={isEmbeddedTab ? undefined : handleExit}
+          externalError={mainAuthError}
+          externalNeedsReload={mainNeedsReload}
+          onUnlock={handleMainUnlock}
+          onSetupPassword={handleMainSetup}
+          onAdminResetPassword={(key, pw) => handleAdminReset('vault', key, pw)}
+          onOwnerGoogleReset={(pw) => handleOwnerGoogleReset('vault', pw)}
+          onBack={onBackToWebsite || onClose}
+          onClose={isFullScreenPage ? onClose : undefined}
           embedded={isEmbeddedTab}
         />
       </div>
     );
   }
 
-  const isCurrentLoading = isInPrivateSection ? isLoadingPrivate : isLoadingVault;
-  const activeHeading = isInPrivateSection
-    ? activePrivateFolder === 'ALL'
-      ? 'Private Folder'
-      : activePrivateFolder
-    : isInLinksSection
-      ? 'Tech Links'
-      : activeView === 'ALL'
-        ? 'All Files & Documents'
-        : activeView;
+  const renderFolderTree = (
+    tree: Array<VaultFolder & { depth: number }>,
+    selectedName: string,
+    onSelect: (name: string) => void,
+    secretAccent: boolean
+  ) => {
+    const tp = getVaultPalette(currentTheme, secretAccent);
+    const counts: Record<string, number> = {};
+    const list = secretAccent ? secretItems : mainItems;
+    for (const it of list) {
+      if (it.deletedAt) continue;
+      const k = it.folder || (secretAccent ? DEFAULT_SECRET_FOLDER : DEFAULT_VAULT_FOLDER);
+      counts[k] = (counts[k] || 0) + 1;
+    }
 
-  const sidebarContent = (
-    <div className="flex flex-col h-full bg-[#0b0d14]">
-      <div className="p-3 space-y-1">
-        <button
-          type="button"
-          onClick={() => {
-            setActiveView('ALL');
-            setMobileSidebarOpen(false);
-          }}
-          className={`w-full h-10 px-3 rounded-lg text-xs font-medium flex items-center justify-between transition-colors cursor-pointer ${
-            activeView === 'ALL'
-              ? 'bg-white/10 text-white'
-              : 'text-slate-400 hover:text-white hover:bg-white/5'
-          }`}
-        >
-          <span className="flex items-center gap-2.5 truncate">
-            <Folder size={15} className="text-[#FF5500] shrink-0" />
-            <span className="truncate">All Files</span>
-          </span>
-          <span className="text-[11px] text-slate-400 tabular-nums">{items.length}</span>
-        </button>
+    const hasChildren = (id: string) => tree.some((cand) => cand.parentId === id);
+    const hiddenParents = new Set<string>();
 
-        <button
-          type="button"
-          onClick={() => {
-            setActiveView(PRIVATE_FOLDER_KEY);
-            setMobileSidebarOpen(false);
-          }}
-          className={`w-full h-10 px-3 rounded-lg text-xs font-medium flex items-center justify-between transition-colors cursor-pointer ${
-            isInPrivateSection
-              ? 'bg-rose-500/15 text-rose-200 border border-rose-500/25'
-              : 'text-slate-400 hover:text-white hover:bg-white/5'
-          }`}
-        >
-          <span className="flex items-center gap-2.5 truncate">
-            {privateToken ? (
-              <Unlock size={15} className="text-rose-400 shrink-0" />
-            ) : (
-              <Shield size={15} className="text-rose-400 shrink-0" />
-            )}
-            <span className="truncate">Private Folder</span>
-          </span>
-          <span className="text-[11px] text-slate-400 tabular-nums">
-            {privateToken ? privateItems.length : 'Locked'}
-          </span>
-        </button>
+    return tree.map((folder) => {
+      if (folder.parentId && (collapsedFolders.has(folder.parentId) || hiddenParents.has(folder.parentId))) {
+        hiddenParents.add(folder.id);
+        return null;
+      }
+      const isSelected =
+        selectedName === folder.name &&
+        (secretAccent ? !secretTrashMode : !isMainTrash && !isDashboard && !isLinksView && !isSecretView);
+      const expandable = hasChildren(folder.id);
+      const isCollapsed = collapsedFolders.has(folder.id);
 
-        <button
-          type="button"
-          onClick={() => {
-            setActiveView(TECH_LINKS_KEY);
-            setMobileSidebarOpen(false);
-          }}
-          className={`w-full h-10 px-3 rounded-lg text-xs font-medium flex items-center justify-between transition-colors cursor-pointer ${
-            isInLinksSection
-              ? 'bg-white/10 text-white'
-              : 'text-slate-400 hover:text-white hover:bg-white/5'
-          }`}
-        >
-          <span className="flex items-center gap-2.5 truncate">
-            <LinkIcon size={15} className="text-sky-400 shrink-0" />
-            <span className="truncate">Tech Links</span>
-          </span>
-          <span className="text-[11px] text-slate-400 tabular-nums">{aggregatedLinks.length}</span>
-        </button>
-      </div>
-
-      {/* Folder List */}
-      <div className="px-3 pt-3 pb-1 flex items-center justify-between border-t border-white/10">
-        <span className="text-[11px] font-medium uppercase tracking-wider text-slate-500">
-          {isInPrivateSection && privateToken ? 'Private Folders' : 'Folders'}
-        </span>
-        {(!isInPrivateSection || privateToken) && (
-          <button
-            type="button"
-            onClick={() => setFolderModalState({ open: true, folder: null })}
-            title="Create new folder"
-            className="w-7 h-7 rounded-md text-slate-400 hover:text-white hover:bg-white/10 flex items-center justify-center cursor-pointer"
-          >
-            <FolderPlus size={14} />
-          </button>
-        )}
-      </div>
-
-      <div className="flex-1 overflow-y-auto px-3 pb-3 space-y-0.5">
-        {isInPrivateSection && privateToken ? (
-          <>
+      return (
+        <div key={folder.id} className="group flex items-center" style={{ paddingLeft: `${folder.depth * 14}px` }}>
+          {expandable ? (
             <button
               type="button"
-              onClick={() => {
-                setActivePrivateFolder('ALL');
-                setMobileSidebarOpen(false);
+              onClick={(e) => {
+                e.stopPropagation();
+                setCollapsedFolders((prev) => {
+                  const next = new Set(prev);
+                  if (next.has(folder.id)) next.delete(folder.id);
+                  else next.add(folder.id);
+                  return next;
+                });
               }}
-              className={`w-full h-9 px-2.5 rounded-lg text-xs flex items-center justify-between transition-colors cursor-pointer ${
-                activePrivateFolder === 'ALL'
-                  ? 'bg-white/10 text-white font-medium'
-                  : 'text-slate-400 hover:text-white hover:bg-white/5'
-              }`}
+              aria-label={isCollapsed ? 'Expand folder' : 'Collapse folder'}
+              className={`w-5 h-5 flex items-center justify-center shrink-0 cursor-pointer ${tp.subtle}`}
             >
-              <span className="truncate">All Private Items</span>
-              <span className="text-[11px] text-slate-500 tabular-nums">{privateItems.length}</span>
+              {isCollapsed ? <ChevronRight size={13} /> : <ChevronDown size={13} />}
             </button>
-            {privateFolders.map((folder) => {
-              const isSelected = activePrivateFolder === folder.name;
-              const isDefault = folder.name === DEFAULT_PRIVATE_SUBFOLDER;
-              const count = privateFolderCounts.get(folder.name) || 0;
-              return (
-                <div
-                  key={folder.id}
-                  className={`group flex items-center gap-1 rounded-lg transition-colors ${
-                    isSelected ? 'bg-white/10 text-white' : 'text-slate-400 hover:text-white hover:bg-white/5'
-                  }`}
-                >
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setActivePrivateFolder(folder.name);
-                      setMobileSidebarOpen(false);
-                    }}
-                    className="flex-1 h-9 px-2.5 text-xs flex items-center justify-between gap-2 min-w-0 cursor-pointer"
-                  >
-                    <span className="flex items-center gap-2 min-w-0">
-                      <span
-                        className="w-2 h-2 rounded-xs shrink-0"
-                        style={{ backgroundColor: folder.color || '#F43F5E' }}
-                      />
-                      <span className="truncate">{folder.name}</span>
-                    </span>
-                    <span className="text-[11px] text-slate-500 tabular-nums shrink-0">{count}</span>
-                  </button>
-                  {!isDefault && (
-                    <div className="hidden group-hover:flex items-center pr-1">
-                      <button
-                        type="button"
-                        onClick={() => setFolderModalState({ open: true, folder })}
-                        aria-label={`Rename ${folder.name}`}
-                        className="w-6 h-6 rounded text-slate-400 hover:text-white flex items-center justify-center cursor-pointer"
-                      >
-                        <Pencil size={12} />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setDeleteTarget({ kind: 'folder', folder })}
-                        aria-label={`Delete ${folder.name}`}
-                        className="w-6 h-6 rounded text-slate-400 hover:text-rose-400 flex items-center justify-center cursor-pointer"
-                      >
-                        <Trash2 size={12} />
-                      </button>
-                    </div>
-                  )}
-                </div>
-              );
-            })}
-          </>
-        ) : (
-          folders.map((folder) => {
-            const isSelected = activeView === folder.name;
-            const isCore = folder.name === DEFAULT_VAULT_FOLDER || folder.name === '00 – Private & Confidential';
-            const count = folderCounts.get(folder.name) || 0;
-            return (
-              <div
-                key={folder.id}
-                className={`group flex items-center gap-1 rounded-lg transition-colors ${
-                  isSelected ? 'bg-white/10 text-white' : 'text-slate-400 hover:text-white hover:bg-white/5'
-                }`}
-              >
-                <button
-                  type="button"
-                  onClick={() => {
-                    setActiveView(folder.name);
-                    setMobileSidebarOpen(false);
-                  }}
-                  className="flex-1 h-9 px-2.5 text-xs flex items-center justify-between gap-2 min-w-0 cursor-pointer"
-                >
-                  <span className="flex items-center gap-2 min-w-0">
-                    <span
-                      className="w-2 h-2 rounded-xs shrink-0"
-                      style={{ backgroundColor: folder.color || '#FF5500' }}
-                    />
-                    <span className="truncate">{folder.name}</span>
-                  </span>
-                  <span className="text-[11px] text-slate-500 tabular-nums shrink-0">{count}</span>
-                </button>
-                {!isCore && (
-                  <div className="hidden group-hover:flex items-center pr-1">
-                    <button
-                      type="button"
-                      onClick={() => setFolderModalState({ open: true, folder })}
-                      aria-label={`Rename ${folder.name}`}
-                      className="w-6 h-6 rounded text-slate-400 hover:text-white flex items-center justify-center cursor-pointer"
-                    >
-                      <Pencil size={12} />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setDeleteTarget({ kind: 'folder', folder })}
-                      aria-label={`Delete ${folder.name}`}
-                      className="w-6 h-6 rounded text-slate-400 hover:text-rose-400 flex items-center justify-center cursor-pointer"
-                    >
-                      <Trash2 size={12} />
-                    </button>
-                  </div>
-                )}
-              </div>
-            );
-          })
-        )}
-      </div>
+          ) : (
+            <span className="w-5 shrink-0" />
+          )}
+          <button
+            type="button"
+            onClick={() => {
+              onSelect(folder.name);
+              setSidebarOpen(false);
+            }}
+            className={`flex-1 min-w-0 h-9 px-2.5 rounded-lg flex items-center justify-between gap-2 text-xs font-medium transition-colors cursor-pointer ${
+              isSelected ? tp.navActive : tp.navIdle
+            }`}
+          >
+            <span className="flex items-center gap-2 min-w-0">
+              <span
+                className="w-2 h-2 rounded-full shrink-0"
+                style={{ backgroundColor: tp.isMono ? (isSelected ? '#000' : '#71717A') : (folder.color || tp.accentDotColor) }}
+              />
+              <span className="truncate">{folder.name}</span>
+            </span>
+            <span className={`text-[11px] tabular-nums shrink-0 ${isSelected && tp.isMono ? 'text-zinc-600' : tp.subtle}`}>
+              {counts[folder.name] || 0}
+            </span>
+          </button>
+        </div>
+      );
+    });
+  };
 
-      {/* Sidebar Footer */}
-      <div className="p-3 border-t border-white/10 space-y-2">
+  const sidebarContent = (
+    <div className={`h-full flex flex-col border-r ${p.sidebarBg}`}>
+      {/* Brand */}
+      <div className={`px-4 h-16 border-b flex items-center justify-between gap-2 shrink-0 ${p.border}`}>
+        <div className="flex items-center gap-2.5 min-w-0">
+          <div className={`w-9 h-9 rounded-xl border flex items-center justify-center shrink-0 ${p.accentIconBox}`}>
+            {isSecretView ? <ShieldAlert size={18} /> : <Lock size={17} />}
+          </div>
+          <div className="min-w-0">
+            <div className={`text-sm font-semibold truncate ${p.heading}`}>
+              {isSecretView ? 'Secret Vault' : 'TechVanta Vault'}
+            </div>
+            <div className={`text-[11px] ${p.subtle}`}>
+              {isSecretView ? 'Isolated layer' : 'AES-256 encrypted'}
+            </div>
+          </div>
+        </div>
         <button
           type="button"
-          onClick={() => {
-            setPasswordModalMode(isInPrivateSection && privateToken ? 'private' : 'vault');
-            setMobileSidebarOpen(false);
-          }}
-          className="w-full h-9 px-3 rounded-lg text-xs text-slate-400 hover:text-white hover:bg-white/5 flex items-center gap-2 transition-colors cursor-pointer"
+          onClick={() => setSidebarOpen(false)}
+          aria-label="Close sidebar"
+          className={`lg:hidden w-9 h-9 rounded-lg flex items-center justify-center cursor-pointer ${p.muted} ${p.hoverBg}`}
         >
-          <KeyRound size={14} />
-          <span>{isInPrivateSection && privateToken ? 'Private Password' : 'Vault Password'}</span>
+          <X size={18} />
         </button>
-        <div className="px-3 text-[11px] text-slate-500 tabular-nums">
-          {activeDataset.length} item{activeDataset.length === 1 ? '' : 's'} · {formatBytes(totalStorageBytes)}
+      </div>
+
+      {/* Primary Nav */}
+      <nav className="flex-1 overflow-y-auto px-3 py-4 space-y-5">
+        <div className="space-y-1">
+          <button
+            type="button"
+            onClick={() => { setActiveView('ALL'); setSidebarOpen(false); }}
+            className={`w-full h-9 px-3 rounded-lg flex items-center justify-between text-xs font-medium transition-colors cursor-pointer ${
+              activeView === 'ALL' ? pMain.navActive : p.navIdle
+            }`}
+          >
+            <span className="flex items-center gap-2.5"><FolderOpen size={15} /> All Files</span>
+            <span className={`text-[11px] tabular-nums ${activeView === 'ALL' && p.isMono ? 'text-zinc-600' : p.subtle}`}>
+              {mainItems.filter((i) => !i.deletedAt).length}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => { setActiveView(DASHBOARD_VIEW_KEY); setSidebarOpen(false); }}
+            className={`w-full h-9 px-3 rounded-lg flex items-center gap-2.5 text-xs font-medium transition-colors cursor-pointer ${
+              isDashboard ? pMain.navActive : p.navIdle
+            }`}
+          >
+            <LayoutDashboard size={15} /> Security Dashboard
+          </button>
+
+          <button
+            type="button"
+            onClick={() => { setActiveView(TECH_LINKS_KEY); setSidebarOpen(false); }}
+            className={`w-full h-9 px-3 rounded-lg flex items-center justify-between text-xs font-medium transition-colors cursor-pointer ${
+              isLinksView ? pMain.navActive : p.navIdle
+            }`}
+          >
+            <span className="flex items-center gap-2.5"><Link2 size={15} /> Reference Links</span>
+            <span className={`text-[11px] tabular-nums ${isLinksView && p.isMono ? 'text-zinc-600' : p.subtle}`}>
+              {aggregatedLinks.length}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => { setActiveView(TRASH_VIEW_KEY); setSidebarOpen(false); }}
+            className={`w-full h-9 px-3 rounded-lg flex items-center justify-between text-xs font-medium transition-colors cursor-pointer ${
+              isMainTrash ? pMain.navActive : p.navIdle
+            }`}
+          >
+            <span className="flex items-center gap-2.5"><Trash2 size={15} /> Trash</span>
+            <span className={`text-[11px] tabular-nums ${isMainTrash && p.isMono ? 'text-zinc-600' : p.subtle}`}>
+              {mainTrashCount}
+            </span>
+          </button>
         </div>
+
+        {/* Secret Vault Switch */}
+        <div className={`pt-3 border-t ${p.border}`}>
+          <button
+            type="button"
+            onClick={() => { setActiveView(SECRET_VAULT_KEY); setSecretTrashMode(false); setSidebarOpen(false); }}
+            className={`w-full h-10 px-3 rounded-xl border flex items-center justify-between text-xs font-semibold transition-all cursor-pointer ${
+              isSecretView ? p.secretNavActive : p.secretNavIdle
+            }`}
+          >
+            <span className="flex items-center gap-2.5">
+              <ShieldAlert size={15} />
+              <span>Secret Vault</span>
+            </span>
+            <span className="text-[10px] font-medium opacity-80">
+              {isSecretUnlocked ? 'Open' : 'Locked'}
+            </span>
+          </button>
+        </div>
+
+        {/* Folders Section */}
+        {isSecretScopeActive ? (
+          <div className={`space-y-1.5 pt-3 border-t ${p.border}`}>
+            <div className="px-2 flex items-center justify-between">
+              <span className={`text-[11px] font-semibold ${p.accentText}`}>Secret Folders</span>
+              <button
+                type="button"
+                onClick={() => setFolderModal({ open: true, initial: null, parentId: null })}
+                aria-label="New secret folder"
+                className={`w-7 h-7 rounded-md flex items-center justify-center cursor-pointer ${p.accentText} ${p.hoverBg}`}
+              >
+                <FolderPlus size={14} />
+              </button>
+            </div>
+            <button
+              type="button"
+              onClick={() => { setActiveSecretFolder('ALL'); setSecretTrashMode(false); setSidebarOpen(false); }}
+              className={`w-full h-9 px-3 rounded-lg flex items-center justify-between text-xs font-medium cursor-pointer ${
+                activeSecretFolder === 'ALL' && !secretTrashMode ? p.navActive : p.navIdle
+              }`}
+            >
+              <span>All Secret Files</span>
+              <span className={`text-[11px] tabular-nums ${p.subtle}`}>{secretItems.filter((i) => !i.deletedAt).length}</span>
+            </button>
+            {renderFolderTree(secretFolderTree, activeSecretFolder, (n) => { setActiveSecretFolder(n); setSecretTrashMode(false); }, true)}
+            <button
+              type="button"
+              onClick={() => { setSecretTrashMode(true); setSidebarOpen(false); }}
+              className={`w-full h-9 px-3 rounded-lg flex items-center justify-between text-xs font-medium cursor-pointer ${
+                secretTrashMode ? p.navActive : p.navIdle
+              }`}
+            >
+              <span className="flex items-center gap-2"><Trash2 size={13} /> Secret Trash</span>
+              <span className={`text-[11px] tabular-nums ${p.subtle}`}>{currentTrashCount}</span>
+            </button>
+          </div>
+        ) : (
+          <div className={`space-y-1.5 pt-3 border-t ${p.border}`}>
+            <div className="px-2 flex items-center justify-between">
+              <span className={`text-[11px] font-semibold ${p.muted}`}>Folders</span>
+              <button
+                type="button"
+                onClick={() => setFolderModal({ open: true, initial: null, parentId: null })}
+                aria-label="Create folder"
+                className={`w-7 h-7 rounded-md flex items-center justify-center cursor-pointer ${p.muted} ${p.hoverBg}`}
+              >
+                <FolderPlus size={14} />
+              </button>
+            </div>
+            <div className="space-y-0.5">
+              {renderFolderTree(mainFolderTree, activeView, (n) => setActiveView(n), false)}
+            </div>
+          </div>
+        )}
+      </nav>
+
+      {/* Footer Controls */}
+      <div className={`p-3 border-t space-y-2 shrink-0 ${p.border}`}>
+        <div className={`px-3 py-2 rounded-lg flex items-center justify-between text-[11px] ${p.subtleSurface} ${p.muted}`}>
+          <span className="flex items-center gap-1.5">
+            <Clock size={12} className={p.accentText} /> Auto-lock
+          </span>
+          <span className={`font-mono tabular-nums font-medium ${p.heading}`}>{formatCountdown(mainRemainingSec)}</span>
+        </div>
+        <div className="grid grid-cols-2 gap-1.5">
+          <button
+            type="button"
+            onClick={() => setPasswordModalMode('vault')}
+            className={`h-9 rounded-lg text-xs font-medium inline-flex items-center justify-center gap-1.5 cursor-pointer ${p.secondaryBtn}`}
+          >
+            <KeyRound size={13} /> Password
+          </button>
+          <button
+            type="button"
+            onClick={() => void handleLockMain()}
+            className={`h-9 rounded-lg border text-xs font-medium inline-flex items-center justify-center gap-1.5 cursor-pointer ${p.secondaryBtn} hover:text-rose-500`}
+          >
+            <LogOut size={13} /> Lock
+          </button>
+        </div>
+        {(onBackToWebsite || isFullScreenPage) && (
+          <button
+            type="button"
+            onClick={onBackToWebsite || onClose}
+            className={`w-full h-9 rounded-lg text-xs font-medium inline-flex items-center justify-center gap-1.5 cursor-pointer ${p.muted} ${p.hoverBg}`}
+          >
+            <ArrowLeft size={13} /> Back to TechVanta
+          </button>
+        )}
       </div>
     </div>
   );
 
+  const pageHeading = isSecretView
+    ? 'Secret Vault'
+    : isDashboard
+      ? 'Security Dashboard'
+      : isLinksView
+        ? 'Reference Links'
+        : isMainTrash
+          ? 'Trash'
+          : activeView === 'ALL'
+            ? 'All Encrypted Files'
+            : activeView;
+
+  const showFileToolbar = !isDashboard && !isLinksView && (!isSecretView || isSecretUnlocked);
+  const inTrash = isSecretScopeActive ? secretTrashMode : isMainTrash;
+
   return (
-    <div className={containerClasses}>
-      {/* Compact Top Workspace Bar */}
-      <header className="h-14 px-3 sm:px-4 border-b border-white/10 bg-[#0b0d14] flex items-center justify-between gap-2 shrink-0">
-        <div className="flex items-center gap-2 sm:gap-3 min-w-0">
-          <button
-            type="button"
-            onClick={() => setMobileSidebarOpen((v) => !v)}
-            aria-label="Toggle folders menu"
-            className="lg:hidden w-9 h-9 rounded-lg border border-white/10 text-slate-300 hover:text-white hover:bg-white/5 flex items-center justify-center cursor-pointer shrink-0"
-          >
-            {mobileSidebarOpen ? <X size={18} /> : <Menu size={18} />}
-          </button>
+    <div className={`${shellClass} ${p.shellBg} flex relative`}>
+      {/* Desktop Sidebar */}
+      <aside className={`hidden lg:block w-[264px] shrink-0 ${isEmbeddedTab ? 'self-stretch' : 'sticky top-0 h-screen'}`}>
+        {sidebarContent}
+      </aside>
 
-          <div className="flex items-center gap-2 min-w-0">
-            <div className="w-8 h-8 rounded-lg bg-[#FF5500]/15 border border-[#FF5500]/30 text-[#FF5500] flex items-center justify-center shrink-0">
-              <Lock size={15} />
-            </div>
-            <div className="min-w-0">
-              <h1 className="text-sm font-semibold text-white truncate">TechVanta Vault</h1>
-            </div>
-          </div>
-
-          {/* Honest, calm sync state */}
-          <div className="hidden md:flex items-center gap-1.5 pl-2 border-l border-white/10 text-xs shrink-0 whitespace-nowrap">
-            <span
-              className={`w-1.5 h-1.5 rounded-full ${
-                syncStatus === 'live'
-                  ? 'bg-emerald-400'
-                  : syncStatus === 'syncing'
-                    ? 'bg-sky-400'
-                    : 'bg-rose-400'
-              }`}
-            />
-            <span
-              className={
-                syncStatus === 'live'
-                  ? 'text-slate-300'
-                  : syncStatus === 'syncing'
-                    ? 'text-sky-300'
-                    : 'text-rose-300'
-              }
-            >
-              {syncStatus === 'live' ? 'Live Sync' : syncStatus === 'syncing' ? 'Syncing' : 'Offline'}
-            </span>
-          </div>
+      {/* Mobile Drawer */}
+      {sidebarOpen && (
+        <div className="fixed inset-0 z-[100] lg:hidden flex">
+          <div className={`fixed inset-0 ${p.overlayBg}`} onClick={() => setSidebarOpen(false)} />
+          <aside className="relative w-[280px] max-w-[85vw] h-full z-10">{sidebarContent}</aside>
         </div>
+      )}
 
-        <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
-          {/* Wall-clock 5-min session timer */}
-          <button
-            type="button"
-            onClick={() => void pingSession(true)}
-            title="Inactivity auto-lock countdown — click to reset to 05:00"
-            className={`h-9 px-2.5 rounded-lg border text-xs font-mono font-medium tabular-nums flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 transition-colors ${
-              remainingSeconds <= 30
-                ? 'bg-rose-500/15 border-rose-500/40 text-rose-300'
-                : remainingSeconds <= 60
-                  ? 'bg-amber-500/15 border-amber-500/40 text-amber-300'
-                  : 'bg-[#080a0f] border-white/10 text-slate-300 hover:border-white/20'
-            }`}
-          >
-            <Clock size={13} />
-            <span>{formatCountdown(remainingSeconds)}</span>
-          </button>
-
-          {(!isInPrivateSection || privateToken) && !isInLinksSection && (
-            <>
-              <button
-                type="button"
-                onClick={() => setEditorState({ open: true, item: null })}
-                className={`h-9 px-2.5 sm:px-3.5 rounded-lg text-white text-xs font-semibold flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 transition-colors ${
-                  isInPrivateSection ? 'bg-rose-600 hover:bg-rose-500' : 'bg-[#FF5500] hover:bg-[#e84d00]'
-                }`}
-              >
-                <Plus size={15} />
-                <span className="hidden sm:inline">New Doc</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => setUploadOpen(true)}
-                className="h-9 px-2.5 sm:px-3 rounded-lg border border-white/15 bg-white/5 hover:bg-white/10 text-white text-xs font-medium flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 transition-colors"
-              >
-                <Upload size={14} />
-                <span className="hidden sm:inline">Upload</span>
-              </button>
-            </>
-          )}
-
-          <button
-            type="button"
-            onClick={() => lockVault()}
-            title="Lock Vault"
-            className="h-9 px-2.5 rounded-lg border border-white/10 text-slate-300 hover:text-white hover:bg-white/5 text-xs font-medium flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
-          >
-            <Lock size={14} />
-            <span className="hidden md:inline">Lock</span>
-          </button>
-
-          {!isEmbeddedTab && (
+      {/* Main Content */}
+      <div className="flex-1 min-w-0 flex flex-col">
+        {/* Top Bar */}
+        <header className={`h-16 px-4 sm:px-6 border-b flex items-center justify-between gap-3 sticky top-0 z-30 ${p.headerBg}`}>
+          <div className="flex items-center gap-3 min-w-0">
             <button
               type="button"
-              onClick={handleExit}
-              title="Back to website"
-              className="h-9 px-2.5 rounded-lg border border-white/10 text-slate-300 hover:text-white hover:bg-white/5 text-xs font-medium flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
+              onClick={() => setSidebarOpen(true)}
+              aria-label="Open navigation"
+              className={`lg:hidden w-10 h-10 rounded-xl flex items-center justify-center shrink-0 cursor-pointer ${p.secondaryBtn}`}
             >
-              <ArrowLeft size={14} />
-              <span className="hidden md:inline">Website</span>
+              <Menu size={18} />
             </button>
-          )}
-        </div>
-      </header>
-
-      {/* Low-time warning banner (<= 60s) */}
-      {remainingSeconds > 0 && remainingSeconds <= 60 && (
-        <div
-          role="status"
-          aria-live="polite"
-          className={`px-4 py-2 border-b text-xs flex items-center justify-between gap-3 shrink-0 ${
-            remainingSeconds <= 30
-              ? 'bg-rose-500/15 border-rose-500/30 text-rose-200'
-              : 'bg-amber-500/15 border-amber-500/30 text-amber-200'
-          }`}
-        >
-          <span>
-            Vault locks automatically in <strong className="tabular-nums">{formatCountdown(remainingSeconds)}</strong> due to inactivity.
-          </span>
-          <button
-            type="button"
-            onClick={() => void pingSession(true)}
-            className="h-7 px-3 rounded-md bg-white/15 hover:bg-white/25 text-white font-medium cursor-pointer shrink-0"
-          >
-            Stay Active
-          </button>
-        </div>
-      )}
-
-      {/* Offline recovery banner */}
-      {syncStatus === 'offline' && (
-        <div className="px-4 py-2 border-b border-rose-500/25 bg-rose-500/10 text-rose-200 text-xs flex items-center justify-between gap-3 shrink-0">
-          <div className="flex items-center gap-2">
-            <WifiOff size={14} className="shrink-0" />
-            <span>Connection interrupted. Changes will resume syncing when you reconnect.</span>
+            <div className="min-w-0">
+              <h1 className={`text-base sm:text-lg font-semibold truncate ${p.heading}`}>
+                {isSecretScopeActive && activeSecretFolder !== 'ALL' && !secretTrashMode
+                  ? activeSecretFolder
+                  : isSecretScopeActive && secretTrashMode
+                    ? 'Secret Trash'
+                    : pageHeading}
+              </h1>
+              {breadcrumbs.length > 1 && (
+                <div className={`flex items-center gap-1 text-[11px] truncate ${p.subtle}`}>
+                  {breadcrumbs.map((b, i) => (
+                    <React.Fragment key={b.id}>
+                      {i > 0 && <ChevronRight size={11} />}
+                      <button
+                        type="button"
+                        onClick={() => (isSecretScopeActive ? setActiveSecretFolder(b.name) : setActiveView(b.name))}
+                        className="hover:underline cursor-pointer truncate"
+                      >
+                        {b.name}
+                      </button>
+                    </React.Fragment>
+                  ))}
+                </div>
+              )}
+            </div>
           </div>
-          <button
-            type="button"
-            onClick={() => {
-              void fetchVaultData(false);
-              if (privateTokenRef.current) void fetchPrivateData(false);
-            }}
-            className="h-7 px-3 rounded-md bg-white/10 hover:bg-white/20 text-white font-medium flex items-center gap-1.5 cursor-pointer shrink-0"
-          >
-            <RefreshCw size={12} />
-            <span>Retry</span>
-          </button>
-        </div>
-      )}
 
-      {/* Main Split Workspace */}
-      <div className="flex-1 flex min-h-0 relative">
-        {/* Desktop Sidebar */}
-        <aside className="hidden lg:block w-64 border-r border-white/10 shrink-0">{sidebarContent}</aside>
+          <div className="flex items-center gap-2 shrink-0">
+            <div className={`hidden sm:flex items-center gap-1.5 text-xs px-2.5 h-9 rounded-lg border ${p.border} ${p.subtleSurface} ${p.muted}`}>
+              {syncStatus === 'offline' ? (
+                <WifiOff size={13} className={p.isMono ? '' : 'text-amber-500'} />
+              ) : isSyncing ? (
+                <RefreshCw size={13} className={`animate-spin ${p.accentText}`} />
+              ) : (
+                <Wifi size={13} className={p.isMono ? '' : 'text-emerald-500'} />
+              )}
+              <span>
+                {syncStatus === 'offline'
+                  ? `Offline${offlineQueue.length > 0 ? ` (${offlineQueue.length})` : ''}`
+                  : isSyncing
+                    ? 'Syncing'
+                    : 'Synced'}
+              </span>
+            </div>
 
-        {/* Mobile Drawer Sidebar */}
-        {mobileSidebarOpen && (
-          <div className="lg:hidden fixed inset-0 top-14 z-[110] flex">
-            <div className="w-72 max-w-[82vw] h-full border-r border-white/10 shadow-2xl">{sidebarContent}</div>
-            <div
-              className="flex-1 bg-black/60"
-              onClick={() => setMobileSidebarOpen(false)}
+            {isSecretScopeActive && (
+              <>
+                <span className={`hidden md:inline-flex items-center gap-1.5 text-[11px] font-mono px-2.5 h-9 rounded-lg border tabular-nums ${p.border} ${p.subtleSurface} ${p.accentText}`}>
+                  <Clock size={12} /> {formatCountdown(secretRemainingSec)}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setPasswordModalMode('private')}
+                  title="Change Secret Vault password"
+                  className={`h-9 px-2.5 rounded-lg text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer ${p.secondaryBtn}`}
+                >
+                  <KeyRound size={13} />
+                  <span className="hidden xl:inline">Password</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void handleLockSecret()}
+                  className={`h-9 px-2.5 rounded-lg text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer ${p.secondaryBtn}`}
+                >
+                  <Lock size={13} />
+                  <span className="hidden sm:inline">Lock Secret</span>
+                </button>
+              </>
+            )}
+
+            {showFileToolbar && !inTrash && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => setEditorItem(null)}
+                  className={`h-9 px-3 rounded-xl text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer ${p.secondaryBtn}`}
+                >
+                  <Plus size={14} />
+                  <span className="hidden sm:inline">New Note</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setUploadOpen(true)}
+                  className={`h-9 px-3.5 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer transition-colors ${p.primaryBtn}`}
+                >
+                  <Upload size={14} />
+                  <span className="hidden sm:inline">Upload</span>
+                </button>
+              </>
+            )}
+          </div>
+        </header>
+
+        {/* Body */}
+        <main className="flex-1 p-4 sm:p-6 max-w-7xl w-full mx-auto space-y-5">
+          {isSecretView && !isSecretUnlocked ? (
+            <VaultAuthGate
+              mode="private"
+              currentTheme={currentTheme}
+              initialized={secretInitialized}
+              adminResetAvailable={adminResetAvailable}
+              ownerGoogleResetAvailable={ownerGoogleResetAvailable}
+              externalError={secretAuthError}
+              externalNeedsReload={secretNeedsReload}
+              onUnlock={handleSecretUnlock}
+              onSetupPassword={handleSecretSetup}
+              onAdminResetPassword={(key, pw) => handleAdminReset('private', key, pw)}
+              onOwnerGoogleReset={(pw) => handleOwnerGoogleReset('private', pw)}
+              onBack={() => setActiveView('ALL')}
+              embedded={true}
             />
-          </div>
-        )}
-
-        {/* Content Viewport */}
-        <main className="flex-1 min-w-0 flex flex-col overflow-hidden bg-[#080a0f]">
-          {isInPrivateSection && !privateToken ? (
-            <div className="flex-1 overflow-y-auto">
-              <VaultAuthGate
-                mode="private"
-                initialized={privateInitialized}
-                adminResetAvailable={adminResetAvailable}
-                ownerGoogleResetAvailable={ownerGoogleResetAvailable}
-                externalError={privateLockReason}
-                onUnlock={handleUnlockPrivateFolder}
-                onSetupPassword={handleSetupPrivatePassword}
-                onAdminResetPassword={handleAdminResetPrivatePassword}
-                onOwnerGoogleReset={handleOwnerGoogleResetPrivatePassword}
-                onBack={() => setActiveView('ALL')}
-              />
+          ) : isDashboard ? (
+            <VaultDashboardPanel
+              vaultToken={vaultToken}
+              currentTheme={currentTheme}
+              onSettingsUpdated={(s) => setVaultSettings((prev) => ({ ...prev, ...s }))}
+              onSessionExpired={() => clearMainSession('Your session expired. Sign in again.', true)}
+              onNotify={showToast}
+            />
+          ) : isLinksView ? (
+            <div className="space-y-4">
+              <div>
+                <h2 className={`text-lg font-semibold ${p.heading}`}>Aggregated Reference Links</h2>
+                <p className={`text-xs mt-0.5 ${p.muted}`}>All verified external URLs attached to Main Vault notes.</p>
+              </div>
+              {aggregatedLinks.length === 0 ? (
+                <div className={`rounded-2xl border p-12 text-center ${p.panel}`}>
+                  <Link2 size={28} className={`mx-auto mb-3 ${p.subtle}`} />
+                  <div className={`text-sm font-medium ${p.heading}`}>No links saved yet</div>
+                  <div className={`text-xs mt-1 ${p.muted}`}>Attach reference links when creating or editing any Vault note.</div>
+                </div>
+              ) : (
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                  {aggregatedLinks.map((lnk, idx) => (
+                    <a
+                      key={`${lnk.itemId}_${lnk.url}_${idx}`}
+                      href={lnk.url}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className={`p-4 rounded-xl border transition-all flex items-start justify-between gap-3 ${p.panel} ${p.cardHover}`}
+                    >
+                      <div className="min-w-0">
+                        <div className={`text-sm font-medium truncate ${p.heading}`}>{lnk.title}</div>
+                        <div className={`text-xs truncate mt-0.5 ${p.accentText}`}>{lnk.url}</div>
+                        <div className={`text-[11px] mt-1.5 ${p.subtle}`}>From: {lnk.itemName}</div>
+                      </div>
+                      <ExternalLink size={15} className={`shrink-0 mt-0.5 ${p.subtle}`} />
+                    </a>
+                  ))}
+                </div>
+              )}
             </div>
           ) : (
             <>
-              {/* Workspace Toolbar */}
-              <div className="px-4 sm:px-6 py-4 border-b border-white/10 space-y-3 shrink-0">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="min-w-0">
-                    <h2 className="text-base sm:text-lg font-semibold text-white truncate">{activeHeading}</h2>
-                    <p className="text-xs text-slate-400 mt-0.5 tabular-nums">
-                      {isInLinksSection
-                        ? `${aggregatedLinks.length} saved link${aggregatedLinks.length === 1 ? '' : 's'}`
-                        : `${visibleItems.length} of ${activeDataset.length} item${activeDataset.length === 1 ? '' : 's'}`}
-                    </p>
-                  </div>
-
-                  <div className="flex items-center gap-2">
-                    {isInPrivateSection && privateToken && (
-                      <button
-                        type="button"
-                        onClick={() => lockPrivateFolder()}
-                        className="h-9 px-3 rounded-lg border border-rose-500/30 bg-rose-500/10 hover:bg-rose-500/20 text-rose-200 text-xs font-medium flex items-center gap-1.5 cursor-pointer"
-                      >
-                        <Lock size={13} />
-                        <span>Lock Private</span>
-                      </button>
-                    )}
-
-                    <button
-                      type="button"
-                      onClick={() => {
-                        if (isInPrivateSection) void fetchPrivateData(false);
-                        else void fetchVaultData(false);
-                      }}
-                      title="Refresh items"
-                      className="w-9 h-9 rounded-lg border border-white/10 bg-white/5 hover:bg-white/10 text-slate-300 hover:text-white flex items-center justify-center cursor-pointer"
-                    >
-                      <RefreshCw size={14} className={isCurrentLoading ? 'animate-spin' : ''} />
-                    </button>
-
-                    {!isInLinksSection && (
-                      <div className="flex items-center rounded-lg border border-white/10 bg-[#0b0d14] p-0.5">
-                        <button
-                          type="button"
-                          onClick={() => setViewMode('list')}
-                          aria-label="List view"
-                          className={`w-8 h-8 rounded-md flex items-center justify-center cursor-pointer ${
-                            viewMode === 'list' ? 'bg-white/10 text-white' : 'text-slate-400 hover:text-white'
-                          }`}
-                        >
-                          <List size={15} />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setViewMode('grid')}
-                          aria-label="Grid view"
-                          className={`w-8 h-8 rounded-md flex items-center justify-center cursor-pointer ${
-                            viewMode === 'grid' ? 'bg-white/10 text-white' : 'text-slate-400 hover:text-white'
-                          }`}
-                        >
-                          <LayoutGrid size={15} />
-                        </button>
-                      </div>
-                    )}
-                  </div>
+              {/* Toolbar */}
+              <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
+                <div className="relative flex-1 max-w-md">
+                  <Search size={15} className={`absolute left-3.5 top-1/2 -translate-y-1/2 ${p.subtle}`} />
+                  <input
+                    type="search"
+                    value={searchQuery}
+                    onChange={(e) => setSearchQuery(e.target.value)}
+                    placeholder={inTrash ? 'Search Trash...' : isSecretScopeActive ? 'Search Secret Vault...' : 'Search files and notes...'}
+                    className={`w-full h-10 rounded-xl border pl-10 pr-4 text-sm outline-none ${p.input}`}
+                  />
                 </div>
 
-                <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5">
-                  <div className="relative flex-1">
-                    <Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-500 pointer-events-none" />
-                    <input
-                      type="text"
-                      value={searchQuery}
-                      onChange={(e) => setSearchQuery(e.target.value)}
-                      placeholder={
-                        isInLinksSection
-                          ? 'Search links by title, URL, or source document...'
-                          : 'Search by title, folder, filename, or text content...'
-                      }
-                      className="w-full h-10 bg-[#0f111a] border border-white/10 focus:border-white/25 rounded-lg pl-9 pr-8 text-xs sm:text-sm text-white placeholder-slate-500 outline-none transition-colors"
-                    />
-                    {searchQuery && (
-                      <button
-                        type="button"
-                        onClick={() => setSearchQuery('')}
-                        aria-label="Clear search"
-                        className="absolute right-2 top-1/2 -translate-y-1/2 w-6 h-6 text-slate-400 hover:text-white flex items-center justify-center cursor-pointer"
-                      >
-                        <X size={14} />
-                      </button>
-                    )}
+                <div className="flex flex-wrap items-center gap-2">
+                  {!inTrash && (
+                    <select
+                      aria-label="Filter by type"
+                      value={typeFilter}
+                      onChange={(e) => setTypeFilter(e.target.value as any)}
+                      className={`h-10 rounded-xl border px-3 text-xs outline-none ${p.input}`}
+                    >
+                      <option value="all" className={p.selectOption}>All types</option>
+                      <option value="text" className={p.selectOption}>Notes</option>
+                      <option value="docs" className={p.selectOption}>Documents</option>
+                      <option value="images" className={p.selectOption}>Images</option>
+                      <option value="archive" className={p.selectOption}>Archives</option>
+                    </select>
+                  )}
+
+                  <div className={`flex items-center rounded-xl border overflow-hidden ${p.panelAlt}`}>
+                    <select
+                      aria-label="Sort field"
+                      value={sortField}
+                      onChange={(e) => setSortField(e.target.value as SortField)}
+                      className={`h-10 bg-transparent px-3 text-xs outline-none ${p.text}`}
+                    >
+                      <option value="updatedAt" className={p.selectOption}>Updated</option>
+                      <option value="name" className={p.selectOption}>Name</option>
+                      <option value="sizeBytes" className={p.selectOption}>Size</option>
+                      <option value="fileType" className={p.selectOption}>Type</option>
+                    </select>
+                    <button
+                      type="button"
+                      onClick={() => setSortDir((d) => (d === 'asc' ? 'desc' : 'asc'))}
+                      aria-label="Toggle sort direction"
+                      className={`h-10 w-9 border-l flex items-center justify-center cursor-pointer ${p.border} ${p.muted} ${p.hoverBg}`}
+                    >
+                      <ArrowUpDown size={13} />
+                    </button>
                   </div>
 
-                  {!isInLinksSection && (
-                    <div className="flex items-center gap-1 overflow-x-auto pb-0.5 sm:pb-0">
-                      {(
-                        [
-                          { id: 'all', label: 'All' },
-                          { id: 'text', label: 'Text' },
-                          { id: 'files', label: 'Files' },
-                          { id: 'images', label: 'Images' },
-                          { id: 'pdf', label: 'PDF' }
-                        ] as Array<{ id: TypeFilter; label: string }>
-                      ).map((tab) => (
-                        <button
-                          key={tab.id}
-                          type="button"
-                          onClick={() => setTypeFilter(tab.id)}
-                          className={`h-9 px-3 rounded-lg text-xs font-medium whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
-                            typeFilter === tab.id
-                              ? 'bg-white/12 text-white'
-                              : 'text-slate-400 hover:text-white hover:bg-white/5'
-                          }`}
-                        >
-                          {tab.label}
-                        </button>
-                      ))}
+                  <div className={`flex items-center p-0.5 rounded-xl border ${p.panelAlt}`}>
+                    <button
+                      type="button"
+                      onClick={() => setViewMode('list')}
+                      aria-label="List view"
+                      className={`w-9 h-9 rounded-lg flex items-center justify-center cursor-pointer ${
+                        viewMode === 'list' ? p.navActive : p.muted
+                      }`}
+                    >
+                      <List size={15} />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setViewMode('grid')}
+                      aria-label="Grid view"
+                      className={`w-9 h-9 rounded-lg flex items-center justify-center cursor-pointer ${
+                        viewMode === 'grid' ? p.navActive : p.muted
+                      }`}
+                    >
+                      <LayoutGrid size={15} />
+                    </button>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() => (isSecretScopeActive ? void syncSecretVault(true) : void syncMainVault(true))}
+                    aria-label="Refresh files"
+                    className={`w-10 h-10 rounded-xl flex items-center justify-center cursor-pointer ${p.secondaryBtn}`}
+                  >
+                    <RefreshCw size={14} className={isSyncing ? 'animate-spin' : ''} />
+                  </button>
+                </div>
+              </div>
+
+              {/* Contextual Folder Bar */}
+              {currentFolderObject && (
+                <div className={`flex flex-wrap items-center justify-between gap-3 px-4 py-3 rounded-xl border ${p.panelAlt}`}>
+                  <div className={`flex items-center gap-2.5 text-xs ${p.muted}`}>
+                    <span
+                      className="w-2.5 h-2.5 rounded-full"
+                      style={{ backgroundColor: p.isMono ? '#A1A1AA' : (currentFolderObject.color || p.accentDotColor) }}
+                    />
+                    <span className={`font-semibold ${p.heading}`}>{currentFolderObject.name}</span>
+                    <span className="tabular-nums">· {visibleFolderCounts[currentFolderObject.name] || 0} item(s)</span>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => setFolderModal({ open: true, initial: null, parentId: currentFolderObject.id })}
+                      className={`h-8 px-2.5 rounded-lg text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer ${p.secondaryBtn}`}
+                    >
+                      <FolderPlus size={13} /> Subfolder
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void handleDownloadFolderZip(currentFolderObject)}
+                      className={`h-8 px-2.5 rounded-lg text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer ${p.secondaryBtn}`}
+                    >
+                      <FolderArchive size={13} /> Download ZIP
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setFolderModal({ open: true, initial: currentFolderObject })}
+                      className={`h-8 px-2.5 rounded-lg text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer ${p.secondaryBtn}`}
+                    >
+                      <Pencil size={13} /> Edit
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleDeleteFolder(currentFolderObject)}
+                      className={`h-8 px-2.5 rounded-lg border text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer ${p.dangerTextBtn}`}
+                    >
+                      <Trash2 size={13} /> Delete
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {inTrash && (
+                <div className={`flex flex-wrap items-center justify-between gap-3 px-4 py-3 rounded-xl border ${p.warningBox}`}>
+                  <span className="text-xs">Items in Trash can be restored or permanently erased.</span>
+                  {currentTrashCount > 0 && (
+                    <button
+                      type="button"
+                      onClick={handleEmptyTrash}
+                      className={`h-8 px-3 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer ${p.dangerBtn}`}
+                    >
+                      <Trash2 size={13} /> Empty Trash ({currentTrashCount})
+                    </button>
+                  )}
+                </div>
+              )}
+
+              {/* Empty / Grid / List */}
+              {filteredItems.length === 0 ? (
+                <div className={`rounded-2xl border p-12 text-center space-y-3 ${p.panel}`}>
+                  <div className={`w-12 h-12 rounded-2xl border flex items-center justify-center mx-auto ${p.emptyIconBox}`}>
+                    {inTrash ? <Trash2 size={22} /> : <FolderOpen size={22} />}
+                  </div>
+                  <div className={`text-sm font-medium ${p.heading}`}>
+                    {inTrash ? 'Trash is empty' : searchQuery ? 'No matching files' : 'No files in this location yet'}
+                  </div>
+                  <p className={`text-xs max-w-sm mx-auto ${p.muted}`}>
+                    {inTrash
+                      ? 'Deleted items appear here until permanently cleared.'
+                      : searchQuery
+                        ? 'Try a different keyword or clear the active filter.'
+                        : 'Upload encrypted files or create a secure note to get started.'}
+                  </p>
+                  {!inTrash && !searchQuery && (
+                    <div className="flex items-center justify-center gap-2 pt-2">
+                      <button type="button" onClick={() => setEditorItem(null)} className={`h-9 px-4 rounded-xl text-xs font-medium cursor-pointer ${p.secondaryBtn}`}>
+                        New Note
+                      </button>
+                      <button type="button" onClick={() => setUploadOpen(true)} className={`h-9 px-4 rounded-xl text-xs font-semibold cursor-pointer ${p.primaryBtn}`}>
+                        Upload Files
+                      </button>
                     </div>
                   )}
                 </div>
-              </div>
-
-              {/* Scrollable Content List / Grid */}
-              <div className="flex-1 overflow-y-auto p-4 sm:p-6">
-                {isInLinksSection ? (
-                  aggregatedLinks.length === 0 ? (
-                    <div className="max-w-md mx-auto py-16 text-center space-y-2">
-                      <LinkIcon size={28} className="mx-auto text-slate-600" />
-                      <p className="text-sm font-medium text-slate-300">No saved links found</p>
-                      <p className="text-xs text-slate-500">
-                        Attach reference URLs to any text document to collect them here.
-                      </p>
-                    </div>
-                  ) : (
-                    <div className="divide-y divide-white/10 rounded-xl border border-white/10 bg-[#0f111a]">
-                      {aggregatedLinks.map((entry, idx) => (
-                        <div
-                          key={`${entry.url}_${idx}`}
-                          className="px-4 py-3 flex items-center justify-between gap-3 hover:bg-white/[0.02]"
-                        >
-                          <div className="min-w-0">
-                            <p className="text-sm font-medium text-white truncate">{entry.title}</p>
-                            <p className="text-xs text-slate-400 truncate mt-0.5">
-                              {entry.sourceName} · {entry.folder}
-                            </p>
-                          </div>
-                          <a
-                            href={entry.url}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="h-9 px-3 rounded-lg border border-white/10 bg-white/5 hover:bg-white/10 text-xs font-medium text-slate-200 flex items-center gap-1.5 shrink-0"
-                          >
-                            <span>Open</span>
-                            <ExternalLink size={13} />
-                          </a>
+              ) : viewMode === 'grid' ? (
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
+                  {pagedItems.map((item) => (
+                    <div
+                      key={item.id}
+                      onClick={() => setPreviewItem(item)}
+                      className={`group rounded-2xl border p-4 flex flex-col gap-3 transition-all cursor-pointer ${p.panel} ${p.cardHover}`}
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <div className={`w-10 h-10 rounded-xl border flex items-center justify-center ${p.panelAlt}`}>
+                          {getFileIcon(item, isSecretScopeActive, p.isMono)}
                         </div>
-                      ))}
-                    </div>
-                  )
-                ) : isCurrentLoading && activeDataset.length === 0 ? (
-                  <div className="space-y-2.5">
-                    {[1, 2, 3, 4].map((n) => (
-                      <div key={n} className="h-16 rounded-xl bg-[#0f111a] border border-white/10 animate-pulse" />
-                    ))}
-                  </div>
-                ) : visibleItems.length === 0 ? (
-                  <div className="max-w-md mx-auto py-16 text-center space-y-4">
-                    <FileText size={32} className="mx-auto text-slate-600" />
-                    <div>
-                      <p className="text-sm font-medium text-slate-200">
-                        {searchQuery || typeFilter !== 'all' ? 'No matching items' : 'This folder is empty'}
-                      </p>
-                      <p className="text-xs text-slate-500 mt-1">
-                        {searchQuery || typeFilter !== 'all'
-                          ? 'Try clearing your search or switching file filters.'
-                          : 'Create a text document or upload files to get started.'}
-                      </p>
-                    </div>
-                    {!searchQuery && typeFilter === 'all' && (
-                      <div className="flex items-center justify-center gap-2.5">
-                        <button
-                          type="button"
-                          onClick={() => setEditorState({ open: true, item: null })}
-                          className="h-10 px-4 rounded-lg bg-[#FF5500] hover:bg-[#e84d00] text-white text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
-                        >
-                          <Plus size={14} />
-                          <span>New Document</span>
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setUploadOpen(true)}
-                          className="h-10 px-4 rounded-lg border border-white/15 bg-white/5 hover:bg-white/10 text-white text-xs font-medium flex items-center gap-1.5 cursor-pointer"
-                        >
-                          <Upload size={14} />
-                          <span>Upload File</span>
-                        </button>
-                      </div>
-                    )}
-                  </div>
-                ) : viewMode === 'list' ? (
-                  <div className="divide-y divide-white/10 rounded-xl border border-white/10 bg-[#0f111a]">
-                    {visibleItems.map((item) => (
-                      <div
-                        key={item.id}
-                        className="px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3 hover:bg-white/[0.025] transition-colors"
-                      >
-                        <button
-                          type="button"
-                          onClick={() => setPreviewItem(item)}
-                          className="flex items-start gap-3 min-w-0 flex-1 text-left cursor-pointer"
-                        >
-                          <div className="w-9 h-9 rounded-lg bg-[#080a0f] border border-white/10 flex items-center justify-center shrink-0 mt-0.5">
-                            {renderItemIcon(item)}
-                          </div>
-                          <div className="min-w-0 flex-1">
-                            <div className="flex items-center gap-2">
-                              <span className="text-sm font-medium text-white truncate">{item.name}</span>
-                              {item.isProtected && !isInPrivateSection && (
-                                <Lock size={12} className="text-amber-400 shrink-0" />
-                              )}
-                            </div>
-                            <p className="text-xs text-slate-400 truncate mt-0.5 tabular-nums">
-                              {item.folder || (isInPrivateSection ? DEFAULT_PRIVATE_SUBFOLDER : DEFAULT_VAULT_FOLDER)} ·{' '}
-                              {getItemTypeLabel(item)} · {formatBytes(item.sizeBytes)} · {formatShortDate(item.updatedAt)}
-                            </p>
-                            {item.description && (
-                              <p className="text-xs text-slate-500 truncate mt-0.5">{item.description}</p>
-                            )}
-                          </div>
-                        </button>
-
-                        <div className="flex items-center gap-1 shrink-0 pl-12 sm:pl-0">
+                        <div className="relative">
                           <button
                             type="button"
-                            onClick={() => setPreviewItem(item)}
-                            title="View"
-                            className="w-9 h-9 rounded-lg text-slate-400 hover:text-white hover:bg-white/10 flex items-center justify-center cursor-pointer"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setOpenMenuId((curr) => (curr === item.id ? null : item.id));
+                            }}
+                            aria-label="Item actions"
+                            className={`w-8 h-8 rounded-lg flex items-center justify-center cursor-pointer ${p.muted} ${p.hoverBg}`}
                           >
-                            <Eye size={15} />
+                            <MoreVertical size={15} />
                           </button>
-                          {isTextItem(item) && (
-                            <button
-                              type="button"
-                              onClick={() => setEditorState({ open: true, item })}
-                              title="Edit document"
-                              className="w-9 h-9 rounded-lg text-slate-400 hover:text-white hover:bg-white/10 flex items-center justify-center cursor-pointer"
+                          {openMenuId === item.id && (
+                            <div
+                              onClick={(e) => e.stopPropagation()}
+                              className={`absolute right-0 top-9 z-40 w-44 rounded-xl border py-1 text-left ${p.dropdownBg}`}
                             >
-                              <Edit3 size={15} />
-                            </button>
-                          )}
-                          <button
-                            type="button"
-                            onClick={() => void handleDownloadItem(item)}
-                            title="Download"
-                            className="w-9 h-9 rounded-lg text-slate-400 hover:text-white hover:bg-white/10 flex items-center justify-center cursor-pointer"
-                          >
-                            <Download size={15} />
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => setRenameMoveItem(item)}
-                            title="Rename or Move"
-                            className="w-9 h-9 rounded-lg text-slate-400 hover:text-white hover:bg-white/10 flex items-center justify-center cursor-pointer"
-                          >
-                            <FolderInput size={15} />
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => setDeleteTarget({ kind: 'item', item })}
-                            title="Delete"
-                            className="w-9 h-9 rounded-lg text-slate-400 hover:text-rose-400 hover:bg-rose-500/10 flex items-center justify-center cursor-pointer"
-                          >
-                            <Trash2 size={15} />
-                          </button>
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                ) : (
-                  <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-3.5">
-                    {visibleItems.map((item) => (
-                      <div
-                        key={item.id}
-                        className="rounded-xl bg-[#0f111a] border border-white/10 hover:border-white/20 p-4 flex flex-col justify-between gap-3 transition-colors"
-                      >
-                        <button
-                          type="button"
-                          onClick={() => setPreviewItem(item)}
-                          className="text-left space-y-2 cursor-pointer"
-                        >
-                          <div className="flex items-start justify-between gap-2">
-                            <div className="w-9 h-9 rounded-lg bg-[#080a0f] border border-white/10 flex items-center justify-center shrink-0">
-                              {renderItemIcon(item)}
-                            </div>
-                            <span className="text-[11px] text-slate-500 tabular-nums">
-                              {formatShortDate(item.updatedAt)}
-                            </span>
-                          </div>
-                          <div>
-                            <h3 className="text-sm font-medium text-white line-clamp-1">{item.name}</h3>
-                            <p className="text-xs text-slate-400 truncate mt-0.5 tabular-nums">
-                              {item.folder || DEFAULT_VAULT_FOLDER} · {getItemTypeLabel(item)} · {formatBytes(item.sizeBytes)}
-                            </p>
-                          </div>
-                          {item.description && (
-                            <p className="text-xs text-slate-500 line-clamp-2 leading-relaxed">{item.description}</p>
-                          )}
-                        </button>
-
-                        <div className="pt-2.5 border-t border-white/10 flex items-center justify-between gap-1">
-                          <button
-                            type="button"
-                            onClick={() => setPreviewItem(item)}
-                            className="h-8 px-2.5 rounded-md text-xs font-medium text-slate-200 hover:bg-white/10 cursor-pointer"
-                          >
-                            Open
-                          </button>
-                          <div className="flex items-center gap-0.5">
-                            {isTextItem(item) && (
-                              <button
-                                type="button"
-                                onClick={() => setEditorState({ open: true, item })}
-                                title="Edit"
-                                className="w-8 h-8 rounded-md text-slate-400 hover:text-white hover:bg-white/10 flex items-center justify-center cursor-pointer"
-                              >
-                                <Edit3 size={14} />
+                              <button type="button" onClick={() => { setPreviewItem(item); setOpenMenuId(null); }} className={`w-full px-3 py-2 text-xs flex items-center gap-2 cursor-pointer ${p.hoverBg}`}>
+                                <Eye size={13} /> Preview
                               </button>
-                            )}
-                            <button
-                              type="button"
-                              onClick={() => void handleDownloadItem(item)}
-                              title="Download"
-                              className="w-8 h-8 rounded-md text-slate-400 hover:text-white hover:bg-white/10 flex items-center justify-center cursor-pointer"
-                            >
-                              <Download size={14} />
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => setRenameMoveItem(item)}
-                              title="Rename / Move"
-                              className="w-8 h-8 rounded-md text-slate-400 hover:text-white hover:bg-white/10 flex items-center justify-center cursor-pointer"
-                            >
-                              <FolderInput size={14} />
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => setDeleteTarget({ kind: 'item', item })}
-                              title="Delete"
-                              className="w-8 h-8 rounded-md text-slate-400 hover:text-rose-400 hover:bg-rose-500/10 flex items-center justify-center cursor-pointer"
-                            >
-                              <Trash2 size={14} />
-                            </button>
-                          </div>
+                              <button type="button" onClick={() => { void handleDownloadItem(item); setOpenMenuId(null); }} className={`w-full px-3 py-2 text-xs flex items-center gap-2 cursor-pointer ${p.hoverBg}`}>
+                                <Download size={13} /> Download
+                              </button>
+                              {!inTrash && item.fileType === 'text' && (
+                                <button type="button" onClick={() => { setEditorItem(item); setOpenMenuId(null); }} className={`w-full px-3 py-2 text-xs flex items-center gap-2 cursor-pointer ${p.hoverBg}`}>
+                                  <Pencil size={13} /> Edit Note
+                                </button>
+                              )}
+                              {!inTrash && (
+                                <button type="button" onClick={() => { setRenameItem(item); setOpenMenuId(null); }} className={`w-full px-3 py-2 text-xs flex items-center gap-2 cursor-pointer ${p.hoverBg}`}>
+                                  <FolderOpen size={13} /> Rename / Move
+                                </button>
+                              )}
+                              {inTrash && (
+                                <button type="button" onClick={() => { void handleRestoreItem(item); setOpenMenuId(null); }} className={`w-full px-3 py-2 text-xs flex items-center gap-2 cursor-pointer text-emerald-500 ${p.hoverBg}`}>
+                                  <RotateCcw size={13} /> Restore
+                                </button>
+                              )}
+                              <button type="button" onClick={() => { handleTrashOrDelete(item); setOpenMenuId(null); }} className={`w-full px-3 py-2 text-xs flex items-center gap-2 cursor-pointer ${p.isMono ? '' : 'text-rose-500'} ${p.hoverBg}`}>
+                                <Trash2 size={13} /> {inTrash ? 'Delete Forever' : 'Move to Trash'}
+                              </button>
+                            </div>
+                          )}
                         </div>
                       </div>
-                    ))}
+                      <div className="min-w-0 flex-1">
+                        <div className={`text-sm font-medium truncate ${p.heading}`}>{item.name}</div>
+                        <div className={`text-xs line-clamp-2 mt-1 min-h-[2rem] ${p.muted}`}>
+                          {item.description || item.originalFileName || getItemTypeLabel(item)}
+                        </div>
+                      </div>
+                      <div className={`pt-2.5 border-t flex items-center justify-between text-[11px] tabular-nums ${p.border} ${p.subtle}`}>
+                        <span className="inline-flex items-center gap-1">
+                          {item.encrypted && <ShieldCheck size={11} className={p.accentText} />}
+                          {formatBytes(item.sizeBytes)}
+                        </span>
+                        <span>{formatShortDate(item.updatedAt)}</span>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <div className={`rounded-2xl border overflow-hidden ${p.panel}`}>
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-left text-xs">
+                      <thead className={`border-b ${p.border} ${p.tableHeadBg}`}>
+                        <tr>
+                          <th className="py-3 px-4 font-medium">Name</th>
+                          <th className="py-3 px-3 font-medium hidden md:table-cell">Folder</th>
+                          <th className="py-3 px-3 font-medium hidden sm:table-cell">Size</th>
+                          <th className="py-3 px-3 font-medium hidden lg:table-cell">Updated</th>
+                          <th className="py-3 px-4 font-medium text-right">Actions</th>
+                        </tr>
+                      </thead>
+                      <tbody className={`divide-y ${p.divider}`}>
+                        {pagedItems.map((item) => (
+                          <tr
+                            key={item.id}
+                            onClick={() => setPreviewItem(item)}
+                            className={`transition-colors cursor-pointer ${p.tableRowHover}`}
+                          >
+                            <td className="py-3 px-4">
+                              <div className="flex items-center gap-3 min-w-0 max-w-xs sm:max-w-md">
+                                {getFileIcon(item, isSecretScopeActive, p.isMono)}
+                                <div className="min-w-0">
+                                  <div className={`text-sm font-medium truncate flex items-center gap-1.5 ${p.heading}`}>
+                                    <span className="truncate">{item.name}</span>
+                                    {item.encrypted && <ShieldCheck size={12} className={`shrink-0 ${p.accentText}`} />}
+                                  </div>
+                                  <div className={`text-[11px] truncate ${p.muted}`}>
+                                    {item.description || getItemTypeLabel(item)}
+                                  </div>
+                                </div>
+                              </div>
+                            </td>
+                            <td className={`py-3 px-3 hidden md:table-cell max-w-[160px] truncate ${p.muted}`}>
+                              {item.folder || '—'}
+                            </td>
+                            <td className={`py-3 px-3 hidden sm:table-cell tabular-nums whitespace-nowrap ${p.muted}`}>
+                              {formatBytes(item.sizeBytes)}
+                            </td>
+                            <td className={`py-3 px-3 hidden lg:table-cell tabular-nums whitespace-nowrap ${p.subtle}`}>
+                              {formatShortDate(item.updatedAt)}
+                            </td>
+                            <td className="py-3 px-4 text-right whitespace-nowrap" onClick={(e) => e.stopPropagation()}>
+                              <div className="inline-flex items-center gap-1">
+                                {inTrash ? (
+                                  <button type="button" onClick={() => void handleRestoreItem(item)} title="Restore" className={`w-8 h-8 rounded-lg flex items-center justify-center cursor-pointer text-emerald-500 ${p.hoverBg}`}>
+                                    <RotateCcw size={14} />
+                                  </button>
+                                ) : (
+                                  <>
+                                    <button type="button" onClick={() => void handleDownloadItem(item)} title="Download" className={`w-8 h-8 rounded-lg flex items-center justify-center cursor-pointer ${p.muted} ${p.hoverBg}`}>
+                                      <Download size={14} />
+                                    </button>
+                                    {item.fileType === 'text' && (
+                                      <button type="button" onClick={() => setEditorItem(item)} title="Edit" className={`w-8 h-8 rounded-lg flex items-center justify-center cursor-pointer ${p.muted} ${p.hoverBg}`}>
+                                        <Pencil size={14} />
+                                      </button>
+                                    )}
+                                    <button type="button" onClick={() => setRenameItem(item)} title="Rename / Move" className={`w-8 h-8 rounded-lg hidden sm:flex items-center justify-center cursor-pointer ${p.muted} ${p.hoverBg}`}>
+                                      <FolderOpen size={14} />
+                                    </button>
+                                  </>
+                                )}
+                                <button type="button" onClick={() => handleTrashOrDelete(item)} title={inTrash ? 'Delete Forever' : 'Move to Trash'} className={`w-8 h-8 rounded-lg flex items-center justify-center cursor-pointer ${p.muted} hover:text-rose-500 ${p.hoverBg}`}>
+                                  <Trash2 size={14} />
+                                </button>
+                              </div>
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
                   </div>
-                )}
-              </div>
+                </div>
+              )}
+
+              {hasMoreItems && (
+                <div className="flex justify-center pt-2">
+                  <button
+                    type="button"
+                    onClick={() => setVisibleCount((prev) => prev + PAGE_SIZE)}
+                    className={`h-10 px-5 rounded-xl text-xs font-medium cursor-pointer tabular-nums ${p.secondaryBtn}`}
+                  >
+                    Load more ({filteredItems.length - visibleCount} remaining)
+                  </button>
+                </div>
+              )}
             </>
           )}
         </main>
       </div>
 
-      {/* Toast Feedback */}
-      {toast && (
-        <div className="fixed bottom-4 right-4 z-[140] px-4 py-2.5 rounded-lg bg-[#151826] border border-white/15 shadow-xl text-xs text-white flex items-center gap-2">
-          {toast.type === 'success' ? (
-            <Check size={14} className="text-emerald-400 shrink-0" />
-          ) : (
-            <AlertCircle size={14} className="text-rose-400 shrink-0" />
-          )}
-          <span>{toast.text}</span>
-        </div>
+      {/* Modals */}
+      {previewItem && (
+        <ItemPreviewModal
+          item={previewItem}
+          currentTheme={currentTheme}
+          isSecret={isSecretScopeActive}
+          apiBase={currentApiBase}
+          vaultToken={vaultToken}
+          privateToken={isSecretScopeActive ? privateToken : undefined}
+          onClose={() => setPreviewItem(null)}
+          onDownload={(it) => void handleDownloadItem(it)}
+          onEdit={(it) => { setPreviewItem(null); setEditorItem(it); }}
+          onRenameMove={(it) => { setPreviewItem(null); setRenameItem(it); }}
+          onTrashOrDelete={(it) => handleTrashOrDelete(it)}
+          onRestore={(it) => void handleRestoreItem(it)}
+        />
       )}
 
-      {/* Modals (lazy-loaded on demand so Vault opens instantly) */}
-      <React.Suspense fallback={null}>
-        {previewItem && vaultTokenRef.current && (
-          <ItemPreviewModal
-            item={previewItem}
-            isPrivate={isInPrivateSection}
-            token={vaultTokenRef.current}
-            privateToken={privateTokenRef.current}
-            onClose={() => setPreviewItem(null)}
-            onEdit={(item) => {
-              setPreviewItem(null);
-              setEditorState({ open: true, item });
-            }}
-            onDownload={(item) => void handleDownloadItem(item)}
-            onRenameMove={(item) => {
-              setPreviewItem(null);
-              setRenameMoveItem(item);
-            }}
-            onDelete={(item) => {
-              setPreviewItem(null);
-              setDeleteTarget({ kind: 'item', item });
-            }}
-          />
-        )}
+      {editorItem !== undefined && (
+        <DocumentEditorModal
+          initialItem={editorItem}
+          currentTheme={currentTheme}
+          folders={activeFoldersSource}
+          defaultFolder={
+            isSecretScopeActive
+              ? activeSecretFolder !== 'ALL' ? activeSecretFolder : DEFAULT_SECRET_FOLDER
+              : !isMainTrash && !isDashboard && !isLinksView && activeView !== 'ALL' ? activeView : DEFAULT_VAULT_FOLDER
+          }
+          isSecret={isSecretScopeActive}
+          onSave={handleSaveDocument}
+          onClose={() => setEditorItem(undefined)}
+        />
+      )}
 
-        {editorState.open && (
-          <DocumentEditorModal
-            initialItem={editorState.item}
-            folders={activeFolders}
-            defaultFolder={defaultTargetFolder}
-            isPrivate={isInPrivateSection}
-            onClose={() => setEditorState({ open: false, item: null })}
-            onSave={handleSaveDocument}
-          />
-        )}
+      {uploadOpen && (
+        <FileUploadModal
+          folders={orderedFolders}
+          currentTheme={currentTheme}
+          defaultFolder={
+            isSecretScopeActive
+              ? activeSecretFolder !== 'ALL' ? activeSecretFolder : DEFAULT_SECRET_FOLDER
+              : !isMainTrash && !isDashboard && !isLinksView && activeView !== 'ALL' ? activeView : DEFAULT_VAULT_FOLDER
+          }
+          apiBase={currentApiBase}
+          vaultToken={vaultToken}
+          privateToken={isSecretScopeActive ? privateToken : undefined}
+          maxUploadMb={vaultSettings.maxUploadMb}
+          defaultDuplicateMode={vaultSettings.defaultDuplicateMode}
+          isSecret={isSecretScopeActive}
+          onItemUploaded={(item) => {
+            if (isSecretScopeActive) setSecretItems((prev) => upsertItemList(prev, item));
+            else setMainItems((prev) => upsertItemList(prev, item));
+          }}
+          onClose={() => setUploadOpen(false)}
+        />
+      )}
 
-        {uploadOpen && (
-          <FileUploadModal
-            folders={activeFolders}
-            defaultFolder={defaultTargetFolder}
-            isPrivate={isInPrivateSection}
-            onClose={() => setUploadOpen(false)}
-            onUploadFile={handleUploadFile}
-          />
-        )}
+      {renameItem && (
+        <RenameMoveModal
+          item={renameItem}
+          currentTheme={currentTheme}
+          folders={activeFoldersSource}
+          isSecret={isSecretScopeActive}
+          onSave={handleRenameMoveSave}
+          onClose={() => setRenameItem(null)}
+        />
+      )}
 
-        {renameMoveItem && (
-          <RenameMoveModal
-            item={renameMoveItem}
-            folders={activeFolders}
-            defaultFolder={defaultTargetFolder}
-            onClose={() => setRenameMoveItem(null)}
-            onSubmit={handleRenameMoveItem}
-          />
-        )}
+      {folderModal.open && (
+        <FolderFormModal
+          initialFolder={folderModal.initial}
+          currentTheme={currentTheme}
+          defaultParentId={folderModal.parentId ?? null}
+          folders={activeFoldersSource}
+          isSecret={isSecretScopeActive}
+          onSave={handleSaveFolder}
+          onClose={() => setFolderModal({ open: false })}
+        />
+      )}
 
-        {folderModalState.open && (
-          <FolderFormModal
-            existingFolder={folderModalState.folder}
-            isPrivate={isInPrivateSection}
-            onClose={() => setFolderModalState({ open: false, folder: null })}
-            onSubmit={handleSaveFolder}
-          />
-        )}
+      {passwordModalMode && (
+        <PasswordSettingsModal
+          mode={passwordModalMode}
+          currentTheme={currentTheme}
+          onChangePassword={(cur, next) => handleChangePassword(passwordModalMode, cur, next)}
+          onClose={() => setPasswordModalMode(null)}
+        />
+      )}
 
-        {passwordModalMode && (
-          <PasswordSettingsModal
-            mode={passwordModalMode}
-            onClose={() => setPasswordModalMode(null)}
-            onChangePassword={handleChangePassword}
-          />
-        )}
+      {confirmState && (
+        <ConfirmActionModal
+          title={confirmState.title}
+          currentTheme={currentTheme}
+          message={confirmState.message}
+          confirmLabel={confirmState.confirmLabel}
+          tone={confirmState.tone}
+          isSecret={isSecretScopeActive}
+          isBusy={confirmBusy}
+          onConfirm={() => {
+            setConfirmBusy(true);
+            void confirmState.action().finally(() => {
+              setConfirmBusy(false);
+              setConfirmState(null);
+            });
+          }}
+          onClose={() => setConfirmState(null)}
+        />
+      )}
 
-        {deleteTarget && (
-          <ConfirmDeleteModal
-            title={deleteTarget.kind === 'item' ? 'Delete Item' : 'Delete Folder'}
-            description={
-              deleteTarget.kind === 'item'
-                ? `Permanently delete "${deleteTarget.item.name}"? This action cannot be undone.`
-                : `Delete folder "${deleteTarget.folder.name}"? All files inside will be safely moved to the default folder.`
-            }
-            onClose={() => setDeleteTarget(null)}
-            onConfirm={handleConfirmDelete}
-          />
-        )}
-      </React.Suspense>
+      {/* Toasts */}
+      <div className="fixed bottom-4 right-4 z-[150] flex flex-col gap-2 max-w-sm w-[calc(100vw-2rem)] pointer-events-none">
+        {toasts.map((t) => (
+          <div
+            key={t.id}
+            role="status"
+            className={`pointer-events-auto px-4 py-3 rounded-xl border backdrop-blur-xl flex items-center gap-2.5 text-xs font-medium ${
+              t.type === 'success' ? p.toastSuccess : t.type === 'error' ? p.toastError : p.toastInfo
+            }`}
+          >
+            {t.type === 'success' ? (
+              <CheckCircle2 size={15} className={p.isMono ? 'shrink-0' : 'text-emerald-500 shrink-0'} />
+            ) : t.type === 'error' ? (
+              <AlertCircle size={15} className={p.isMono ? 'shrink-0' : 'text-rose-500 shrink-0'} />
+            ) : (
+              <ShieldCheck size={15} className={`${p.accentText} shrink-0`} />
+            )}
+            <span>{t.message}</span>
+          </div>
+        ))}
+      </div>
     </div>
   );
 };

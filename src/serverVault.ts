@@ -4,6 +4,133 @@ import path from "path";
 import crypto from "crypto";
 import net from "net";
 import { INITIAL_KNOWLEDGE_DOCS, KNOWLEDGE_BASE_FOLDERS } from "./data/vaultKnowledgeBase.js";
+import {
+  decryptBufferAtRest,
+  encryptBufferAtRest,
+  getMasterKeyStatus,
+  hashPasswordScrypt,
+  loadOrCreateMasterKey,
+  sha256Hex,
+  timingSafeStringEqual,
+  verifyPasswordScryptAsync,
+  verifyPasswordScryptSync
+} from "./server/vaultCrypto.js";
+import { buildZipArchive } from "./server/vaultZip.js";
+
+// =========================================================================
+// TYPES
+// =========================================================================
+
+export interface VaultFolder {
+  id: string;
+  name: string;
+  parentId?: string | null;
+  color?: string;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+export interface VaultLink {
+  title: string;
+  url: string;
+  status?: "valid" | "invalid" | "warning";
+}
+
+export interface VaultItem {
+  id: string;
+  name: string;
+  description: string;
+  category: string;
+  fileType: "text" | "pdf" | "doc" | "docx" | "xls" | "xlsx" | "zip" | "jpg" | "jpeg" | "png" | "webp" | "other";
+  originalFileName?: string;
+  storedFileName?: string;
+  mimeType?: string;
+  content?: string;
+  links?: VaultLink[];
+  sizeBytes: number;
+  createdAt: string;
+  updatedAt: string;
+  createdBy: string;
+  folder?: string;
+  fileDataUrl?: string;
+  isProtected?: boolean;
+  // v3 enhancements (all optional for full backward compatibility)
+  checksum?: string;
+  encrypted?: boolean;
+  revision?: number;
+  deletedAt?: string | null;
+  originalFolder?: string;
+  trashedBy?: string;
+}
+
+interface StoredPasswordHash {
+  salt: string;
+  hash: string;
+  params?: { N: number; r: number; p: number; keylen: number };
+}
+
+interface VaultAuthData {
+  salt: string;
+  hash: string;
+  algorithm?: string;
+  params?: { N: number; r: number; p: number; keylen: number };
+  lastUpdated: string;
+  userUpdated?: boolean;
+  previousHashes?: StoredPasswordHash[];
+}
+
+export interface VaultAuditEvent {
+  id: string;
+  timestamp: string;
+  event: string;
+  scope: "main" | "secret" | "system";
+  status: "success" | "warning" | "failure";
+  message: string;
+  ipMasked: string;
+  device: string;
+}
+
+export interface VaultSettings {
+  mainTimeoutMinutes: number;
+  secretTimeoutMinutes: number;
+  maxUploadMb: number;
+  defaultDuplicateMode: "rename" | "replace" | "skip";
+  recoveryEmail: string;
+  updatedAt: string;
+}
+
+interface ActiveSessionMeta {
+  jti: string;
+  scope: "main" | "secret";
+  vaultJti?: string;
+  createdAt: number;
+  lastActiveAt: number;
+  expiresAt: number;
+  ipMasked: string;
+  device: string;
+}
+
+interface RateLimitEntry {
+  attempts: number;
+  lastAttemptAt: number;
+  lockedUntil: number;
+}
+
+interface SignedTokenPayload {
+  typ: "v" | "p" | "vt" | "pt" | "vd" | "pd";
+  jti: string;
+  vJti?: string;
+  pJti?: string;
+  itemId?: string;
+  iat: number;
+  exp: number;
+  pv: string;
+  ppv?: string;
+}
+
+// =========================================================================
+// FIREBASE OWNER VERIFICATION (for Google-verified password reset)
+// =========================================================================
 
 function resolveFirebaseProjectId(): string {
   const fromEnv = (process.env.FIREBASE_PROJECT_ID || process.env.VITE_FIREBASE_PROJECT_ID || "").trim();
@@ -39,7 +166,7 @@ async function getGooglePublicCerts(): Promise<Record<string, string>> {
   }
   const resp = await fetch(GOOGLE_CERTS_URL, { method: "GET", cache: "no-store" });
   if (!resp.ok) {
-    throw new Error("Could not load Google verification certificates.");
+    throw new Error("Could not load verification certificates.");
   }
   const certs = (await resp.json()) as Record<string, string>;
   const cc = resp.headers.get("cache-control") || "";
@@ -61,24 +188,19 @@ async function verifyOwnerFirebaseIdToken(idToken: string): Promise<{ valid: boo
     if (header.alg !== "RS256" || typeof header.kid !== "string" || !header.kid) {
       return { valid: false, reason: "invalid_alg_or_kid" };
     }
-    const certs = await getGooglePublicCerts();
-    const certPem = certs[header.kid];
+    let certs = await getGooglePublicCerts();
+    let certPem = certs[header.kid];
     if (!certPem) {
       cachedGoogleCerts = null;
-      const freshCerts = await getGooglePublicCerts();
-      if (!freshCerts[header.kid]) return { valid: false, reason: "unknown_kid" };
-      const verifiedRetry = crypto
-        .createVerify("RSA-SHA256")
-        .update(`${headerB64}.${payloadB64}`)
-        .verify(freshCerts[header.kid], Buffer.from(sigB64, "base64url"));
-      if (!verifiedRetry) return { valid: false, reason: "bad_signature" };
-    } else {
-      const verified = crypto
-        .createVerify("RSA-SHA256")
-        .update(`${headerB64}.${payloadB64}`)
-        .verify(certPem, Buffer.from(sigB64, "base64url"));
-      if (!verified) return { valid: false, reason: "bad_signature" };
+      certs = await getGooglePublicCerts();
+      certPem = certs[header.kid];
+      if (!certPem) return { valid: false, reason: "unknown_kid" };
     }
+    const verified = crypto
+      .createVerify("RSA-SHA256")
+      .update(`${headerB64}.${payloadB64}`)
+      .verify(certPem, Buffer.from(sigB64, "base64url"));
+    if (!verified) return { valid: false, reason: "bad_signature" };
 
     const payload = JSON.parse(Buffer.from(payloadB64, "base64url").toString("utf-8")) as {
       aud?: string;
@@ -113,49 +235,9 @@ async function verifyOwnerFirebaseIdToken(idToken: string): Promise<{ valid: boo
   }
 }
 
-export interface VaultFolder {
-  id: string;
-  name: string;
-  color?: string;
-  createdAt?: string;
-  updatedAt?: string;
-}
-
-export interface VaultItem {
-  id: string;
-  name: string;
-  description: string;
-  category: string;
-  fileType: 'text' | 'pdf' | 'doc' | 'docx' | 'xls' | 'xlsx' | 'zip' | 'jpg' | 'jpeg' | 'png' | 'webp' | 'other';
-  originalFileName?: string;
-  storedFileName?: string;
-  mimeType?: string;
-  content?: string;
-  links?: Array<{ title: string; url: string; status?: 'valid' | 'invalid' | 'warning' }>;
-  sizeBytes: number;
-  createdAt: string;
-  updatedAt: string;
-  createdBy: string;
-  folder?: string;
-  fileDataUrl?: string;
-  isProtected?: boolean;
-}
-
-interface StoredPasswordHash {
-  salt: string;
-  hash: string;
-  params?: { N: number; r: number; p: number; keylen: number };
-}
-
-interface VaultAuthData {
-  salt: string;
-  hash: string;
-  algorithm?: string;
-  params?: { N: number; r: number; p: number; keylen: number };
-  lastUpdated: string;
-  userUpdated?: boolean;
-  previousHashes?: StoredPasswordHash[];
-}
+// =========================================================================
+// STORAGE PATHS & SAFE INITIALIZATION
+// =========================================================================
 
 const PRIMARY_VAULT_DIR = path.resolve(process.cwd(), "vault_data");
 const FALLBACK_VAULT_DIR = path.resolve("/tmp", "techvanta_vault_data");
@@ -174,7 +256,7 @@ function copyDirRecursiveSync(src: string, dest: string): void {
       try {
         fs.copyFileSync(srcPath, destPath);
       } catch {
-        // Ignore individual file copy failure
+        // ignore individual copy failure
       }
     }
   }
@@ -190,7 +272,6 @@ function resolveActiveVaultDir(): string {
     fs.unlinkSync(probeFile);
     return PRIMARY_VAULT_DIR;
   } catch {
-    // Read-only deployment filesystem (e.g. serverless): seed /tmp from bundled vault_data so all existing files remain visible
     try {
       copyDirRecursiveSync(PRIMARY_VAULT_DIR, FALLBACK_VAULT_DIR);
       return FALLBACK_VAULT_DIR;
@@ -206,116 +287,424 @@ const AUTH_FILE = path.resolve(VAULT_DIR, "vault_auth.json");
 const ITEMS_FILE = path.resolve(VAULT_DIR, "vault_items.json");
 const FOLDERS_FILE = path.resolve(VAULT_DIR, "vault_folders.json");
 const RESTORE_MARKER_FILE = path.resolve(VAULT_DIR, ".vault_kb_restored_v2");
+const AUDIT_LOG_FILE = path.resolve(VAULT_DIR, "vault_audit_log.json");
+const SETTINGS_FILE = path.resolve(VAULT_DIR, "vault_settings.json");
 
-// Completely isolated Private Folder storage paths
-const PRIVATE_FILES_DIR = path.resolve(VAULT_DIR, "private_files");
-const PRIVATE_AUTH_FILE = path.resolve(VAULT_DIR, "private_folder_auth.json");
-const PRIVATE_ITEMS_FILE = path.resolve(VAULT_DIR, "private_folder_items.json");
-const PRIVATE_FOLDERS_FILE = path.resolve(VAULT_DIR, "private_folder_folders.json");
+// Strictly isolated Secret Vault paths (preserves legacy private_folder_* files with zero loss)
+const SECRET_FILES_DIR = path.resolve(VAULT_DIR, "private_files");
+const SECRET_AUTH_FILE = path.resolve(VAULT_DIR, "private_folder_auth.json");
+const SECRET_ITEMS_FILE = path.resolve(VAULT_DIR, "private_folder_items.json");
+const SECRET_FOLDERS_FILE = path.resolve(VAULT_DIR, "private_folder_folders.json");
 
-const DEFAULT_PRIVATE_SUBFOLDER = "General Private";
+const DEFAULT_MAIN_FOLDER = "01 – Windows";
+const DEFAULT_SECRET_FOLDER = "General Private";
 
-const SCRYPT_PARAMS = { N: 16384, r: 8, p: 1, keylen: 64 };
-const MAX_UPLOAD_BYTES = 50 * 1024 * 1024; // 50 MB
-const MAX_INLINE_TEXT_BYTES = 2 * 1024 * 1024; // 2 MB UTF-8 inline preview/editor cap
-const STREAM_TICKET_TTL_MS = 30 * 1000; // 30 seconds single-use SSE stream ticket
+const MAX_INLINE_TEXT_BYTES = 2 * 1024 * 1024;
+const STREAM_TICKET_TTL_MS = 30 * 1000;
+const DOWNLOAD_TICKET_TTL_MS = 60 * 1000;
+const TICKET_GRACE_WINDOW_MS = 5000;
+const MAX_AUDIT_LOG_ENTRIES = 500;
+const RATE_WINDOW_RESET_MS = 5 * 60 * 1000;
+const MAX_FAILED_BEFORE_LOCKOUT = 6;
+const BASE_LOCKOUT_MS = 60 * 1000;
+const MAX_LOCKOUT_MS = 5 * 60 * 1000;
+const IDEMPOTENCY_TTL_MS = 60 * 1000;
+
+const DEFAULT_SETTINGS: VaultSettings = {
+  mainTimeoutMinutes: 5,
+  secretTimeoutMinutes: 5,
+  maxUploadMb: 50,
+  defaultDuplicateMode: "rename",
+  recoveryEmail: process.env.VAULT_OWNER_EMAIL || "Mpanjiyar100@gmail.com",
+  updatedAt: new Date().toISOString()
+};
+
 const TEXT_EXTENSIONS = new Set([
   "txt", "md", "markdown", "log", "json", "csv", "ini", "cfg", "conf",
-  "xml", "yaml", "yml", "bat", "cmd", "ps1", "sh", "sql", "env"
+  "xml", "yaml", "yml", "bat", "cmd", "ps1", "sh", "sql", "env", "ts", "tsx", "js", "jsx", "css", "py"
 ]);
 
-function isTextUpload(ext: string, mimeType?: string): boolean {
-  if (TEXT_EXTENSIONS.has(ext.toLowerCase())) return true;
-  if (typeof mimeType === "string") {
-    const lower = mimeType.toLowerCase();
-    if (lower.startsWith("text/") || lower === "application/json" || lower === "application/xml") {
-      return true;
-    }
-  }
-  return false;
-}
+const BLOCKED_DANGEROUS_EXTENSIONS = new Set([
+  "exe", "msi", "scr", "pif", "com", "vbs", "hta", "cpl", "jar"
+]);
 
-function hydrateTextItemContent(item: VaultItem, resolveFn: (storedFileName: string) => string | null): VaultItem {
-  const extFromName = path.extname(path.basename(item.originalFileName || item.storedFileName || "")).toLowerCase().replace(".", "");
-  const shouldBeText = item.fileType === "text" || isTextUpload(extFromName, item.mimeType);
-  if (!shouldBeText) return item;
+const INVALID_PASSWORD_MESSAGE = "Incorrect password. Please check your credentials and try again.";
 
-  let nextItem = item.fileType === "text" ? item : { ...item, fileType: "text" as const };
-  if (typeof nextItem.content === "string") {
-    return nextItem;
-  }
+// =========================================================================
+// IN-MEMORY STATE (Sessions, SSE, Tickets, Rate Limits, Caches)
+// =========================================================================
 
-  if (nextItem.storedFileName) {
-    const filePath = resolveFn(nextItem.storedFileName);
-    if (filePath && fs.existsSync(filePath)) {
-      try {
-        const stat = fs.statSync(filePath);
-        if (stat.size <= MAX_INLINE_TEXT_BYTES) {
-          const decoded = fs.readFileSync(filePath, "utf-8");
-          return { ...nextItem, content: decoded };
-        }
-      } catch {
-        // Keep item metadata if file cannot be decoded as text
-      }
-    }
-  }
-  return nextItem;
-}
-
-// Active session maps keyed by token JTI (with sliding idle expiry & stateless HMAC fallback across instances/restarts)
-const activeTokens = new Map<string, { createdAt: number; expiresAt: number }>();
-const TOKEN_TTL_MS = 5 * 60 * 1000; // 5 minutes idle session timeout
-
-// Independent Private Folder session maps keyed by private JTI and bound to parent Vault JTI
-const activePrivateTokens = new Map<string, { vaultJti: string; createdAt: number; expiresAt: number }>();
-
-// Explicit logout / lock revocation set: jti -> revokedUntilMs
+const activeTokens = new Map<string, ActiveSessionMeta>();
+const activeSecretTokens = new Map<string, ActiveSessionMeta>();
 const revokedJtis = new Map<string, number>();
 
-// Short-lived SSE stream ticket cache (tracks StrictMode double-mount grace window)
 const vaultStreamTickets = new Map<string, { vaultJti: string; expiresAt: number; usedAt?: number }>();
-const privateStreamTickets = new Map<string, { vaultJti: string; privateJti: string; expiresAt: number; usedAt?: number }>();
+const secretStreamTickets = new Map<string, { vaultJti: string; secretJti: string; expiresAt: number; usedAt?: number }>();
 
-// Fallback ephemeral secret only used if neither VAULT_SESSION_SECRET nor auth hashes exist yet
 const EPHEMERAL_FALLBACK_SECRET = crypto.randomBytes(32).toString("hex");
 
-// Monotonic sync revision counters
 let vaultRevision = 1;
-let privateRevision = 1;
+let secretRevision = 1;
 
-// Strictly isolated SSE client maps for real-time synchronization (keyed by Response -> session JTIs)
 const sseClients = new Map<express.Response, { vaultJti: string }>();
-const privateSseClients = new Map<express.Response, { vaultJti: string; privateJti: string }>();
+const secretSseClients = new Map<express.Response, { vaultJti: string; secretJti: string }>();
 
-// Silent per-client progressive pacing state (slows brute-force silently without visible lockout messages)
-const authRateLimitMap = new Map<string, { attempts: number; lastAttemptAt: number }>();
-const privateAuthRateLimitMap = new Map<string, { attempts: number; lastAttemptAt: number }>();
-const RATE_WINDOW_RESET_MS = 2 * 60 * 1000; // Reset failure counter after 2 minutes of inactivity
-const TICKET_GRACE_WINDOW_MS = 5000; // Brief StrictMode double-mount grace window
-const INVALID_PASSWORD_MESSAGE = "Incorrect Password. Please Try Again.";
+const authRateLimitMap = new Map<string, RateLimitEntry>();
+const secretAuthRateLimitMap = new Map<string, RateLimitEntry>();
 
-function computeSilentAuthDelayMs(failedAttempts: number): number {
-  if (failedAttempts <= 2) return 0;
-  return Math.min(900, (failedAttempts - 2) * 180);
-}
+const mutationIdempotencyCache = new Map<string, { status: number; body: Record<string, unknown>; expiresAt: number }>();
 
-// Write-through in-memory caches with mtime freshness checks so multi-worker updates are never stale
 let cachedVaultItems: VaultItem[] | null = null;
 let cachedVaultItemsMtime = 0;
 let cachedVaultFolders: VaultFolder[] | null = null;
 let cachedVaultFoldersMtime = 0;
-let cachedPrivateItems: VaultItem[] | null = null;
-let cachedPrivateItemsMtime = 0;
-let cachedPrivateFolders: VaultFolder[] | null = null;
-let cachedPrivateFoldersMtime = 0;
+let cachedSecretItems: VaultItem[] | null = null;
+let cachedSecretItemsMtime = 0;
+let cachedSecretFolders: VaultFolder[] | null = null;
+let cachedSecretFoldersMtime = 0;
 let cachedVaultAuth: VaultAuthData | null = null;
 let cachedVaultAuthMtime = -1;
-let cachedPrivateAuth: VaultAuthData | null = null;
-let cachedPrivateAuthMtime = -1;
+let cachedSecretAuth: VaultAuthData | null = null;
+let cachedSecretAuthMtime = -1;
+let cachedSettings: VaultSettings | null = null;
+let cachedSettingsMtime = -1;
+let cachedAuditLogs: VaultAuditEvent[] | null = null;
 
-// Short-lived mutation idempotency cache (prevents duplicate records on retries / double clicks)
-const IDEMPOTENCY_TTL_MS = 60 * 1000;
-const mutationIdempotencyCache = new Map<string, { status: number; body: Record<string, unknown>; expiresAt: number }>();
+// =========================================================================
+// GENERAL UTILITIES & CENTRALIZED ERROR RESPONSE
+// =========================================================================
+
+function sendVaultError(
+  res: express.Response,
+  status: number,
+  code: string,
+  message: string,
+  extra: Record<string, unknown> = {}
+) {
+  const retryable = status === 429 || status === 502 || status === 503 || status === 504;
+  return res.status(status).json({
+    success: false,
+    ok: false,
+    code,
+    error: message,
+    message,
+    retryable,
+    ...extra
+  });
+}
+
+function getFileMtimeMs(filePath: string): number {
+  try {
+    return fs.statSync(filePath).mtimeMs;
+  } catch {
+    return 0;
+  }
+}
+
+function ensureDirectories(): void {
+  for (const dir of [VAULT_DIR, FILES_DIR, SECRET_FILES_DIR]) {
+    if (!fs.existsSync(dir)) {
+      fs.mkdirSync(dir, { recursive: true });
+    }
+  }
+}
+
+function getBackupPath(filePath: string): string {
+  return filePath.endsWith(".json")
+    ? filePath.replace(/\.json$/, ".backup.json")
+    : `${filePath}.backup`;
+}
+
+function atomicWriteJson(filePath: string, data: unknown, writeBackup = false): void {
+  ensureDirectories();
+  const dir = path.dirname(filePath);
+  const tmpPath = path.join(dir, `.${path.basename(filePath)}.${process.pid}.${crypto.randomBytes(5).toString("hex")}.tmp`);
+  const payload = JSON.stringify(data, null, 2);
+  fs.writeFileSync(tmpPath, payload, "utf-8");
+  fs.renameSync(tmpPath, filePath);
+
+  if (writeBackup) {
+    try {
+      const backupPath = getBackupPath(filePath);
+      const backupTmp = path.join(dir, `.${path.basename(backupPath)}.${process.pid}.${crypto.randomBytes(4).toString("hex")}.tmp`);
+      fs.writeFileSync(backupTmp, payload, "utf-8");
+      fs.renameSync(backupTmp, backupPath);
+    } catch {
+      // non-fatal backup write failure
+    }
+  }
+}
+
+function readJsonWithBackup<T>(filePath: string): { data: T | null; existed: boolean; recoveredFromBackup: boolean } {
+  const backupPath = getBackupPath(filePath);
+  const primaryExists = fs.existsSync(filePath);
+  if (primaryExists) {
+    try {
+      const parsed = JSON.parse(fs.readFileSync(filePath, "utf-8")) as T;
+      return { data: parsed, existed: true, recoveredFromBackup: false };
+    } catch (err) {
+      console.warn(`[Vault] Primary JSON unreadable for ${path.basename(filePath)}, trying backup.`);
+    }
+  }
+  if (fs.existsSync(backupPath)) {
+    try {
+      const parsed = JSON.parse(fs.readFileSync(backupPath, "utf-8")) as T;
+      return { data: parsed, existed: true, recoveredFromBackup: true };
+    } catch {
+      console.warn(`[Vault] Backup JSON unreadable for ${path.basename(filePath)}.`);
+    }
+  }
+  return { data: null, existed: primaryExists, recoveredFromBackup: false };
+}
+
+function getClientIp(req: express.Request): string {
+  const xff = req.headers["x-forwarded-for"];
+  if (typeof xff === "string" && xff.trim()) {
+    return xff.split(",")[0].trim();
+  }
+  if (Array.isArray(xff) && xff.length > 0 && xff[0]) {
+    return xff[0].split(",")[0].trim();
+  }
+  return String(req.ip || req.socket.remoteAddress || "unknown");
+}
+
+function maskIp(ip: string): string {
+  if (!ip || ip === "unknown") return "Hidden";
+  if (ip === "::1" || ip === "127.0.0.1") return "Localhost";
+  if (ip.includes(":")) {
+    const parts = ip.split(":");
+    return `${parts.slice(0, 2).join(":")}:••••`;
+  }
+  const parts = ip.split(".");
+  if (parts.length === 4) {
+    return `${parts[0]}.${parts[1]}.•••.•••`;
+  }
+  return "Masked";
+}
+
+function summarizeDevice(req: express.Request): string {
+  const ua = typeof req.headers["user-agent"] === "string" ? req.headers["user-agent"] : "";
+  if (!ua) return "Unknown device";
+  let os = "Desktop";
+  if (/iPhone/i.test(ua)) os = "iPhone";
+  else if (/iPad/i.test(ua)) os = "iPad";
+  else if (/Android/i.test(ua)) os = "Android";
+  else if (/Windows/i.test(ua)) os = "Windows";
+  else if (/Mac OS X|Macintosh/i.test(ua)) os = "macOS";
+  else if (/Linux/i.test(ua)) os = "Linux";
+
+  let browser = "Browser";
+  if (/Edg\//i.test(ua)) browser = "Edge";
+  else if (/Chrome\//i.test(ua) && !/Edg\//i.test(ua)) browser = "Chrome";
+  else if (/Safari\//i.test(ua) && !/Chrome\//i.test(ua)) browser = "Safari";
+  else if (/Firefox\//i.test(ua)) browser = "Firefox";
+  return `${os} · ${browser}`;
+}
+
+function getAuthRateLimitKey(req: express.Request, prefix: string): string {
+  const ip = getClientIp(req);
+  const ua = typeof req.headers["user-agent"] === "string" ? req.headers["user-agent"] : "unknown";
+  const uaHash = crypto.createHash("sha256").update(ua).digest("hex").slice(0, 10);
+  return `${prefix}:${ip}:${uaHash}`;
+}
+
+function checkRateLimitLock(map: Map<string, RateLimitEntry>, key: string, now: number): { locked: boolean; retryAfterSec: number } {
+  const entry = map.get(key);
+  if (!entry) return { locked: false, retryAfterSec: 0 };
+  if (entry.lockedUntil > now) {
+    return { locked: true, retryAfterSec: Math.max(1, Math.ceil((entry.lockedUntil - now) / 1000)) };
+  }
+  if (now - entry.lastAttemptAt >= RATE_WINDOW_RESET_MS) {
+    map.delete(key);
+    return { locked: false, retryAfterSec: 0 };
+  }
+  return { locked: false, retryAfterSec: 0 };
+}
+
+function recordFailedAuthAttempt(
+  map: Map<string, RateLimitEntry>,
+  key: string,
+  now: number
+): { locked: boolean; retryAfterSec: number; attempts: number; delayMs: number } {
+  const existing = map.get(key);
+  const freshAttempts = existing && now - existing.lastAttemptAt < RATE_WINDOW_RESET_MS ? existing.attempts + 1 : 1;
+  let lockedUntil = 0;
+  let retryAfterSec = 0;
+  if (freshAttempts >= MAX_FAILED_BEFORE_LOCKOUT) {
+    const multiplier = Math.min(5, freshAttempts - MAX_FAILED_BEFORE_LOCKOUT + 1);
+    const lockMs = Math.min(MAX_LOCKOUT_MS, BASE_LOCKOUT_MS * multiplier);
+    lockedUntil = now + lockMs;
+    retryAfterSec = Math.ceil(lockMs / 1000);
+  }
+  map.set(key, { attempts: freshAttempts, lastAttemptAt: now, lockedUntil });
+  const delayMs = freshAttempts <= 2 ? 0 : Math.min(800, (freshAttempts - 2) * 160);
+  return { locked: lockedUntil > now, retryAfterSec, attempts: freshAttempts, delayMs };
+}
+
+function normalizePasswordInput(raw: string): string {
+  if (typeof raw !== "string") return "";
+  return raw
+    .replace(/[\u200B-\u200D\uFEFF\u00AD]/g, "")
+    .replace(/\u00A0/g, " ")
+    .normalize("NFC")
+    .trim();
+}
+
+function buildPasswordVerificationCandidates(raw: string): string[] {
+  if (typeof raw !== "string") return [];
+  const candidates: string[] = [];
+  const push = (val: string) => {
+    if (val && !candidates.includes(val)) candidates.push(val);
+  };
+  const normalized = normalizePasswordInput(raw);
+  push(normalized);
+  if (raw !== normalized) push(raw);
+  const mobileNormalized = normalized
+    .replace(/[\u2018\u2019\u201A\u201B]/g, "'")
+    .replace(/[\u201C\u201D\u201E\u201F]/g, '"')
+    .replace(/[\u2010-\u2015\u2212]/g, "-")
+    .normalize("NFKC")
+    .trim();
+  push(mobileNormalized);
+  return candidates;
+}
+
+function parseVaultRequestBody(req: express.Request): Record<string, any> {
+  const raw = req.body;
+  if (raw && typeof raw === "object" && !Buffer.isBuffer(raw)) {
+    return raw as Record<string, any>;
+  }
+  const rawStr = Buffer.isBuffer(raw)
+    ? raw.toString("utf-8").trim()
+    : typeof raw === "string"
+      ? raw.trim()
+      : "";
+  if (!rawStr) return {};
+  if (rawStr.startsWith("{") || rawStr.startsWith("[")) {
+    try {
+      const parsed = JSON.parse(rawStr);
+      if (parsed && typeof parsed === "object") return parsed as Record<string, any>;
+    } catch {
+      // fall through
+    }
+  }
+  if (rawStr.includes("=")) {
+    try {
+      const params = new URLSearchParams(rawStr);
+      const out: Record<string, string> = {};
+      params.forEach((v, k) => {
+        out[k] = v;
+      });
+      if (Object.keys(out).length > 0) return out;
+    } catch {
+      // ignore
+    }
+  }
+  return {};
+}
+
+// =========================================================================
+// SETTINGS & AUDIT LOG STORAGE
+// =========================================================================
+
+function loadSettings(): VaultSettings {
+  const mtime = getFileMtimeMs(SETTINGS_FILE);
+  if (cachedSettings && mtime > 0 && mtime === cachedSettingsMtime) {
+    return { ...cachedSettings };
+  }
+  const { data } = readJsonWithBackup<Partial<VaultSettings>>(SETTINGS_FILE);
+  const merged: VaultSettings = {
+    mainTimeoutMinutes:
+      typeof data?.mainTimeoutMinutes === "number" && data.mainTimeoutMinutes >= 1 && data.mainTimeoutMinutes <= 60
+        ? Math.round(data.mainTimeoutMinutes)
+        : DEFAULT_SETTINGS.mainTimeoutMinutes,
+    secretTimeoutMinutes:
+      typeof data?.secretTimeoutMinutes === "number" && data.secretTimeoutMinutes >= 1 && data.secretTimeoutMinutes <= 60
+        ? Math.round(data.secretTimeoutMinutes)
+        : DEFAULT_SETTINGS.secretTimeoutMinutes,
+    maxUploadMb:
+      typeof data?.maxUploadMb === "number" && data.maxUploadMb >= 5 && data.maxUploadMb <= 50
+        ? Math.round(data.maxUploadMb)
+        : DEFAULT_SETTINGS.maxUploadMb,
+    defaultDuplicateMode:
+      data?.defaultDuplicateMode === "replace" || data?.defaultDuplicateMode === "skip" || data?.defaultDuplicateMode === "rename"
+        ? data.defaultDuplicateMode
+        : DEFAULT_SETTINGS.defaultDuplicateMode,
+    recoveryEmail:
+      typeof data?.recoveryEmail === "string" && data.recoveryEmail.includes("@")
+        ? data.recoveryEmail.trim()
+        : DEFAULT_SETTINGS.recoveryEmail,
+    updatedAt: typeof data?.updatedAt === "string" ? data.updatedAt : DEFAULT_SETTINGS.updatedAt
+  };
+  cachedSettings = merged;
+  cachedSettingsMtime = mtime;
+  return { ...merged };
+}
+
+function saveSettings(next: VaultSettings): VaultSettings {
+  const updated: VaultSettings = { ...next, updatedAt: new Date().toISOString() };
+  atomicWriteJson(SETTINGS_FILE, updated, true);
+  cachedSettings = updated;
+  cachedSettingsMtime = getFileMtimeMs(SETTINGS_FILE);
+  return { ...updated };
+}
+
+function getMainTimeoutMs(): number {
+  return loadSettings().mainTimeoutMinutes * 60 * 1000;
+}
+
+function getSecretTimeoutMs(): number {
+  return loadSettings().secretTimeoutMinutes * 60 * 1000;
+}
+
+function getMaxUploadBytes(): number {
+  return loadSettings().maxUploadMb * 1024 * 1024;
+}
+
+function loadAuditLogs(): VaultAuditEvent[] {
+  if (cachedAuditLogs) return cachedAuditLogs;
+  const { data } = readJsonWithBackup<VaultAuditEvent[]>(AUDIT_LOG_FILE);
+  cachedAuditLogs = Array.isArray(data) ? data.slice(0, MAX_AUDIT_LOG_ENTRIES) : [];
+  return cachedAuditLogs;
+}
+
+function appendAuditLog(
+  req: express.Request | null,
+  event: string,
+  scope: "main" | "secret" | "system",
+  status: "success" | "warning" | "failure",
+  message: string
+): void {
+  try {
+    const logs = loadAuditLogs();
+    const entry: VaultAuditEvent = {
+      id: `evt_${Date.now()}_${crypto.randomBytes(3).toString("hex")}`,
+      timestamp: new Date().toISOString(),
+      event,
+      scope,
+      status,
+      message,
+      ipMasked: req ? maskIp(getClientIp(req)) : "System",
+      device: req ? summarizeDevice(req) : "Server"
+    };
+    const next = [entry, ...logs].slice(0, MAX_AUDIT_LOG_ENTRIES);
+    cachedAuditLogs = next;
+    atomicWriteJson(AUDIT_LOG_FILE, next, false);
+  } catch {
+    // Audit write must never break primary request flow
+  }
+}
+
+function maskEmail(email: string): string {
+  const [local, domain] = email.split("@");
+  if (!local || !domain) return "Configured";
+  const prefix = local.slice(0, 2);
+  return `${prefix}***@${domain}`;
+}
+
+// =========================================================================
+// IDEMPOTENCY
+// =========================================================================
 
 function getNormalizedClientRequestId(req: express.Request): string {
   const fromBody = typeof req.body?.clientRequestId === "string" ? req.body.clientRequestId.trim() : "";
@@ -338,12 +727,7 @@ function getIdempotentResponse(scopeKey: string, req: express.Request): { status
   return { status: entry.status, body: entry.body };
 }
 
-function storeIdempotentResponse(
-  scopeKey: string,
-  req: express.Request,
-  status: number,
-  body: Record<string, unknown>
-): void {
+function storeIdempotentResponse(scopeKey: string, req: express.Request, status: number, body: Record<string, unknown>): void {
   const reqId = getNormalizedClientRequestId(req);
   if (!reqId) return;
   mutationIdempotencyCache.set(`${scopeKey}:${reqId}`, {
@@ -353,269 +737,143 @@ function storeIdempotentResponse(
   });
 }
 
-function getFileMtimeMs(filePath: string): number {
-  try {
-    return fs.statSync(filePath).mtimeMs;
-  } catch {
-    return 0;
+// =========================================================================
+// FILE HELPERS (Encryption at Rest, Checksums, Validation)
+// =========================================================================
+
+function isTextUpload(ext: string, mimeType?: string): boolean {
+  if (TEXT_EXTENSIONS.has(ext.toLowerCase())) return true;
+  if (typeof mimeType === "string") {
+    const lower = mimeType.toLowerCase();
+    if (lower.startsWith("text/") || lower === "application/json" || lower === "application/xml") return true;
   }
+  return false;
 }
 
-function getClientIp(req: express.Request): string {
-  const xff = req.headers["x-forwarded-for"];
-  if (typeof xff === "string" && xff.trim()) {
-    return xff.split(",")[0].trim();
-  }
-  if (Array.isArray(xff) && xff.length > 0 && xff[0]) {
-    return xff[0].split(",")[0].trim();
-  }
-  return String(req.ip || req.socket.remoteAddress || "client_default");
+function detectFileType(ext: string, mimeType?: string): VaultItem["fileType"] {
+  if (isTextUpload(ext, mimeType)) return "text";
+  if (ext === "pdf") return "pdf";
+  if (ext === "doc" || ext === "docx") return ext;
+  if (ext === "xls" || ext === "xlsx") return ext;
+  if (["zip", "rar", "7z", "tar", "gz"].includes(ext)) return "zip";
+  if (ext === "jpg" || ext === "jpeg") return ext;
+  if (ext === "png") return "png";
+  if (ext === "webp") return "webp";
+  return "other";
 }
 
-// Scoped rate-limit key so different devices behind the same NAT/Cloud Run proxy do not lock each other out
-function getAuthRateLimitKey(req: express.Request, prefix?: string): string {
-  const ip = getClientIp(req);
-  const ua = typeof req.headers["user-agent"] === "string" ? req.headers["user-agent"] : "unknown";
-  const uaHash = crypto.createHash("sha256").update(ua).digest("hex").slice(0, 10);
-  return prefix ? `${prefix}:${ip}:${uaHash}` : `${ip}:${uaHash}`;
+function resolveSafeFilePath(baseDir: string, storedFileName: string): string | null {
+  if (!storedFileName || typeof storedFileName !== "string") return null;
+  const baseName = path.basename(storedFileName);
+  if (!baseName || baseName !== storedFileName || baseName.includes("..")) return null;
+  const resolved = path.resolve(baseDir, baseName);
+  if (!resolved.startsWith(baseDir + path.sep)) return null;
+  return resolved;
 }
 
-function ensureDirectories(): void {
-  if (!fs.existsSync(VAULT_DIR)) {
-    fs.mkdirSync(VAULT_DIR, { recursive: true });
-  }
-  if (!fs.existsSync(FILES_DIR)) {
-    fs.mkdirSync(FILES_DIR, { recursive: true });
-  }
-  if (!fs.existsSync(PRIVATE_FILES_DIR)) {
-    fs.mkdirSync(PRIVATE_FILES_DIR, { recursive: true });
-  }
+function resolveSafeMainFilePath(storedFileName: string): string | null {
+  return resolveSafeFilePath(FILES_DIR, storedFileName);
 }
 
-function getBackupPath(filePath: string): string {
-  return filePath.endsWith(".json")
-    ? filePath.replace(/\.json$/, ".backup.json")
-    : `${filePath}.backup`;
+function resolveSafeSecretFilePath(storedFileName: string): string | null {
+  return resolveSafeFilePath(SECRET_FILES_DIR, storedFileName);
 }
 
-// Crash-safe atomic JSON writer (temp file + rename + optional safety backup) to prevent corruption/data loss
-function atomicWriteJson(filePath: string, data: unknown, writeBackup = false): void {
+function writeEncryptedVaultFile(filePath: string, plaintext: Buffer, scope: "main" | "secret"): { checksum: string; encrypted: boolean } {
   ensureDirectories();
-  const dir = path.dirname(filePath);
-  const tmpPath = path.join(dir, `.${path.basename(filePath)}.${process.pid}.${crypto.randomBytes(6).toString("hex")}.tmp`);
-  const payload = JSON.stringify(data, null, 2);
-  fs.writeFileSync(tmpPath, payload, "utf-8");
+  const checksum = sha256Hex(plaintext);
+  const ciphertext = encryptBufferAtRest(plaintext, VAULT_DIR, scope);
+  const tmpPath = `${filePath}.${process.pid}.${crypto.randomBytes(4).toString("hex")}.tmp`;
+  fs.writeFileSync(tmpPath, ciphertext);
   fs.renameSync(tmpPath, filePath);
-
-  if (writeBackup) {
-    try {
-      const backupPath = getBackupPath(filePath);
-      const backupTmp = path.join(dir, `.${path.basename(backupPath)}.${process.pid}.${crypto.randomBytes(4).toString("hex")}.tmp`);
-      fs.writeFileSync(backupTmp, payload, "utf-8");
-      fs.renameSync(backupTmp, backupPath);
-    } catch {
-      // Non-fatal backup write warning
-    }
-  }
+  return { checksum, encrypted: true };
 }
 
-// Read JSON safely with automatic recovery from .backup.json if primary file is ever damaged
-function readJsonWithBackup<T>(filePath: string): { data: T | null; existed: boolean; recoveredFromBackup: boolean } {
-  const backupPath = getBackupPath(filePath);
-  const primaryExists = fs.existsSync(filePath);
-  if (primaryExists) {
-    try {
-      const parsed = JSON.parse(fs.readFileSync(filePath, "utf-8")) as T;
-      return { data: parsed, existed: true, recoveredFromBackup: false };
-    } catch (err) {
-      console.warn(`[Vault] Primary JSON unreadable for ${path.basename(filePath)}, attempting backup recovery:`, err);
-    }
-  }
-  if (fs.existsSync(backupPath)) {
-    try {
-      const parsed = JSON.parse(fs.readFileSync(backupPath, "utf-8")) as T;
-      return { data: parsed, existed: true, recoveredFromBackup: true };
-    } catch (err) {
-      console.warn(`[Vault] Backup JSON unreadable for ${path.basename(filePath)}:`, err);
-    }
-  }
-  return { data: null, existed: primaryExists, recoveredFromBackup: false };
+function readDecryptedVaultFile(filePath: string, scope: "main" | "secret"): { data: Buffer; wasEncrypted: boolean; checksum: string } {
+  const disk = fs.readFileSync(filePath);
+  const { data, wasEncrypted } = decryptBufferAtRest(disk, VAULT_DIR, scope);
+  return { data, wasEncrypted, checksum: sha256Hex(data) };
 }
 
-// Normalize password input: strip invisible zero-width/BOM chars often pasted from mobile/notes and normalize Unicode NFC
-function normalizePasswordInput(raw: string): string {
-  if (typeof raw !== "string") return "";
-  return raw
-    .replace(/[\u200B-\u200D\uFEFF\u00AD]/g, "")
-    .replace(/\u00A0/g, " ")
-    .normalize("NFC")
-    .trim();
-}
+function hydrateTextItemContent(
+  item: VaultItem,
+  resolveFn: (storedFileName: string) => string | null,
+  scope: "main" | "secret"
+): VaultItem {
+  const extFromName = path.extname(path.basename(item.originalFileName || item.storedFileName || "")).toLowerCase().replace(".", "");
+  const shouldBeText = item.fileType === "text" || isTextUpload(extFromName, item.mimeType);
+  if (!shouldBeText) return item;
 
-// Build ordered verification candidates that preserve exact/NFC input first and tolerate mobile smart punctuation as fallback
-function buildPasswordVerificationCandidates(raw: string): string[] {
-  if (typeof raw !== "string") return [];
-  const candidates: string[] = [];
-  const pushUnique = (val: string) => {
-    if (val && !candidates.includes(val)) {
-      candidates.push(val);
-    }
-  };
-  const normalized = normalizePasswordInput(raw);
-  pushUnique(normalized);
-  if (raw !== normalized) {
-    pushUnique(raw);
+  const nextItem = item.fileType === "text" ? item : { ...item, fileType: "text" as const };
+  if (typeof nextItem.content === "string") {
+    return nextItem;
   }
-  const mobileNormalized = normalized
-    .replace(/[\u2018\u2019\u201A\u201B]/g, "'")
-    .replace(/[\u201C\u201D\u201E\u201F]/g, '"')
-    .replace(/[\u2010-\u2015\u2212]/g, "-")
-    .normalize("NFKC")
-    .trim();
-  pushUnique(mobileNormalized);
-  return candidates;
-}
 
-// Safely parse JSON / text/plain JSON / form-encoded request bodies across Express, proxies, and serverless runtimes
-function parseVaultRequestBody(req: express.Request): Record<string, any> {
-  const raw = req.body;
-  if (raw && typeof raw === "object" && !Buffer.isBuffer(raw)) {
-    return raw as Record<string, any>;
-  }
-  const rawStr = Buffer.isBuffer(raw)
-    ? raw.toString("utf-8").trim()
-    : typeof raw === "string"
-      ? raw.trim()
-      : "";
-  if (!rawStr) return {};
-  if (rawStr.startsWith("{") || rawStr.startsWith("[")) {
-    try {
-      const parsed = JSON.parse(rawStr);
-      if (parsed && typeof parsed === "object") {
-        return parsed as Record<string, any>;
+  if (nextItem.storedFileName) {
+    const filePath = resolveFn(nextItem.storedFileName);
+    if (filePath && fs.existsSync(filePath)) {
+      try {
+        const stat = fs.statSync(filePath);
+        if (stat.size <= MAX_INLINE_TEXT_BYTES + 64) {
+          const { data } = readDecryptedVaultFile(filePath, scope);
+          if (data.length <= MAX_INLINE_TEXT_BYTES) {
+            return { ...nextItem, content: data.toString("utf-8") };
+          }
+        }
+      } catch {
+        // Keep metadata if unreadable
       }
-    } catch {
-      // fall through to URL-encoded parser
     }
   }
-  if (rawStr.includes("=")) {
-    try {
-      const params = new URLSearchParams(rawStr);
-      const out: Record<string, string> = {};
-      params.forEach((v, k) => {
-        out[k] = v;
-      });
-      if (Object.keys(out).length > 0) return out;
-    } catch {
-      // ignore malformed form body
-    }
-  }
-  return {};
+  return nextItem;
 }
 
-// Cryptographic password hashing using salted scrypt
-function hashPassword(password: string, salt?: string): { salt: string; hash: string } {
-  const actualSalt = salt || crypto.randomBytes(16).toString("hex");
-  const derivedKey = crypto.scryptSync(
-    password,
-    actualSalt,
-    SCRYPT_PARAMS.keylen,
-    { N: SCRYPT_PARAMS.N, r: SCRYPT_PARAMS.r, p: SCRYPT_PARAMS.p }
+function resolveDuplicateFileName(
+  desiredName: string,
+  folder: string,
+  existingItems: VaultItem[]
+): string {
+  const activeNames = new Set(
+    existingItems
+      .filter((it) => !it.deletedAt && (it.folder || "") === folder)
+      .map((it) => (it.originalFileName || it.name).toLowerCase())
   );
-  return {
-    salt: actualSalt,
-    hash: derivedKey.toString("hex")
-  };
-}
-
-function verifyPasswordHash(
-  password: string,
-  salt: string,
-  expectedHash: string,
-  params?: { N: number; r: number; p: number; keylen: number }
-): boolean {
-  try {
-    if (!password || !salt || !expectedHash) return false;
-    const p = {
-      N: params?.N && params.N > 0 ? params.N : SCRYPT_PARAMS.N,
-      r: params?.r && params.r > 0 ? params.r : SCRYPT_PARAMS.r,
-      p: params?.p && params.p > 0 ? params.p : SCRYPT_PARAMS.p,
-      keylen: params?.keylen && params.keylen > 0 ? params.keylen : SCRYPT_PARAMS.keylen
-    };
-    const derivedKey = crypto.scryptSync(password, salt, p.keylen, { N: p.N, r: p.r, p: p.p });
-    const expectedBuffer = Buffer.from(expectedHash, "hex");
-    if (derivedKey.length !== expectedBuffer.length) return false;
-    return crypto.timingSafeEqual(derivedKey, expectedBuffer);
-  } catch {
-    return false;
+  if (!activeNames.has(desiredName.toLowerCase())) return desiredName;
+  const dot = desiredName.lastIndexOf(".");
+  const base = dot > 0 ? desiredName.slice(0, dot) : desiredName;
+  const ext = dot > 0 ? desiredName.slice(dot) : "";
+  let counter = 2;
+  while (activeNames.has(`${base} (${counter})${ext}`.toLowerCase())) {
+    counter += 1;
   }
+  return `${base} (${counter})${ext}`;
 }
 
-function verifyPasswordHashAsync(
-  password: string,
-  salt: string,
-  expectedHash: string,
-  params?: { N: number; r: number; p: number; keylen: number }
-): Promise<boolean> {
-  return new Promise((resolve) => {
-    try {
-      if (!password || !salt || !expectedHash) return resolve(false);
-      const p = {
-        N: params?.N && params.N > 0 ? params.N : SCRYPT_PARAMS.N,
-        r: params?.r && params.r > 0 ? params.r : SCRYPT_PARAMS.r,
-        p: params?.p && params.p > 0 ? params.p : SCRYPT_PARAMS.p,
-        keylen: params?.keylen && params.keylen > 0 ? params.keylen : SCRYPT_PARAMS.keylen
-      };
-      const expectedBuffer = Buffer.from(expectedHash, "hex");
-      crypto.scrypt(password, salt, p.keylen, { N: p.N, r: p.r, p: p.p }, (err, derivedKey) => {
-        if (err || !derivedKey || derivedKey.length !== expectedBuffer.length) {
-          return resolve(false);
-        }
-        try {
-          resolve(crypto.timingSafeEqual(derivedKey, expectedBuffer));
-        } catch {
-          resolve(false);
-        }
-      });
-    } catch {
-      resolve(false);
-    }
-  });
-}
+// =========================================================================
+// CREDENTIAL HELPERS (Strictly Separated Main vs Secret Credentials)
+// =========================================================================
 
 function loadLegacySnapshotAuthEntry(fileName: "vault_auth.json" | "private_folder_auth.json"): StoredPasswordHash | null {
   try {
     const snapPath = path.resolve(PRIMARY_VAULT_DIR, ".backups", "pre_rebuild_snapshot", fileName);
     if (!fs.existsSync(snapPath)) return null;
     const data = JSON.parse(fs.readFileSync(snapPath, "utf-8")) as Partial<VaultAuthData>;
-    if (
-      data &&
-      typeof data.salt === "string" &&
-      typeof data.hash === "string" &&
-      data.salt.length >= 16 &&
-      data.hash.length >= 64
-    ) {
+    if (data && typeof data.salt === "string" && typeof data.hash === "string" && data.salt.length >= 16 && data.hash.length >= 64) {
       return { salt: data.salt, hash: data.hash, ...(data.params ? { params: data.params } : {}) };
     }
   } catch {
-    // ignore missing or unreadable snapshot
+    // ignore
   }
   return null;
 }
 
 const LEGACY_VAULT_SNAPSHOT_HASH = loadLegacySnapshotAuthEntry("vault_auth.json");
-const LEGACY_PRIVATE_SNAPSHOT_HASH = loadLegacySnapshotAuthEntry("private_folder_auth.json");
-
-function timingSafeStringEqual(a: string, b: string): boolean {
-  const hashA = crypto.createHash("sha256").update(a).digest();
-  const hashB = crypto.createHash("sha256").update(b).digest();
-  return crypto.timingSafeEqual(hashA, hashB);
-}
+const LEGACY_SECRET_SNAPSHOT_HASH = loadLegacySnapshotAuthEntry("private_folder_auth.json");
 
 function collectNormalizedEnvSecrets(candidates: Array<string | undefined>): string[] {
   const seen = new Set<string>();
   const result: string[] = [];
-  const pushUnique = (val: string) => {
+  const push = (val: string) => {
     if (val && !seen.has(val)) {
       seen.add(val);
       result.push(val);
@@ -624,18 +882,13 @@ function collectNormalizedEnvSecrets(candidates: Array<string | undefined>): str
   for (const raw of candidates) {
     if (typeof raw !== "string") continue;
     const normalized = normalizePasswordInput(raw);
-    pushUnique(normalized);
-    if (raw !== normalized) {
-      pushUnique(raw);
-    }
-    // Also tolerate values accidentally pasted with surrounding quotes in cloud secret managers
+    push(normalized);
+    if (raw !== normalized) push(raw);
     if (
       normalized.length >= 2 &&
-      ((normalized.startsWith('"') && normalized.endsWith('"')) ||
-        (normalized.startsWith("'") && normalized.endsWith("'")))
+      ((normalized.startsWith('"') && normalized.endsWith('"')) || (normalized.startsWith("'") && normalized.endsWith("'")))
     ) {
-      const unquoted = normalizePasswordInput(normalized.slice(1, -1));
-      pushUnique(unquoted);
+      push(normalizePasswordInput(normalized.slice(1, -1)));
     }
   }
   return result;
@@ -649,8 +902,9 @@ function getConfiguredEnvVaultPasswords(): string[] {
   ]);
 }
 
-function getConfiguredEnvPrivatePasswords(): string[] {
+function getConfiguredEnvSecretPasswords(): string[] {
   return collectNormalizedEnvSecrets([
+    process.env.SECRET_VAULT_PASSWORD,
     process.env.PRIVATE_FOLDER_PASSWORD,
     process.env.PIXELFIX_PRIVATE_FOLDER_PASSWORD,
     process.env.PIXELFIX_PROTECTED_FILE_PASSWORD
@@ -671,10 +925,10 @@ function saveVaultAuthData(authData: VaultAuthData): void {
   cachedVaultAuthMtime = getFileMtimeMs(AUTH_FILE);
 }
 
-function savePrivateAuthData(authData: VaultAuthData): void {
-  atomicWriteJson(PRIVATE_AUTH_FILE, authData, true);
-  cachedPrivateAuth = authData;
-  cachedPrivateAuthMtime = getFileMtimeMs(PRIVATE_AUTH_FILE);
+function saveSecretAuthData(authData: VaultAuthData): void {
+  atomicWriteJson(SECRET_AUTH_FILE, authData, true);
+  cachedSecretAuth = authData;
+  cachedSecretAuthMtime = getFileMtimeMs(SECRET_AUTH_FILE);
 }
 
 function collectPreviousHashes(existing: VaultAuthData): StoredPasswordHash[] {
@@ -695,91 +949,14 @@ function collectPreviousHashes(existing: VaultAuthData): StoredPasswordHash[] {
   return deduped;
 }
 
-// Synchronize configured server env password into salted scrypt auth file ONLY when uninitialized or not explicitly user-updated.
-// Preserves prior salted hash in previousHashes so neither previously saved credentials nor configured env secrets break across restarts.
-function syncConfiguredEnvAuthHashes(): void {
-  try {
-    const primaryVaultEnv = getConfiguredEnvVaultPassword();
-    if (primaryVaultEnv) {
-      const existingVault = loadStoredAuthData();
-      if (!existingVault || existingVault.userUpdated !== true) {
-        const matchesExisting =
-          existingVault && verifyPasswordHash(primaryVaultEnv, existingVault.salt, existingVault.hash, existingVault.params);
-        if (!matchesExisting) {
-          const { salt, hash } = hashPassword(primaryVaultEnv);
-          const previousHashes = existingVault ? collectPreviousHashes(existingVault) : undefined;
-          saveVaultAuthData({
-            salt,
-            hash,
-            algorithm: "scrypt",
-            params: SCRYPT_PARAMS,
-            lastUpdated: new Date().toISOString(),
-            userUpdated: false,
-            ...(previousHashes && previousHashes.length > 0 ? { previousHashes } : {})
-          });
-        }
-      }
-    }
-  } catch {
-    // Non-fatal on read-only filesystems
-  }
-
-  try {
-    const primaryPrivateEnv = getConfiguredEnvPrivatePassword();
-    if (primaryPrivateEnv) {
-      const existingPriv = loadStoredPrivateFolderAuthData();
-      if (!existingPriv || existingPriv.userUpdated !== true) {
-        const matchesExisting =
-          existingPriv && verifyPasswordHash(primaryPrivateEnv, existingPriv.salt, existingPriv.hash, existingPriv.params);
-        if (!matchesExisting) {
-          const { salt, hash } = hashPassword(primaryPrivateEnv);
-          const previousHashes = existingPriv ? collectPreviousHashes(existingPriv) : undefined;
-          savePrivateAuthData({
-            salt,
-            hash,
-            algorithm: "scrypt",
-            params: SCRYPT_PARAMS,
-            lastUpdated: new Date().toISOString(),
-            userUpdated: false,
-            ...(previousHashes && previousHashes.length > 0 ? { previousHashes } : {})
-          });
-        }
-      }
-    }
-  } catch {
-    // Non-fatal on read-only filesystems
-  }
-}
-
-function getConfiguredEnvVaultPassword(): string {
-  return getConfiguredEnvVaultPasswords()[0] || "";
-}
-
-function getConfiguredEnvPrivatePassword(): string {
-  return getConfiguredEnvPrivatePasswords()[0] || "";
-}
-
-// Load Vault auth hash strictly from vault_auth.json (with mtime cache & automatic backup recovery)
-function loadStoredAuthData(): VaultAuthData | null {
+function loadStoredVaultAuth(): VaultAuthData | null {
   const diskMtime = getFileMtimeMs(AUTH_FILE);
-  if (cachedVaultAuth && diskMtime > 0 && diskMtime === cachedVaultAuthMtime) {
-    return cachedVaultAuth;
-  }
+  if (cachedVaultAuth && diskMtime > 0 && diskMtime === cachedVaultAuthMtime) return cachedVaultAuth;
   ensureDirectories();
   const { data, recoveredFromBackup } = readJsonWithBackup<VaultAuthData>(AUTH_FILE);
-  if (
-    data &&
-    typeof data.salt === "string" &&
-    typeof data.hash === "string" &&
-    data.salt.length >= 16 &&
-    data.hash.length >= 64
-  ) {
+  if (data && typeof data.salt === "string" && typeof data.hash === "string" && data.salt.length >= 16 && data.hash.length >= 64) {
     if (recoveredFromBackup) {
-      try {
-        atomicWriteJson(AUTH_FILE, data, false);
-      } catch {
-        // ignore restore write failure
-      }
+      try { atomicWriteJson(AUTH_FILE, data, false); } catch { /* ignore */ }
     }
     cachedVaultAuth = data;
     cachedVaultAuthMtime = getFileMtimeMs(AUTH_FILE);
@@ -790,173 +967,169 @@ function loadStoredAuthData(): VaultAuthData | null {
   return null;
 }
 
-function isVaultAuthInitialized(): boolean {
-  return Boolean(getConfiguredEnvVaultPasswords().length > 0 || loadStoredAuthData());
-}
-
-async function verifyCandidateAgainstHashEntryAsync(
-  candidates: string[],
-  entry: StoredPasswordHash
-): Promise<boolean> {
-  for (const candidate of candidates) {
-    if (await verifyPasswordHashAsync(candidate, entry.salt, entry.hash, entry.params)) {
-      return true;
-    }
-  }
-  return false;
-}
-
-async function verifyVaultPasscodeAsync(candidatePassword: string): Promise<boolean> {
-  if (typeof candidatePassword !== "string") return false;
-  const candidates = buildPasswordVerificationCandidates(candidatePassword);
-  if (candidates.length === 0) return false;
-
-  // Fast path (<1ms, non-blocking): check configured server Vault password secrets first
-  const envPasswords = getConfiguredEnvVaultPasswords();
-  for (const envPassword of envPasswords) {
-    for (const candidate of candidates) {
-      if (timingSafeStringEqual(candidate, envPassword)) {
-        return true;
-      }
-    }
-  }
-
-  const authData = loadStoredAuthData();
-  const checkedKeys = new Set<string>();
-  const checkEntry = async (entry: StoredPasswordHash | null | undefined): Promise<boolean> => {
-    if (!entry || typeof entry.salt !== "string" || typeof entry.hash !== "string") return false;
-    const key = `${entry.salt}:${entry.hash}`;
-    if (checkedKeys.has(key)) return false;
-    checkedKeys.add(key);
-    return verifyCandidateAgainstHashEntryAsync(candidates, entry);
-  };
-
-  if (authData) {
-    if (await checkEntry(authData)) return true;
-    if (!authData.userUpdated && Array.isArray(authData.previousHashes)) {
-      for (const prev of authData.previousHashes) {
-        if (await checkEntry(prev)) return true;
-      }
-    }
-  }
-
-  // Fallback to original pre-rebuild snapshot hash ONLY if user has not explicitly changed password in-app
-  if (!authData?.userUpdated && LEGACY_VAULT_SNAPSHOT_HASH) {
-    if (await checkEntry(LEGACY_VAULT_SNAPSHOT_HASH)) return true;
-  }
-
-  return false;
-}
-
-// Independent Private Folder Auth Helpers (strictly isolated from Vault password)
-function loadStoredPrivateFolderAuthData(): VaultAuthData | null {
-  const diskMtime = getFileMtimeMs(PRIVATE_AUTH_FILE);
-  if (cachedPrivateAuth && diskMtime > 0 && diskMtime === cachedPrivateAuthMtime) {
-    return cachedPrivateAuth;
-  }
+function loadStoredSecretAuth(): VaultAuthData | null {
+  const diskMtime = getFileMtimeMs(SECRET_AUTH_FILE);
+  if (cachedSecretAuth && diskMtime > 0 && diskMtime === cachedSecretAuthMtime) return cachedSecretAuth;
   ensureDirectories();
-  const { data, recoveredFromBackup } = readJsonWithBackup<VaultAuthData>(PRIVATE_AUTH_FILE);
-  if (
-    data &&
-    typeof data.salt === "string" &&
-    typeof data.hash === "string" &&
-    data.salt.length >= 16 &&
-    data.hash.length >= 64
-  ) {
+  const { data, recoveredFromBackup } = readJsonWithBackup<VaultAuthData>(SECRET_AUTH_FILE);
+  if (data && typeof data.salt === "string" && typeof data.hash === "string" && data.salt.length >= 16 && data.hash.length >= 64) {
     if (recoveredFromBackup) {
-      try {
-        atomicWriteJson(PRIVATE_AUTH_FILE, data, false);
-      } catch {
-        // ignore restore write failure
-      }
+      try { atomicWriteJson(SECRET_AUTH_FILE, data, false); } catch { /* ignore */ }
     }
-    cachedPrivateAuth = data;
-    cachedPrivateAuthMtime = getFileMtimeMs(PRIVATE_AUTH_FILE);
+    cachedSecretAuth = data;
+    cachedSecretAuthMtime = getFileMtimeMs(SECRET_AUTH_FILE);
     return data;
   }
-  cachedPrivateAuth = null;
-  cachedPrivateAuthMtime = diskMtime;
+  cachedSecretAuth = null;
+  cachedSecretAuthMtime = diskMtime;
   return null;
 }
 
-function isPrivateFolderAuthInitialized(): boolean {
-  return Boolean(loadStoredPrivateFolderAuthData() || getConfiguredEnvPrivatePasswords().length > 0);
+function isMainVaultInitialized(): boolean {
+  return Boolean(getConfiguredEnvVaultPasswords().length > 0 || loadStoredVaultAuth());
 }
 
-async function verifyPrivateFolderPasscodeAsync(candidatePassword: string): Promise<boolean> {
+function isSecretVaultInitialized(): boolean {
+  return Boolean(getConfiguredEnvSecretPasswords().length > 0 || loadStoredSecretAuth());
+}
+
+function syncConfiguredEnvAuthHashes(): void {
+  try {
+    const primaryVaultEnv = getConfiguredEnvVaultPasswords()[0] || "";
+    if (primaryVaultEnv) {
+      const existing = loadStoredVaultAuth();
+      if (!existing || existing.userUpdated !== true) {
+        const matches = existing && verifyPasswordScryptSync(primaryVaultEnv, existing.salt, existing.hash, existing.params);
+        if (!matches) {
+          const derived = hashPasswordScrypt(primaryVaultEnv);
+          const previousHashes = existing ? collectPreviousHashes(existing) : undefined;
+          saveVaultAuthData({
+            ...derived,
+            lastUpdated: new Date().toISOString(),
+            userUpdated: false,
+            ...(previousHashes && previousHashes.length > 0 ? { previousHashes } : {})
+          });
+        }
+      }
+    }
+  } catch {
+    // non-fatal
+  }
+
+  try {
+    const primarySecretEnv = getConfiguredEnvSecretPasswords()[0] || "";
+    if (primarySecretEnv) {
+      const existing = loadStoredSecretAuth();
+      if (!existing || existing.userUpdated !== true) {
+        const matches = existing && verifyPasswordScryptSync(primarySecretEnv, existing.salt, existing.hash, existing.params);
+        if (!matches) {
+          const derived = hashPasswordScrypt(primarySecretEnv);
+          const previousHashes = existing ? collectPreviousHashes(existing) : undefined;
+          saveSecretAuthData({
+            ...derived,
+            lastUpdated: new Date().toISOString(),
+            userUpdated: false,
+            ...(previousHashes && previousHashes.length > 0 ? { previousHashes } : {})
+          });
+        }
+      }
+    }
+  } catch {
+    // non-fatal
+  }
+}
+
+async function verifyAgainstEntryAsync(candidates: string[], entry: StoredPasswordHash): Promise<boolean> {
+  for (const candidate of candidates) {
+    if (await verifyPasswordScryptAsync(candidate, entry.salt, entry.hash, entry.params)) return true;
+  }
+  return false;
+}
+
+async function verifyMainVaultPasswordAsync(candidatePassword: string): Promise<boolean> {
   if (typeof candidatePassword !== "string") return false;
   const candidates = buildPasswordVerificationCandidates(candidatePassword);
   if (candidates.length === 0) return false;
 
-  // Fast path (<1ms, non-blocking): check configured server Private Folder password secrets first
-  const envPrivatePws = getConfiguredEnvPrivatePasswords();
-  for (const envPrivatePw of envPrivatePws) {
-    for (const candidate of candidates) {
-      if (timingSafeStringEqual(candidate, envPrivatePw)) {
-        return true;
-      }
+  for (const envPw of getConfiguredEnvVaultPasswords()) {
+    for (const c of candidates) {
+      if (timingSafeStringEqual(c, envPw)) return true;
     }
   }
 
-  const authData = loadStoredPrivateFolderAuthData();
-  const checkedKeys = new Set<string>();
-  const checkEntry = async (entry: StoredPasswordHash | null | undefined): Promise<boolean> => {
-    if (!entry || typeof entry.salt !== "string" || typeof entry.hash !== "string") return false;
+  const authData = loadStoredVaultAuth();
+  const checked = new Set<string>();
+  const check = async (entry: StoredPasswordHash | null | undefined) => {
+    if (!entry?.salt || !entry?.hash) return false;
     const key = `${entry.salt}:${entry.hash}`;
-    if (checkedKeys.has(key)) return false;
-    checkedKeys.add(key);
-    return verifyCandidateAgainstHashEntryAsync(candidates, entry);
+    if (checked.has(key)) return false;
+    checked.add(key);
+    return verifyAgainstEntryAsync(candidates, entry);
   };
 
   if (authData) {
-    if (await checkEntry(authData)) return true;
+    if (await check(authData)) return true;
     if (!authData.userUpdated && Array.isArray(authData.previousHashes)) {
       for (const prev of authData.previousHashes) {
-        if (await checkEntry(prev)) return true;
+        if (await check(prev)) return true;
       }
     }
   }
-
-  if (!authData?.userUpdated && LEGACY_PRIVATE_SNAPSHOT_HASH) {
-    if (await checkEntry(LEGACY_PRIVATE_SNAPSHOT_HASH)) return true;
+  if (!authData?.userUpdated && LEGACY_VAULT_SNAPSHOT_HASH) {
+    if (await check(LEGACY_VAULT_SNAPSHOT_HASH)) return true;
   }
-
   return false;
 }
 
-function normalizePrivateSubFolder(folder?: string): string {
-  const trimmed = typeof folder === "string" ? folder.trim() : "";
-  if (!trimmed || trimmed === "Private Folder") {
-    return DEFAULT_PRIVATE_SUBFOLDER;
+async function verifySecretVaultPasswordAsync(candidatePassword: string): Promise<boolean> {
+  if (typeof candidatePassword !== "string") return false;
+  const candidates = buildPasswordVerificationCandidates(candidatePassword);
+  if (candidates.length === 0) return false;
+
+  for (const envPw of getConfiguredEnvSecretPasswords()) {
+    for (const c of candidates) {
+      if (timingSafeStringEqual(c, envPw)) return true;
+    }
   }
-  return trimmed;
+
+  const authData = loadStoredSecretAuth();
+  const checked = new Set<string>();
+  const check = async (entry: StoredPasswordHash | null | undefined) => {
+    if (!entry?.salt || !entry?.hash) return false;
+    const key = `${entry.salt}:${entry.hash}`;
+    if (checked.has(key)) return false;
+    checked.add(key);
+    return verifyAgainstEntryAsync(candidates, entry);
+  };
+
+  if (authData) {
+    if (await check(authData)) return true;
+    if (!authData.userUpdated && Array.isArray(authData.previousHashes)) {
+      for (const prev of authData.previousHashes) {
+        if (await check(prev)) return true;
+      }
+    }
+  }
+  if (!authData?.userUpdated && LEGACY_SECRET_SNAPSHOT_HASH) {
+    if (await check(LEGACY_SECRET_SNAPSHOT_HASH)) return true;
+  }
+  return false;
 }
 
 // =========================================================================
-// STATELESS HMAC-SHA256 SESSION TOKENS & STREAM TICKETS
-// Works reliably across single-node Express, multi-instance Cloud Run, and serverless
+// HMAC-SHA256 SESSION TOKENS, STREAM TICKETS & DOWNLOAD TICKETS
 // =========================================================================
-interface SignedTokenPayload {
-  typ: "v" | "p" | "vt" | "pt";
-  jti: string;
-  vJti?: string;
-  pJti?: string;
-  iat: number;
-  exp: number;
-  pv: string;
-  ppv?: string;
-}
 
 function getVaultPasswordVersion(): string {
-  const auth = loadStoredAuthData();
-  const envPw = getConfiguredEnvVaultPassword();
+  const auth = loadStoredVaultAuth();
+  const envPw = getConfiguredEnvVaultPasswords()[0] || "";
   const seed = auth ? `${auth.salt}:${auth.hash}` : envPw ? `env:${envPw}` : "uninit";
   return crypto.createHash("sha256").update(seed).digest("hex").slice(0, 14);
 }
 
-function getPrivatePasswordVersion(): string {
-  const auth = loadStoredPrivateFolderAuthData();
-  const envPw = getConfiguredEnvPrivatePassword();
+function getSecretPasswordVersion(): string {
+  const auth = loadStoredSecretAuth();
+  const envPw = getConfiguredEnvSecretPasswords()[0] || "";
   const seed = auth ? `${auth.salt}:${auth.hash}` : envPw ? `env:${envPw}` : "uninit";
   return crypto.createHash("sha256").update(seed).digest("hex").slice(0, 14);
 }
@@ -964,36 +1137,28 @@ function getPrivatePasswordVersion(): string {
 function getSessionSigningKey(): Buffer {
   const envSecret = process.env.VAULT_SESSION_SECRET || process.env.SESSION_SECRET;
   if (typeof envSecret === "string" && envSecret.trim().length >= 16) {
-    return crypto.createHash("sha256").update(`tv-vault-sign-v1:${envSecret.trim()}`).digest();
+    return crypto.createHash("sha256").update(`tv-vault-sign-v3:${envSecret.trim()}`).digest();
   }
-  const vaultAuth = loadStoredAuthData();
-  const privAuth = loadStoredPrivateFolderAuthData();
+  const vaultAuth = loadStoredVaultAuth();
+  const secretAuth = loadStoredSecretAuth();
   const material = [
     vaultAuth ? `${vaultAuth.salt}:${vaultAuth.hash}` : "",
-    privAuth ? `${privAuth.salt}:${privAuth.hash}` : "",
+    secretAuth ? `${secretAuth.salt}:${secretAuth.hash}` : "",
     process.env.VAULT_PASSWORD || "",
-    process.env.PIXELFIX_VAULT_PASSWORD || "",
-    process.env.VAULT_INITIAL_PASSWORD || "",
-    process.env.PRIVATE_FOLDER_PASSWORD || "",
-    process.env.PIXELFIX_PRIVATE_FOLDER_PASSWORD || "",
-    process.env.PIXELFIX_PROTECTED_FILE_PASSWORD || ""
-  ]
-    .filter(Boolean)
-    .join("|");
-  return crypto
-    .createHash("sha256")
-    .update(`tv-vault-sign-v1:${material || EPHEMERAL_FALLBACK_SECRET}`)
-    .digest();
+    process.env.SECRET_VAULT_PASSWORD || "",
+    process.env.PRIVATE_FOLDER_PASSWORD || ""
+  ].filter(Boolean).join("|");
+  return crypto.createHash("sha256").update(`tv-vault-sign-v3:${material || EPHEMERAL_FALLBACK_SECRET}`).digest();
 }
 
 function signTokenPayload(payload: SignedTokenPayload): string {
   const body = Buffer.from(JSON.stringify(payload), "utf-8").toString("base64url");
   const sig = crypto.createHmac("sha256", getSessionSigningKey()).update(body).digest("base64url");
-  return `tv1.${body}.${sig}`;
+  return `tv3.${body}.${sig}`;
 }
 
 function verifySignedTokenPayload(rawToken: string, expectedType: SignedTokenPayload["typ"]): SignedTokenPayload | null {
-  if (!rawToken || typeof rawToken !== "string" || !rawToken.startsWith("tv1.")) return null;
+  if (!rawToken || typeof rawToken !== "string" || !rawToken.startsWith("tv3.")) return null;
   const parts = rawToken.split(".");
   if (parts.length !== 3) return null;
   const [, body, providedSig] = parts;
@@ -1002,17 +1167,13 @@ function verifySignedTokenPayload(rawToken: string, expectedType: SignedTokenPay
     const expectedSig = crypto.createHmac("sha256", getSessionSigningKey()).update(body).digest("base64url");
     const bufA = Buffer.from(providedSig, "utf-8");
     const bufB = Buffer.from(expectedSig, "utf-8");
-    if (bufA.length !== bufB.length || !crypto.timingSafeEqual(bufA, bufB)) {
-      return null;
-    }
+    if (bufA.length !== bufB.length || !crypto.timingSafeEqual(bufA, bufB)) return null;
     const decoded = JSON.parse(Buffer.from(body, "base64url").toString("utf-8")) as SignedTokenPayload;
     if (!decoded || decoded.typ !== expectedType || typeof decoded.jti !== "string" || typeof decoded.exp !== "number") {
       return null;
     }
-    if (decoded.pv !== getVaultPasswordVersion()) {
-      return null;
-    }
-    if ((expectedType === "p" || expectedType === "pt") && decoded.ppv !== getPrivatePasswordVersion()) {
+    if (decoded.pv !== getVaultPasswordVersion()) return null;
+    if ((expectedType === "p" || expectedType === "pt" || expectedType === "pd") && decoded.ppv !== getSecretPasswordVersion()) {
       return null;
     }
     return decoded;
@@ -1032,13 +1193,28 @@ function isJtiRevoked(jti: string, now: number): boolean {
 }
 
 function revokeJti(jti: string): void {
-  revokedJtis.set(jti, Date.now() + TOKEN_TTL_MS * 2);
+  const ttl = Math.max(getMainTimeoutMs(), getSecretTimeoutMs()) * 2;
+  revokedJtis.set(jti, Date.now() + ttl);
 }
 
-function issueVaultSessionToken(now = Date.now(), existingJti?: string): { token: string; jti: string; expiresAt: number } {
+function issueMainSessionToken(
+  req: express.Request | null,
+  now = Date.now(),
+  existingJti?: string
+): { token: string; jti: string; expiresAt: number; expiresIn: number } {
+  const timeoutMs = getMainTimeoutMs();
   const jti = existingJti || crypto.randomBytes(16).toString("hex");
-  const expiresAt = now + TOKEN_TTL_MS;
-  activeTokens.set(jti, { createdAt: now, expiresAt });
+  const expiresAt = now + timeoutMs;
+  const prev = activeTokens.get(jti);
+  activeTokens.set(jti, {
+    jti,
+    scope: "main",
+    createdAt: prev?.createdAt || now,
+    lastActiveAt: now,
+    expiresAt,
+    ipMasked: prev?.ipMasked || (req ? maskIp(getClientIp(req)) : "Hidden"),
+    device: prev?.device || (req ? summarizeDevice(req) : "Unknown device")
+  });
   const token = signTokenPayload({
     typ: "v",
     jti,
@@ -1046,17 +1222,29 @@ function issueVaultSessionToken(now = Date.now(), existingJti?: string): { token
     exp: expiresAt,
     pv: getVaultPasswordVersion()
   });
-  return { token, jti, expiresAt };
+  return { token, jti, expiresAt, expiresIn: Math.round(timeoutMs / 1000) };
 }
 
-function issuePrivateSessionToken(
+function issueSecretSessionToken(
+  req: express.Request | null,
   vaultJti: string,
   now = Date.now(),
   existingJti?: string
-): { privateToken: string; jti: string; expiresAt: number } {
+): { privateToken: string; jti: string; expiresAt: number; expiresIn: number } {
+  const timeoutMs = getSecretTimeoutMs();
   const jti = existingJti || crypto.randomBytes(16).toString("hex");
-  const expiresAt = now + TOKEN_TTL_MS;
-  activePrivateTokens.set(jti, { vaultJti, createdAt: now, expiresAt });
+  const expiresAt = now + timeoutMs;
+  const prev = activeSecretTokens.get(jti);
+  activeSecretTokens.set(jti, {
+    jti,
+    scope: "secret",
+    vaultJti,
+    createdAt: prev?.createdAt || now,
+    lastActiveAt: now,
+    expiresAt,
+    ipMasked: prev?.ipMasked || (req ? maskIp(getClientIp(req)) : "Hidden"),
+    device: prev?.device || (req ? summarizeDevice(req) : "Unknown device")
+  });
   const privateToken = signTokenPayload({
     typ: "p",
     jti,
@@ -1064,42 +1252,51 @@ function issuePrivateSessionToken(
     iat: now,
     exp: expiresAt,
     pv: getVaultPasswordVersion(),
-    ppv: getPrivatePasswordVersion()
+    ppv: getSecretPasswordVersion()
   });
-  return { privateToken, jti, expiresAt };
+  return { privateToken, jti, expiresAt, expiresIn: Math.round(timeoutMs / 1000) };
 }
 
 function issueVaultStreamTicket(vaultJti: string, now = Date.now()): string {
   const jti = crypto.randomBytes(12).toString("hex");
   const expiresAt = now + STREAM_TICKET_TTL_MS;
   vaultStreamTickets.set(jti, { vaultJti, expiresAt });
-  return signTokenPayload({
-    typ: "vt",
-    jti,
-    vJti: vaultJti,
-    iat: now,
-    exp: expiresAt,
-    pv: getVaultPasswordVersion()
-  });
+  return signTokenPayload({ typ: "vt", jti, vJti: vaultJti, iat: now, exp: expiresAt, pv: getVaultPasswordVersion() });
 }
 
-function issuePrivateStreamTicket(vaultJti: string, privateJti: string, now = Date.now()): string {
+function issueSecretStreamTicket(vaultJti: string, secretJti: string, now = Date.now()): string {
   const jti = crypto.randomBytes(12).toString("hex");
   const expiresAt = now + STREAM_TICKET_TTL_MS;
-  privateStreamTickets.set(jti, { vaultJti, privateJti, expiresAt });
+  secretStreamTickets.set(jti, { vaultJti, secretJti, expiresAt });
   return signTokenPayload({
     typ: "pt",
     jti,
     vJti: vaultJti,
-    pJti: privateJti,
+    pJti: secretJti,
     iat: now,
     exp: expiresAt,
     pv: getVaultPasswordVersion(),
-    ppv: getPrivatePasswordVersion()
+    ppv: getSecretPasswordVersion()
   });
 }
 
-function verifyVaultTokenString(rawToken: string, now = Date.now()): { valid: boolean; jti?: string; expiresAt?: number } {
+function issueDownloadTicket(scope: "main" | "secret", itemId: string, vaultJti: string, secretJti?: string): string {
+  const now = Date.now();
+  const expiresAt = now + DOWNLOAD_TICKET_TTL_MS;
+  return signTokenPayload({
+    typ: scope === "secret" ? "pd" : "vd",
+    jti: crypto.randomBytes(10).toString("hex"),
+    vJti: vaultJti,
+    ...(scope === "secret" && secretJti ? { pJti: secretJti } : {}),
+    itemId,
+    iat: now,
+    exp: expiresAt,
+    pv: getVaultPasswordVersion(),
+    ...(scope === "secret" ? { ppv: getSecretPasswordVersion() } : {})
+  });
+}
+
+function verifyMainTokenString(rawToken: string, now = Date.now(), req?: express.Request): { valid: boolean; jti?: string; expiresAt?: number } {
   if (!rawToken) return { valid: false };
   const payload = verifySignedTokenPayload(rawToken, "v");
   if (!payload) return { valid: false };
@@ -1112,220 +1309,62 @@ function verifyVaultTokenString(rawToken: string, now = Date.now()): { valid: bo
     return { valid: false };
   }
 
-  const nextExp = now + TOKEN_TTL_MS;
+  const nextExp = now + getMainTimeoutMs();
   activeTokens.set(payload.jti, {
+    jti: payload.jti,
+    scope: "main",
     createdAt: local?.createdAt || payload.iat,
-    expiresAt: nextExp
+    lastActiveAt: now,
+    expiresAt: nextExp,
+    ipMasked: local?.ipMasked || (req ? maskIp(getClientIp(req)) : "Hidden"),
+    device: local?.device || (req ? summarizeDevice(req) : "Unknown device")
   });
   return { valid: true, jti: payload.jti, expiresAt: nextExp };
 }
 
-function verifyPrivateTokenString(
-  rawPrivateToken: string,
+function verifySecretTokenString(
+  rawSecretToken: string,
   expectedVaultJti: string,
-  now = Date.now()
+  now = Date.now(),
+  req?: express.Request
 ): { valid: boolean; jti?: string; expiresAt?: number } {
-  if (!rawPrivateToken || !expectedVaultJti) return { valid: false };
-  const payload = verifySignedTokenPayload(rawPrivateToken, "p");
+  if (!rawSecretToken || !expectedVaultJti) return { valid: false };
+  const payload = verifySignedTokenPayload(rawSecretToken, "p");
   if (!payload || payload.vJti !== expectedVaultJti) return { valid: false };
   if (isJtiRevoked(payload.jti, now) || isJtiRevoked(expectedVaultJti, now)) return { valid: false };
 
-  const local = activePrivateTokens.get(payload.jti);
+  const local = activeSecretTokens.get(payload.jti);
   if (local && local.vaultJti !== expectedVaultJti) return { valid: false };
   const effectiveExp = local ? Math.max(local.expiresAt, payload.exp) : payload.exp;
   if (now >= effectiveExp) {
-    activePrivateTokens.delete(payload.jti);
+    activeSecretTokens.delete(payload.jti);
     return { valid: false };
   }
 
-  const nextExp = now + TOKEN_TTL_MS;
-  activePrivateTokens.set(payload.jti, {
+  const nextExp = now + getSecretTimeoutMs();
+  activeSecretTokens.set(payload.jti, {
+    jti: payload.jti,
+    scope: "secret",
     vaultJti: expectedVaultJti,
     createdAt: local?.createdAt || payload.iat,
-    expiresAt: nextExp
+    lastActiveAt: now,
+    expiresAt: nextExp,
+    ipMasked: local?.ipMasked || (req ? maskIp(getClientIp(req)) : "Hidden"),
+    device: local?.device || (req ? summarizeDevice(req) : "Unknown device")
   });
   return { valid: true, jti: payload.jti, expiresAt: nextExp };
 }
 
-function loadPrivateFolderItems(): VaultItem[] {
-  const diskMtime = getFileMtimeMs(PRIVATE_ITEMS_FILE);
-  if (cachedPrivateItems && diskMtime === cachedPrivateItemsMtime) {
-    return cachedPrivateItems.map((it) => ({ ...it }));
-  }
-  ensureDirectories();
-  const { data, recoveredFromBackup } = readJsonWithBackup<VaultItem[]>(PRIVATE_ITEMS_FILE);
-  if (Array.isArray(data)) {
-    const hydrated = data.map((it) => {
-      const next = hydrateTextItemContent(it, resolveSafePrivateFilePath);
-      return {
-        ...next,
-        folder: normalizePrivateSubFolder(next.folder)
-      };
-    });
-    if (recoveredFromBackup) {
-      atomicWriteJson(PRIVATE_ITEMS_FILE, hydrated, true);
-    }
-    cachedPrivateItems = hydrated;
-    cachedPrivateItemsMtime = getFileMtimeMs(PRIVATE_ITEMS_FILE);
-    return hydrated.map((it) => ({ ...it }));
-  }
-  cachedPrivateItems = [];
-  cachedPrivateItemsMtime = diskMtime;
-  return [];
-}
-
-function loadPrivateFolderFolders(existingItems?: VaultItem[]): VaultFolder[] {
-  const diskMtime = getFileMtimeMs(PRIVATE_FOLDERS_FILE);
-  if (cachedPrivateFolders && !existingItems && diskMtime === cachedPrivateFoldersMtime) {
-    return cachedPrivateFolders.map((f) => ({ ...f }));
-  }
-  ensureDirectories();
-  let folders: VaultFolder[] = [];
-  let changed = false;
-
-  const { data, existed, recoveredFromBackup } = readJsonWithBackup<VaultFolder[]>(PRIVATE_FOLDERS_FILE);
-  if (Array.isArray(data)) {
-    folders = data.filter((f) => f && typeof f.name === "string" && f.name.trim());
-    if (recoveredFromBackup) changed = true;
-  } else if (!existed) {
-    changed = true;
-  }
-
-  if (!folders.some((f) => f.name === DEFAULT_PRIVATE_SUBFOLDER)) {
-    folders.unshift({
-      id: "pf_general",
-      name: DEFAULT_PRIVATE_SUBFOLDER,
-      color: "#F43F5E",
-      createdAt: new Date().toISOString()
-    });
-    changed = true;
-  }
-
-  const items = existingItems || loadPrivateFolderItems();
-  const known = new Set(folders.map((f) => f.name));
-  for (const item of items) {
-    const fName = normalizePrivateSubFolder(item.folder);
-    if (!known.has(fName)) {
-      known.add(fName);
-      folders.push({
-        id: `pf_auto_${crypto.randomBytes(3).toString("hex")}`,
-        name: fName,
-        color: "#F43F5E",
-        createdAt: new Date().toISOString()
-      });
-      changed = true;
-    }
-  }
-
-  if (changed) {
-    atomicWriteJson(PRIVATE_FOLDERS_FILE, folders, true);
-  }
-  cachedPrivateFolders = folders.map((f) => ({ ...f }));
-  cachedPrivateFoldersMtime = getFileMtimeMs(PRIVATE_FOLDERS_FILE);
-  return cachedPrivateFolders.map((f) => ({ ...f }));
-}
-
-function savePrivateFolderFolders(folders: VaultFolder[]): number {
-  atomicWriteJson(PRIVATE_FOLDERS_FILE, folders, true);
-  cachedPrivateFolders = folders.map((f) => ({ ...f }));
-  cachedPrivateFoldersMtime = getFileMtimeMs(PRIVATE_FOLDERS_FILE);
-  privateRevision += 1;
-  broadcastPrivateEvent("private:folders_sync", {
-    revision: privateRevision,
-    folders,
-    timestamp: Date.now()
-  });
-  return privateRevision;
-}
-
-function savePrivateFolderItems(
-  items: VaultItem[],
-  delta?: { type: "upsert"; item: VaultItem } | { type: "delete"; id: string } | { type: "sync" }
-): number {
-  atomicWriteJson(PRIVATE_ITEMS_FILE, items, true);
-  cachedPrivateItems = items.map((it) => ({ ...it }));
-  cachedPrivateItemsMtime = getFileMtimeMs(PRIVATE_ITEMS_FILE);
-  privateRevision += 1;
-  const timestamp = Date.now();
-
-  if (delta?.type === "upsert") {
-    broadcastPrivateEvent("private:item_upsert", {
-      revision: privateRevision,
-      item: delta.item,
-      timestamp
-    });
-  } else if (delta?.type === "delete") {
-    broadcastPrivateEvent("private:item_delete", {
-      revision: privateRevision,
-      id: delta.id,
-      timestamp
-    });
-  } else {
-    broadcastPrivateEvent("private:items_sync", {
-      revision: privateRevision,
-      items,
-      timestamp
-    });
-  }
-
-  return privateRevision;
-}
-
-function resolveSafePrivateFilePath(storedFileName: string): string | null {
-  if (!storedFileName || typeof storedFileName !== "string") return null;
-  const baseName = path.basename(storedFileName);
-  if (!baseName || baseName !== storedFileName || baseName.includes("..")) return null;
-  const resolved = path.resolve(PRIVATE_FILES_DIR, baseName);
-  if (!resolved.startsWith(PRIVATE_FILES_DIR + path.sep)) return null;
-  return resolved;
-}
+// =========================================================================
+// SSE STREAM MANAGEMENT
+// =========================================================================
 
 function flushSseResponse(client: express.Response): void {
   try {
-    if (typeof (client as any).flush === "function") {
-      (client as any).flush();
-    }
+    if (typeof (client as any).flush === "function") (client as any).flush();
   } catch {
-    // ignore flush errors
+    // ignore
   }
-}
-
-function broadcastPrivateEvent(eventType: string, data: unknown) {
-  const payload = `event: ${eventType}\ndata: ${JSON.stringify(data)}\n\n`;
-  const now = Date.now();
-  for (const [client, meta] of privateSseClients.entries()) {
-    // Only push to clients whose Private & Vault sessions are still valid
-    const privSess = activePrivateTokens.get(meta.privateJti);
-    const vaultSess = activeTokens.get(meta.vaultJti);
-    if (
-      !privSess ||
-      privSess.vaultJti !== meta.vaultJti ||
-      !vaultSess ||
-      now >= privSess.expiresAt ||
-      now >= vaultSess.expiresAt ||
-      isJtiRevoked(meta.privateJti, now) ||
-      isJtiRevoked(meta.vaultJti, now)
-    ) {
-      closePrivateSseClient(client, "Private session expired");
-      continue;
-    }
-    try {
-      client.write(payload);
-      flushSseResponse(client);
-    } catch {
-      privateSseClients.delete(client);
-    }
-  }
-}
-
-function closePrivateSseClient(client: express.Response, reason: string) {
-  try {
-    client.write(`event: private_locked\ndata: ${JSON.stringify({ reason, timestamp: Date.now() })}\n\n`);
-    client.end();
-  } catch {
-    // ignore closed socket
-  }
-  privateSseClients.delete(client);
 }
 
 function closeVaultSseClient(client: express.Response, reason: string) {
@@ -1333,160 +1372,178 @@ function closeVaultSseClient(client: express.Response, reason: string) {
     client.write(`event: session_locked\ndata: ${JSON.stringify({ reason, timestamp: Date.now() })}\n\n`);
     client.end();
   } catch {
-    // ignore closed socket
+    // ignore
   }
   sseClients.delete(client);
 }
 
-function closePrivateStreamsForJti(privateJti: string, reason: string): void {
-  for (const [client, meta] of privateSseClients.entries()) {
-    if (meta.privateJti === privateJti) {
-      closePrivateSseClient(client, reason);
-    }
+function closeSecretSseClient(client: express.Response, reason: string) {
+  try {
+    client.write(`event: private_locked\ndata: ${JSON.stringify({ reason, timestamp: Date.now() })}\n\n`);
+    client.end();
+  } catch {
+    // ignore
+  }
+  secretSseClients.delete(client);
+}
+
+function closeSecretStreamsForJti(secretJti: string, reason: string): void {
+  for (const [client, meta] of secretSseClients.entries()) {
+    if (meta.secretJti === secretJti) closeSecretSseClient(client, reason);
   }
 }
 
 function closeAllStreamsForVaultJti(vaultJti: string, reason: string): void {
   for (const [client, meta] of sseClients.entries()) {
-    if (meta.vaultJti === vaultJti) {
-      closeVaultSseClient(client, reason);
-    }
+    if (meta.vaultJti === vaultJti) closeVaultSseClient(client, reason);
   }
-  for (const [client, meta] of privateSseClients.entries()) {
+  for (const [client, meta] of secretSseClients.entries()) {
+    if (meta.vaultJti === vaultJti) closeSecretSseClient(client, reason);
+  }
+}
+
+function revokeSecretTokensForVaultSession(vaultJti: string, reason = "Main Vault locked"): void {
+  for (const [sJti, meta] of activeSecretTokens.entries()) {
     if (meta.vaultJti === vaultJti) {
-      closePrivateSseClient(client, reason);
+      activeSecretTokens.delete(sJti);
+      revokeJti(sJti);
+      closeSecretStreamsForJti(sJti, reason);
     }
   }
 }
 
-function revokePrivateTokensForVaultSession(vaultJti: string, reason = "Vault session locked"): void {
-  for (const [privJti, meta] of activePrivateTokens.entries()) {
-    if (meta.vaultJti === vaultJti) {
-      activePrivateTokens.delete(privJti);
-      revokeJti(privJti);
-      closePrivateStreamsForJti(privJti, reason);
+function broadcastVaultEvent(eventType: string, data: unknown) {
+  const payload = `event: ${eventType}\ndata: ${JSON.stringify(data)}\n\n`;
+  const now = Date.now();
+  for (const [client, meta] of sseClients.entries()) {
+    const sess = activeTokens.get(meta.vaultJti);
+    if (!sess || now >= sess.expiresAt || isJtiRevoked(meta.vaultJti, now)) {
+      closeVaultSseClient(client, "Session expired.");
+      continue;
+    }
+    try {
+      client.write(payload);
+      flushSseResponse(client);
+    } catch {
+      sseClients.delete(client);
     }
   }
 }
 
-// Strict Second-Layer Authentication Middleware for Private Folder endpoints
-const requirePrivateFolderAuth: express.RequestHandler = (req, res, next) => {
+function broadcastSecretEvent(eventType: string, data: unknown) {
+  const payload = `event: ${eventType}\ndata: ${JSON.stringify(data)}\n\n`;
+  const now = Date.now();
+  for (const [client, meta] of secretSseClients.entries()) {
+    const sSess = activeSecretTokens.get(meta.secretJti);
+    const vSess = activeTokens.get(meta.vaultJti);
+    if (
+      !sSess ||
+      sSess.vaultJti !== meta.vaultJti ||
+      !vSess ||
+      now >= sSess.expiresAt ||
+      now >= vSess.expiresAt ||
+      isJtiRevoked(meta.secretJti, now) ||
+      isJtiRevoked(meta.vaultJti, now)
+    ) {
+      closeSecretSseClient(client, "Secret Vault session expired.");
+      continue;
+    }
+    try {
+      client.write(payload);
+      flushSseResponse(client);
+    } catch {
+      secretSseClients.delete(client);
+    }
+  }
+}
+
+// =========================================================================
+// MIDDLEWARE
+// =========================================================================
+
+function extractSessionToken(req: express.Request): string {
+  const authHeader = req.headers.authorization;
+  if (authHeader && authHeader.startsWith("Bearer ")) {
+    return authHeader.substring(7).trim();
+  }
+  return "";
+}
+
+function extractSecretTokenHeader(req: express.Request): string {
+  const h1 = req.headers["x-secret-vault-token"];
+  if (typeof h1 === "string" && h1.trim()) return h1.trim();
+  const h2 = req.headers["x-private-folder-token"];
+  if (typeof h2 === "string" && h2.trim()) return h2.trim();
+  return "";
+}
+
+export function verifyVaultSession(req: express.Request): {
+  isAuthorized: boolean;
+  token?: string;
+  jti?: string;
+  expiresAt?: number;
+  expiresIn?: number;
+} {
+  const token = extractSessionToken(req);
+  const now = Date.now();
+  const verified = verifyMainTokenString(token, now, req);
+  if (!verified.valid || !verified.jti || !verified.expiresAt) return { isAuthorized: false };
+  return {
+    isAuthorized: true,
+    token,
+    jti: verified.jti,
+    expiresAt: verified.expiresAt,
+    expiresIn: Math.max(0, Math.round((verified.expiresAt - now) / 1000))
+  };
+}
+
+const requireVaultAuth: express.RequestHandler = (req, res, next) => {
   res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate, private");
   res.setHeader("Pragma", "no-cache");
-
-  const vaultSession = (req as any).vaultSession as { isAuthorized: boolean; token?: string; jti?: string } | undefined;
-  const privateTokenHeader = req.headers["x-private-folder-token"];
-  const privateToken = typeof privateTokenHeader === "string" ? privateTokenHeader.trim() : "";
-
-  if (!vaultSession?.isAuthorized || !vaultSession.jti || !privateToken) {
-    return res.status(401).json({
-      success: false,
-      code: "PRIVATE_FOLDER_LOCKED",
-      error: "Private Folder authentication required. Please enter the Private Folder password."
-    });
+  const session = verifyVaultSession(req);
+  if (session.isAuthorized) {
+    (req as any).vaultSession = session;
+    return next();
   }
+  return sendVaultError(res, 401, "VAULT_AUTH_REQUIRED", "Your Vault session has locked. Please sign in to continue.");
+};
 
-  const verified = verifyPrivateTokenString(privateToken, vaultSession.jti, Date.now());
+const requireSecretVaultAuth: express.RequestHandler = (req, res, next) => {
+  res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate, private");
+  res.setHeader("Pragma", "no-cache");
+  const vaultSession = (req as any).vaultSession as { isAuthorized: boolean; jti?: string } | undefined;
+  const secretToken = extractSecretTokenHeader(req);
+  if (!vaultSession?.isAuthorized || !vaultSession.jti || !secretToken) {
+    return sendVaultError(res, 401, "SECRET_VAULT_LOCKED", "Secret Vault is locked. Enter your Secret Vault password.");
+  }
+  const verified = verifySecretTokenString(secretToken, vaultSession.jti, Date.now(), req);
   if (!verified.valid || !verified.jti) {
-    return res.status(401).json({
-      success: false,
-      code: "PRIVATE_FOLDER_LOCKED",
-      error: "Private Folder session expired. Please unlock the Private Folder again."
-    });
+    return sendVaultError(res, 401, "SECRET_VAULT_LOCKED", "Your Secret Vault session expired. Please unlock again.");
   }
-
-  (req as any).privateFolderToken = privateToken;
-  (req as any).privateFolderJti = verified.jti;
+  (req as any).secretVaultToken = secretToken;
+  (req as any).secretVaultJti = verified.jti;
   return next();
 };
 
-// Default seed items (preserved if vault_items.json does not exist yet)
-const INITIAL_VAULT_ITEMS: VaultItem[] = [
-  {
-    id: "vault_doc_1",
-    name: "PC Repair Diagnostic SOP & Flowchart",
-    description: "Standard operating procedure for hardware diagnostics, RAM testing, thermal throttling inspection, and blue screen troubleshooting.",
-    category: "Repair Notes",
-    folder: "07 – Hardware Troubleshooting",
-    fileType: "text",
-    content: `# TechVanta — Diagnostic Standard Operating Procedure
-
-1. Hardware Initial Inspection
-- Inspect power supply rails (12V, 5V, 3.3V) with digital multimeter.
-- Reseat memory modules (RAM) in alternating DIMM slots (A2/B2).
-- Clean thermal compound on CPU/GPU and reapply high-performance paste.
-
-2. Software & Storage Diagnostics
-- Boot into WinPE live diagnostic USB.
-- Run SMART health test for NVMe SSD and SATA drives.
-- Run MemTest86 for 4 passes to ensure zero memory errors.
-
-3. Clean OS Installation Steps
-- Verify UEFI Secure Boot status.
-- Load manufacturer chipset and graphics drivers.
-- Install licensed productivity software suites.`,
-    links: [
-      {
-        title: "Official MemTest86 Diagnostic USB Tool",
-        url: "https://www.memtest86.com/download.htm",
-        status: "valid"
-      },
-      {
-        title: "TechVanta Essential Driver Repository (Google Drive)",
-        url: "https://drive.google.com/drive/folders/1TechVantaDriverRepo",
-        status: "valid"
-      }
-    ],
-    sizeBytes: 885,
-    createdAt: new Date(Date.now() - 3600000 * 48).toISOString(),
-    updatedAt: new Date(Date.now() - 3600000 * 24).toISOString(),
-    createdBy: "admin"
-  },
-  {
-    id: "vault_doc_2",
-    name: "Windows 11 Setup & Driver Repository Links",
-    description: "Verified direct repository links for Intel, AMD, NVIDIA, Realtek audio, and network controller drivers.",
-    category: "Drivers & Utilities",
-    folder: "03 – Drivers",
-    fileType: "text",
-    content: `# Verified OEM Driver Download Portals
-
-Always download official WHQL signed drivers. Never use third-party driver-pack utilities that bundle adware.
-
-- Intel Chipset & Wi-Fi INF Utilities: https://www.intel.com/content/www/us/en/download-center/home.html
-- AMD Ryzen Motherboard Chipset Drivers: https://www.amd.com/en/support
-- NVIDIA GeForce WHQL Studio & Game Ready Drivers: https://www.nvidia.com/Download/index.aspx
-- Realtek High Definition Audio Codecs: https://www.realtek.com/en/`,
-    links: [
-      {
-        title: "Google Drive Master Technician Backup",
-        url: "https://drive.google.com/drive/folders/1TechVantaTechnicianTools",
-        status: "valid"
-      },
-      {
-        title: "Microsoft Media Creation Tool",
-        url: "https://www.microsoft.com/software-download/windows11",
-        status: "valid"
-      }
-    ],
-    sizeBytes: 520,
-    createdAt: new Date(Date.now() - 3600000 * 72).toISOString(),
-    updatedAt: new Date(Date.now() - 3600000 * 12).toISOString(),
-    createdBy: "admin"
-  }
-];
+// =========================================================================
+// ITEMS & FOLDERS DATA ACCESS (Non-Destructive Migration)
+// =========================================================================
 
 function getDefaultFolderForItem(item: VaultItem): string {
   if (item.folder && item.folder.trim()) return item.folder.trim();
-  if (item.id === "vault_doc_1") return "07 – Hardware Troubleshooting";
-  if (item.id === "vault_doc_2") return "03 – Drivers";
   const cat = (item.category || "").toLowerCase();
   if (cat.includes("driver")) return "03 – Drivers";
   if (cat.includes("hardware") || cat.includes("repair")) return "07 – Hardware Troubleshooting";
   if (cat.includes("powershell")) return "05 – PowerShell";
   if (cat.includes("command") || cat.includes("cmd")) return "04 – CMD Commands";
   if (cat.includes("private") || cat.includes("credential")) return "00 – Private & Confidential";
-  return "01 – Windows";
+  return DEFAULT_MAIN_FOLDER;
+}
+
+function normalizeSecretSubFolder(folder?: string): string {
+  const trimmed = typeof folder === "string" ? folder.trim() : "";
+  if (!trimmed || trimmed === "Private Folder" || trimmed === "Secret Vault") return DEFAULT_SECRET_FOLDER;
+  return trimmed;
 }
 
 function loadVaultItems(): VaultItem[] {
@@ -1496,18 +1553,12 @@ function loadVaultItems(): VaultItem[] {
   }
   ensureDirectories();
   let items: VaultItem[] = [];
-  const { data, existed: fileExisted, recoveredFromBackup } = readJsonWithBackup<VaultItem[]>(ITEMS_FILE);
-  if (Array.isArray(data)) {
-    items = data;
-  }
-
-  // Non-destructive restoration of all original Vault knowledge base text documents
-  // Preserves all existing items in vault_items.json without deleting or overwriting them
+  const { data, existed, recoveredFromBackup } = readJsonWithBackup<VaultItem[]>(ITEMS_FILE);
+  if (Array.isArray(data)) items = data;
   let changed = recoveredFromBackup;
 
-  // Always ensure every item has a valid folder assignment and hydrated text content
   items = items.map((it) => {
-    let next = hydrateTextItemContent(it, resolveSafeVaultFilePath);
+    let next = hydrateTextItemContent(it, resolveSafeMainFilePath, "main");
     if (next !== it) changed = true;
     if (!next.folder || !next.folder.trim()) {
       changed = true;
@@ -1516,49 +1567,29 @@ function loadVaultItems(): VaultItem[] {
     return next;
   });
 
-  if (!fileExisted || !fs.existsSync(RESTORE_MARKER_FILE)) {
+  if (!existed || !fs.existsSync(RESTORE_MARKER_FILE)) {
     const existingIds = new Set(items.map((it) => it.id));
-
-    // Restore original text documents from vaultKnowledgeBase if missing
-    const restoredOriginals: VaultItem[] = [];
+    const restored: VaultItem[] = [];
     for (const origDoc of INITIAL_KNOWLEDGE_DOCS) {
       if (!existingIds.has(origDoc.id)) {
-        restoredOriginals.push({
+        restored.push({
           ...origDoc,
           fileType: origDoc.fileType as VaultItem["fileType"],
-          folder: origDoc.folder || "01 – Windows"
+          folder: origDoc.folder || DEFAULT_MAIN_FOLDER
         });
         existingIds.add(origDoc.id);
         changed = true;
       }
     }
-
-    // If vault_items.json didn't exist at all, also include the two SOP seed docs
-    if (!fileExisted) {
-      for (const seedItem of INITIAL_VAULT_ITEMS) {
-        if (!existingIds.has(seedItem.id)) {
-          items.push(seedItem);
-          existingIds.add(seedItem.id);
-          changed = true;
-        }
-      }
-    }
-
-    if (restoredOriginals.length > 0) {
-      items = [...restoredOriginals, ...items];
-    }
-
+    if (restored.length > 0) items = [...restored, ...items];
     try {
       fs.writeFileSync(RESTORE_MARKER_FILE, new Date().toISOString(), "utf-8");
-    } catch {
-      // ignore marker write failure
-    }
+    } catch { /* ignore */ }
   }
 
-  if (changed || !fileExisted) {
+  if (changed || !existed) {
     atomicWriteJson(ITEMS_FILE, items, true);
   }
-
   cachedVaultItems = items.map((it) => ({ ...it }));
   cachedVaultItemsMtime = getFileMtimeMs(ITEMS_FILE);
   return cachedVaultItems.map((it) => ({ ...it }));
@@ -1581,38 +1612,37 @@ function loadVaultFolders(existingItems?: VaultItem[]): VaultFolder[] {
     folders = KNOWLEDGE_BASE_FOLDERS.map((f) => ({
       id: f.id,
       name: f.name,
+      parentId: null,
       color: f.color,
       createdAt: new Date().toISOString()
     }));
     changed = true;
   }
 
-  // Ensure default Windows folder always exists
-  if (!folders.some((f) => f.name === "01 – Windows")) {
-    folders.unshift({ id: "folder_win", name: "01 – Windows", color: "#0078D4" });
+  if (!folders.some((f) => f.name === DEFAULT_MAIN_FOLDER)) {
+    folders.unshift({ id: "folder_win", name: DEFAULT_MAIN_FOLDER, parentId: null, color: "#3B82F6" });
     changed = true;
   }
 
-  // Ensure every folder referenced by an existing Vault item is persisted
   const items = existingItems || loadVaultItems();
   const known = new Set(folders.map((f) => f.name));
   for (const it of items) {
-    const fName = (it.folder || "01 – Windows").trim();
+    if (it.deletedAt) continue;
+    const fName = (it.folder || DEFAULT_MAIN_FOLDER).trim();
     if (fName && !known.has(fName)) {
       known.add(fName);
       folders.push({
         id: `folder_auto_${crypto.randomBytes(3).toString("hex")}`,
         name: fName,
-        color: "#FF5500",
+        parentId: null,
+        color: "#3B82F6",
         createdAt: new Date().toISOString()
       });
       changed = true;
     }
   }
 
-  if (changed) {
-    atomicWriteJson(FOLDERS_FILE, folders, true);
-  }
+  if (changed) atomicWriteJson(FOLDERS_FILE, folders, true);
   cachedVaultFolders = folders.map((f) => ({ ...f }));
   cachedVaultFoldersMtime = getFileMtimeMs(FOLDERS_FILE);
   return cachedVaultFolders.map((f) => ({ ...f }));
@@ -1624,15 +1654,7 @@ function saveVaultFolders(folders: VaultFolder[]): number {
   cachedVaultFoldersMtime = getFileMtimeMs(FOLDERS_FILE);
   vaultRevision += 1;
   const timestamp = Date.now();
-  broadcastVaultEvent("vault:folders_sync", {
-    revision: vaultRevision,
-    folders,
-    timestamp
-  });
-  broadcastVaultEvent("vault_update", {
-    revision: vaultRevision,
-    timestamp
-  });
+  broadcastVaultEvent("vault:folders_sync", { revision: vaultRevision, folders, timestamp });
   return vaultRevision;
 }
 
@@ -1645,256 +1667,282 @@ function saveVaultItems(
   cachedVaultItemsMtime = getFileMtimeMs(ITEMS_FILE);
   vaultRevision += 1;
   const timestamp = Date.now();
-
   if (delta?.type === "upsert") {
-    broadcastVaultEvent("vault:item_upsert", {
-      revision: vaultRevision,
-      item: delta.item,
-      timestamp
-    });
+    broadcastVaultEvent("vault:item_upsert", { revision: vaultRevision, item: delta.item, timestamp });
   } else if (delta?.type === "delete") {
-    broadcastVaultEvent("vault:item_delete", {
-      revision: vaultRevision,
-      id: delta.id,
-      timestamp
-    });
+    broadcastVaultEvent("vault:item_delete", { revision: vaultRevision, id: delta.id, timestamp });
   } else {
-    broadcastVaultEvent("vault:items_sync", {
-      revision: vaultRevision,
-      items,
-      timestamp
-    });
+    broadcastVaultEvent("vault:items_sync", { revision: vaultRevision, items, timestamp });
   }
-
-  // Legacy event alias for backwards compatibility
-  broadcastVaultEvent("vault_update", {
-    revision: vaultRevision,
-    timestamp,
-    count: items.length
-  });
   return vaultRevision;
 }
 
-// Broadcast event strictly to authenticated Main Vault SSE subscribers
-function broadcastVaultEvent(eventType: string, data: unknown) {
-  const payload = `event: ${eventType}\ndata: ${JSON.stringify(data)}\n\n`;
-  const now = Date.now();
-  for (const [client, meta] of sseClients.entries()) {
-    const sess = activeTokens.get(meta.vaultJti);
-    if (!sess || now >= sess.expiresAt || isJtiRevoked(meta.vaultJti, now)) {
-      closeVaultSseClient(client, "Session expired");
-      continue;
-    }
-    try {
-      client.write(payload);
-      flushSseResponse(client);
-    } catch {
-      sseClients.delete(client);
-    }
+function loadSecretItems(): VaultItem[] {
+  const diskMtime = getFileMtimeMs(SECRET_ITEMS_FILE);
+  if (cachedSecretItems && diskMtime === cachedSecretItemsMtime) {
+    return cachedSecretItems.map((it) => ({ ...it }));
   }
+  ensureDirectories();
+  const { data, recoveredFromBackup } = readJsonWithBackup<VaultItem[]>(SECRET_ITEMS_FILE);
+  if (Array.isArray(data)) {
+    const hydrated = data.map((it) => {
+      const next = hydrateTextItemContent(it, resolveSafeSecretFilePath, "secret");
+      return { ...next, folder: normalizeSecretSubFolder(next.folder) };
+    });
+    if (recoveredFromBackup) atomicWriteJson(SECRET_ITEMS_FILE, hydrated, true);
+    cachedSecretItems = hydrated;
+    cachedSecretItemsMtime = getFileMtimeMs(SECRET_ITEMS_FILE);
+    return hydrated.map((it) => ({ ...it }));
+  }
+  cachedSecretItems = [];
+  cachedSecretItemsMtime = diskMtime;
+  return [];
 }
 
-function extractSessionToken(req: express.Request): string {
-  const authHeader = req.headers.authorization;
-  if (authHeader && authHeader.startsWith("Bearer ")) {
-    return authHeader.substring(7).trim();
+function loadSecretFolders(existingItems?: VaultItem[]): VaultFolder[] {
+  const diskMtime = getFileMtimeMs(SECRET_FOLDERS_FILE);
+  if (cachedSecretFolders && !existingItems && diskMtime === cachedSecretFoldersMtime) {
+    return cachedSecretFolders.map((f) => ({ ...f }));
   }
-  // Allow query token ONLY for legacy EventSource compatibility
-  if (req.path === "/api/vault/events" && typeof req.query.token === "string") {
-    return req.query.token.trim();
+  ensureDirectories();
+  let folders: VaultFolder[] = [];
+  let changed = false;
+
+  const { data, existed, recoveredFromBackup } = readJsonWithBackup<VaultFolder[]>(SECRET_FOLDERS_FILE);
+  if (Array.isArray(data)) {
+    folders = data.filter((f) => f && typeof f.name === "string" && f.name.trim());
+    if (recoveredFromBackup) changed = true;
+  } else if (!existed) {
+    changed = true;
   }
-  return "";
+
+  if (!folders.some((f) => f.name === DEFAULT_SECRET_FOLDER)) {
+    folders.unshift({
+      id: "pf_general",
+      name: DEFAULT_SECRET_FOLDER,
+      parentId: null,
+      color: "#8B5CF6",
+      createdAt: new Date().toISOString()
+    });
+    changed = true;
+  }
+
+  const items = existingItems || loadSecretItems();
+  const known = new Set(folders.map((f) => f.name));
+  for (const item of items) {
+    if (item.deletedAt) continue;
+    const fName = normalizeSecretSubFolder(item.folder);
+    if (!known.has(fName)) {
+      known.add(fName);
+      folders.push({
+        id: `pf_auto_${crypto.randomBytes(3).toString("hex")}`,
+        name: fName,
+        parentId: null,
+        color: "#8B5CF6",
+        createdAt: new Date().toISOString()
+      });
+      changed = true;
+    }
+  }
+
+  if (changed) atomicWriteJson(SECRET_FOLDERS_FILE, folders, true);
+  cachedSecretFolders = folders.map((f) => ({ ...f }));
+  cachedSecretFoldersMtime = getFileMtimeMs(SECRET_FOLDERS_FILE);
+  return cachedSecretFolders.map((f) => ({ ...f }));
 }
 
-// Strict Session Verification — HMAC-SHA256 signed tokens issued strictly after password auth
-export function verifyVaultSession(req: express.Request): {
-  isAuthorized: boolean;
-  token?: string;
-  jti?: string;
-  expiresAt?: number;
-  expiresIn?: number;
-} {
-  const token = extractSessionToken(req);
-  const now = Date.now();
-  const verified = verifyVaultTokenString(token, now);
-  if (!verified.valid || !verified.jti || !verified.expiresAt) {
-    return { isAuthorized: false };
-  }
+function saveSecretFolders(folders: VaultFolder[]): number {
+  atomicWriteJson(SECRET_FOLDERS_FILE, folders, true);
+  cachedSecretFolders = folders.map((f) => ({ ...f }));
+  cachedSecretFoldersMtime = getFileMtimeMs(SECRET_FOLDERS_FILE);
+  secretRevision += 1;
+  broadcastSecretEvent("private:folders_sync", { revision: secretRevision, folders, timestamp: Date.now() });
+  return secretRevision;
+}
 
-  return {
-    isAuthorized: true,
-    token,
-    jti: verified.jti,
-    expiresAt: verified.expiresAt,
-    expiresIn: Math.max(0, Math.round((verified.expiresAt - now) / 1000))
+function saveSecretItems(
+  items: VaultItem[],
+  delta?: { type: "upsert"; item: VaultItem } | { type: "delete"; id: string } | { type: "sync" }
+): number {
+  atomicWriteJson(SECRET_ITEMS_FILE, items, true);
+  cachedSecretItems = items.map((it) => ({ ...it }));
+  cachedSecretItemsMtime = getFileMtimeMs(SECRET_ITEMS_FILE);
+  secretRevision += 1;
+  const timestamp = Date.now();
+  if (delta?.type === "upsert") {
+    broadcastSecretEvent("private:item_upsert", { revision: secretRevision, item: delta.item, timestamp });
+  } else if (delta?.type === "delete") {
+    broadcastSecretEvent("private:item_delete", { revision: secretRevision, id: delta.id, timestamp });
+  } else {
+    broadcastSecretEvent("private:items_sync", { revision: secretRevision, items, timestamp });
+  }
+  return secretRevision;
+}
+
+function wouldCreateFolderCycle(folders: VaultFolder[], folderId: string, newParentId: string | null): boolean {
+  if (!newParentId) return false;
+  if (folderId === newParentId) return true;
+  let current: string | null | undefined = newParentId;
+  const visited = new Set<string>([folderId]);
+  while (current) {
+    if (visited.has(current)) return true;
+    visited.add(current);
+    const parent = folders.find((f) => f.id === current);
+    current = parent?.parentId;
+  }
+  return false;
+}
+
+function collectDescendantFolderNames(folders: VaultFolder[], rootFolder: VaultFolder): Map<string, string> {
+  // Returns Map<folderName, relativeZipPath>
+  const result = new Map<string, string>();
+  const walk = (folder: VaultFolder, prefix: string) => {
+    const cleanName = folder.name.replace(/[<>:"/\\|?*]+/g, "_");
+    const currentPath = prefix ? `${prefix}/${cleanName}` : cleanName;
+    result.set(folder.name, currentPath);
+    const children = folders.filter((f) => f.parentId === folder.id);
+    for (const child of children) {
+      walk(child, currentPath);
+    }
   };
+  walk(rootFolder, "");
+  return result;
 }
 
-// Strict Authentication Middleware for ALL Vault endpoints
-const requireVaultAuth: express.RequestHandler = (req, res, next) => {
-  res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate, private");
-  res.setHeader("Pragma", "no-cache");
+// =========================================================================
+// URL VALIDATION (SSRF Guard)
+// =========================================================================
 
-  const session = verifyVaultSession(req);
-  if (session.isAuthorized) {
-    (req as any).vaultSession = session;
-    return next();
-  }
-
-  return res.status(401).json({
-    success: false,
-    code: "VAULT_AUTH_REQUIRED",
-    error: "Authentication required. Please enter the Vault password to access this content."
-  });
-};
-
-// Safe path resolution inside FILES_DIR to prevent path traversal
-function resolveSafeVaultFilePath(storedFileName: string): string | null {
-  if (!storedFileName || typeof storedFileName !== "string") return null;
-  const baseName = path.basename(storedFileName);
-  if (!baseName || baseName !== storedFileName || baseName.includes("..")) return null;
-  const resolved = path.resolve(FILES_DIR, baseName);
-  if (!resolved.startsWith(FILES_DIR + path.sep)) return null;
-  return resolved;
-}
-
-// Block private/loopback/link-local/metadata IP ranges to prevent SSRF
 function isBlockedHost(hostname: string): boolean {
   const host = hostname.toLowerCase().replace(/^\[|\]$/g, "");
   if (
-    host === "localhost" ||
-    host === "0.0.0.0" ||
-    host === "::1" ||
-    host.endsWith(".local") ||
-    host.endsWith(".internal") ||
-    host.endsWith(".localhost")
+    host === "localhost" || host === "0.0.0.0" || host === "::1" ||
+    host.endsWith(".local") || host.endsWith(".internal") || host.endsWith(".localhost")
   ) {
     return true;
   }
-
   const ipVersion = net.isIP(host);
   if (ipVersion === 4) {
     const parts = host.split(".").map(Number);
     if (parts[0] === 127 || parts[0] === 10 || parts[0] === 0) return true;
-    if (parts[0] === 169 && parts[1] === 254) return true; // link-local / cloud metadata
+    if (parts[0] === 169 && parts[1] === 254) return true;
     if (parts[0] === 172 && parts[1] >= 16 && parts[1] <= 31) return true;
     if (parts[0] === 192 && parts[1] === 168) return true;
     if (parts[0] === 100 && parts[1] >= 64 && parts[1] <= 127) return true;
   } else if (ipVersion === 6) {
     if (
-      host === "::1" ||
-      host === "::" ||
-      host.startsWith("fc") ||
-      host.startsWith("fd") ||
-      host.startsWith("fe80") ||
-      host.startsWith("::ffff:127.") ||
-      host.startsWith("::ffff:10.") ||
-      host.startsWith("::ffff:169.254.") ||
-      host.startsWith("::ffff:192.168.")
+      host === "::1" || host === "::" || host.startsWith("fc") || host.startsWith("fd") ||
+      host.startsWith("fe80") || host.startsWith("::ffff:127.") || host.startsWith("::ffff:10.") ||
+      host.startsWith("::ffff:169.254.") || host.startsWith("::ffff:192.168.")
     ) {
       return true;
     }
   }
-
   return false;
 }
 
-// Safe URL validation helper
-async function validateUrl(url: string): Promise<{ valid: boolean; type: string; message: string; statusCode?: number }> {
-  if (!url || typeof url !== "string") {
-    return { valid: false, type: "unknown", message: "URL is empty" };
-  }
-  const trimmed = url.trim();
-
+async function validateUrl(url: string): Promise<{ valid: boolean; type: string; message: string }> {
+  if (!url || typeof url !== "string") return { valid: false, type: "unknown", message: "URL is empty." };
   try {
-    const parsed = new URL(trimmed);
+    const parsed = new URL(url.trim());
     if (parsed.protocol !== "https:" && parsed.protocol !== "http:") {
-      return { valid: false, type: "invalid_protocol", message: "Only HTTP and HTTPS links are allowed" };
+      return { valid: false, type: "invalid_protocol", message: "Only HTTP and HTTPS links are allowed." };
     }
-
     if (isBlockedHost(parsed.hostname)) {
-      return { valid: false, type: "blocked_host", message: "Private or internal network URLs are not permitted" };
+      return { valid: false, type: "blocked_host", message: "Internal network URLs are not permitted." };
     }
-
     const host = parsed.hostname.toLowerCase();
     let type = "web";
-    if (host.includes("drive.google.com") || host.includes("docs.google.com")) {
-      type = "google_drive";
-    } else if (/\.(pdf|zip|rar|exe|iso|docx?|xlsx?|png|jpg|webp)$/i.test(parsed.pathname)) {
-      type = "direct_file";
-    }
-
-    return {
-      valid: true,
-      type,
-      message: type === "google_drive" ? "Valid Google Drive resource" : "Valid external URL format"
-    };
+    if (host.includes("drive.google.com") || host.includes("docs.google.com")) type = "google_drive";
+    else if (/\.(pdf|zip|rar|iso|docx?|xlsx?|png|jpg|webp)$/i.test(parsed.pathname)) type = "direct_file";
+    return { valid: true, type, message: type === "google_drive" ? "Valid Google Drive link." : "Valid external URL." };
   } catch {
-    return { valid: false, type: "syntax_error", message: "Malformed URL syntax" };
+    return { valid: false, type: "syntax_error", message: "Malformed URL syntax." };
   }
 }
 
-// Register Vault API Routes
-export function registerVaultRoutes(app: express.Application) {
-  // Synchronize configured env secrets into salted scrypt hashes if not user-overridden
-  syncConfiguredEnvAuthHashes();
+function removePhysicalFileSafe(scope: "main" | "secret", storedFileName?: string): void {
+  if (!storedFileName) return;
+  const filePath = scope === "secret" ? resolveSafeSecretFilePath(storedFileName) : resolveSafeMainFilePath(storedFileName);
+  if (filePath && fs.existsSync(filePath)) {
+    try {
+      fs.unlinkSync(filePath);
+    } catch {
+      // ignore unlink error
+    }
+  }
+}
 
-  // Ensure Vault directory, restored documents, and folder metadata are ready on startup
+function computePhysicalStorageBytes(dir: string): number {
+  let total = 0;
+  try {
+    if (!fs.existsSync(dir)) return 0;
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      if (entry.isFile()) {
+        total += fs.statSync(path.join(dir, entry.name)).size;
+      }
+    }
+  } catch {
+    // ignore
+  }
+  return total;
+}
+
+// =========================================================================
+// REGISTER ALL VAULT ROUTES
+// =========================================================================
+
+export function registerVaultRoutes(app: express.Application) {
+  ensureDirectories();
+  loadOrCreateMasterKey(VAULT_DIR);
+  syncConfiguredEnvAuthHashes();
   const bootItems = loadVaultItems();
   loadVaultFolders(bootItems);
+  loadSettings();
 
-  // Periodic server-side expiry sweep (every 15s) to enforce idle lock & close stale SSE streams
+  // Periodic expiry sweep (every 15 seconds)
   const expirySweep = setInterval(() => {
     const now = Date.now();
     for (const [jti, sess] of activeTokens.entries()) {
       if (now >= sess.expiresAt) {
         activeTokens.delete(jti);
-        revokePrivateTokensForVaultSession(jti, "Vault session timed out due to inactivity.");
-        closeAllStreamsForVaultJti(jti, "Vault session timed out due to inactivity.");
+        revokeSecretTokensForVaultSession(jti, "Main Vault timed out due to inactivity.");
+        closeAllStreamsForVaultJti(jti, "Main Vault timed out due to inactivity.");
       }
     }
-    for (const [privJti, privSess] of activePrivateTokens.entries()) {
-      if (now >= privSess.expiresAt || !activeTokens.has(privSess.vaultJti)) {
-        activePrivateTokens.delete(privJti);
-        closePrivateStreamsForJti(privJti, "Private Folder session timed out due to inactivity.");
+    for (const [sJti, sSess] of activeSecretTokens.entries()) {
+      if (now >= sSess.expiresAt || !sSess.vaultJti || !activeTokens.has(sSess.vaultJti)) {
+        activeSecretTokens.delete(sJti);
+        closeSecretStreamsForJti(sJti, "Secret Vault timed out due to inactivity.");
       }
     }
     for (const [ticketJti, meta] of vaultStreamTickets.entries()) {
-      if (now >= meta.expiresAt || isJtiRevoked(meta.vaultJti, now)) {
-        vaultStreamTickets.delete(ticketJti);
-      }
+      if (now >= meta.expiresAt || isJtiRevoked(meta.vaultJti, now)) vaultStreamTickets.delete(ticketJti);
     }
-    for (const [ticketJti, meta] of privateStreamTickets.entries()) {
-      if (now >= meta.expiresAt || isJtiRevoked(meta.vaultJti, now) || isJtiRevoked(meta.privateJti, now)) {
-        privateStreamTickets.delete(ticketJti);
+    for (const [ticketJti, meta] of secretStreamTickets.entries()) {
+      if (now >= meta.expiresAt || isJtiRevoked(meta.vaultJti, now) || isJtiRevoked(meta.secretJti, now)) {
+        secretStreamTickets.delete(ticketJti);
       }
     }
     for (const [jti, until] of revokedJtis.entries()) {
-      if (now >= until) {
-        revokedJtis.delete(jti);
-      }
+      if (now >= until) revokedJtis.delete(jti);
     }
     for (const [key, rec] of authRateLimitMap.entries()) {
-      if (now - rec.lastAttemptAt >= RATE_WINDOW_RESET_MS) {
-        authRateLimitMap.delete(key);
-      }
+      if (rec.lockedUntil <= now && now - rec.lastAttemptAt >= RATE_WINDOW_RESET_MS) authRateLimitMap.delete(key);
     }
-    for (const [key, rec] of privateAuthRateLimitMap.entries()) {
-      if (now - rec.lastAttemptAt >= RATE_WINDOW_RESET_MS) {
-        privateAuthRateLimitMap.delete(key);
-      }
+    for (const [key, rec] of secretAuthRateLimitMap.entries()) {
+      if (rec.lockedUntil <= now && now - rec.lastAttemptAt >= RATE_WINDOW_RESET_MS) secretAuthRateLimitMap.delete(key);
     }
     for (const [key, entry] of mutationIdempotencyCache.entries()) {
-      if (now >= entry.expiresAt) {
-        mutationIdempotencyCache.delete(key);
-      }
+      if (now >= entry.expiresAt) mutationIdempotencyCache.delete(key);
     }
   }, 15000);
-  if (typeof expirySweep.unref === "function") {
-    expirySweep.unref();
-  }
+  if (typeof expirySweep.unref === "function") expirySweep.unref();
 
-  // 0. Non-sensitive Vault Health Check (exposes zero secrets)
+  // -----------------------------------------------------------------------
+  // HEALTH & NON-SENSITIVE STATUS
+  // -----------------------------------------------------------------------
+
   app.get("/api/vault/health", (_req, res) => {
     res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate, private");
     return res.json({
@@ -1905,451 +1953,410 @@ export function registerVaultRoutes(app: express.Application) {
     });
   });
 
-  // 0. Non-sensitive Vault Auth Initialization Status (exposes zero secrets)
   app.get("/api/vault/auth-status", (_req, res) => {
     res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate, private");
+    const settings = loadSettings();
     return res.json({
       success: true,
-      initialized: isVaultAuthInitialized(),
-      privateInitialized: isPrivateFolderAuthInitialized(),
+      initialized: isMainVaultInitialized(),
+      privateInitialized: isSecretVaultInitialized(),
+      secretInitialized: isSecretVaultInitialized(),
       adminResetAvailable: getConfiguredAdminKeys().length > 0,
-      ownerGoogleResetAvailable: Boolean(FIREBASE_PROJECT_ID && VAULT_OWNER_EMAIL)
+      ownerGoogleResetAvailable: Boolean(FIREBASE_PROJECT_ID && VAULT_OWNER_EMAIL),
+      mainTimeoutMinutes: settings.mainTimeoutMinutes,
+      secretTimeoutMinutes: settings.secretTimeoutMinutes,
+      maxUploadMb: settings.maxUploadMb,
+      defaultDuplicateMode: settings.defaultDuplicateMode
     });
   });
 
-  // 0a. Secure Server-Verified Admin Password Reset (Requires server ADMIN_KEY env secret, preserves all Vault data)
+  // -----------------------------------------------------------------------
+  // PASSWORD RECOVERY (ADMIN KEY & OWNER GOOGLE VERIFICATION)
+  // -----------------------------------------------------------------------
+
   app.post("/api/vault/admin-reset-password", async (req, res) => {
     res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate, private");
     try {
       const configuredAdminKeys = getConfiguredAdminKeys();
       if (configuredAdminKeys.length === 0) {
-        return res.status(503).json({
-          success: false,
-          error: "Admin password reset is not enabled on this server."
-        });
+        return sendVaultError(res, 503, "ADMIN_RESET_DISABLED", "Admin Key recovery is not configured on this server.");
       }
 
-      const rateKey = getAuthRateLimitKey(req, "admin_reset");
       const now = Date.now();
-      const existingRecord = authRateLimitMap.get(rateKey);
-      const rateLimitRecord =
-        existingRecord && now - existingRecord.lastAttemptAt < RATE_WINDOW_RESET_MS
-          ? existingRecord
-          : undefined;
+      const rateKey = getAuthRateLimitKey(req, "admin_reset");
+      const lockCheck = checkRateLimitLock(authRateLimitMap, rateKey, now);
+      if (lockCheck.locked) {
+        return sendVaultError(
+          res,
+          429,
+          "TOO_MANY_ATTEMPTS",
+          `Too many failed attempts. Please wait ${lockCheck.retryAfterSec}s before trying again.`,
+          { retryAfterSec: lockCheck.retryAfterSec }
+        );
+      }
 
-      const parsedBody = parseVaultRequestBody(req);
-
-      const rawAdminKey = typeof parsedBody?.adminKey === "string" ? parsedBody.adminKey : "";
-      const adminKeyCandidates = buildPasswordVerificationCandidates(rawAdminKey);
-      const target = parsedBody?.target === "private" ? "private" : "vault";
-      const rawNewPassword = typeof parsedBody?.newPassword === "string" ? parsedBody.newPassword : "";
-      const normalizedNewPassword = normalizePasswordInput(rawNewPassword);
+      const body = parseVaultRequestBody(req);
+      const adminKeyCandidates = buildPasswordVerificationCandidates(String(body?.adminKey || ""));
+      const target = body?.target === "private" || body?.target === "secret" ? "secret" : "main";
+      const normalizedNew = normalizePasswordInput(String(body?.newPassword || ""));
 
       if (adminKeyCandidates.length === 0) {
-        return res.status(400).json({ success: false, error: "Admin Key is required." });
+        return sendVaultError(res, 400, "ADMIN_KEY_REQUIRED", "Admin Key is required.");
       }
 
-      const adminKeyValid = configuredAdminKeys.some((key) =>
-        adminKeyCandidates.some((candidate) => timingSafeStringEqual(candidate, key))
-      );
-
-      if (!adminKeyValid) {
-        const currentAttempts = (rateLimitRecord ? rateLimitRecord.attempts : 0) + 1;
-        authRateLimitMap.set(rateKey, { attempts: currentAttempts, lastAttemptAt: now });
-        const silentDelayMs = computeSilentAuthDelayMs(currentAttempts);
-        if (silentDelayMs > 0) {
-          await new Promise((resolve) => setTimeout(resolve, silentDelayMs));
+      const validKey = configuredAdminKeys.some((k) => adminKeyCandidates.some((c) => timingSafeStringEqual(c, k)));
+      if (!validKey) {
+        const fail = recordFailedAuthAttempt(authRateLimitMap, rateKey, now);
+        appendAuditLog(req, "password_reset_failed", target, "failure", `Invalid Admin Key used for ${target === "secret" ? "Secret Vault" : "Main Vault"} reset.`);
+        if (fail.delayMs > 0) await new Promise((r) => setTimeout(r, fail.delayMs));
+        if (fail.locked) {
+          return sendVaultError(res, 429, "TOO_MANY_ATTEMPTS", `Too many failed attempts. Locked for ${fail.retryAfterSec}s.`, {
+            retryAfterSec: fail.retryAfterSec
+          });
         }
-        return res.status(401).json({
-          success: false,
-          code: "INVALID_ADMIN_KEY",
-          error: "Invalid Admin Key. Please check your Admin Key and try again."
-        });
+        return sendVaultError(res, 401, "INVALID_ADMIN_KEY", "Invalid Admin Key. Please verify and try again.");
       }
 
-      if (normalizedNewPassword.length < 8) {
-        return res.status(400).json({
-          success: false,
-          error: "New password must be at least 8 characters long."
-        });
+      if (normalizedNew.length < 8) {
+        return sendVaultError(res, 400, "WEAK_PASSWORD", "New password must be at least 8 characters long.");
+      }
+
+      // Enforce distinct credentials between Main and Secret Vault
+      if (target === "secret" && (await verifyMainVaultPasswordAsync(normalizedNew))) {
+        return sendVaultError(res, 400, "PASSWORD_REUSE_BLOCKED", "Secret Vault password must be different from the Main Vault password.");
+      }
+      if (target === "main" && (await verifySecretVaultPasswordAsync(normalizedNew))) {
+        return sendVaultError(res, 400, "PASSWORD_REUSE_BLOCKED", "Main Vault password must be different from the Secret Vault password.");
       }
 
       authRateLimitMap.delete(rateKey);
-
-      const { salt, hash } = hashPassword(normalizedNewPassword);
       const updatedAuth: VaultAuthData = {
-        salt,
-        hash,
-        algorithm: "scrypt",
-        params: SCRYPT_PARAMS,
+        ...hashPasswordScrypt(normalizedNew),
         lastUpdated: new Date().toISOString(),
         userUpdated: true
       };
 
-      if (target === "private") {
-        savePrivateAuthData(updatedAuth);
-        for (const [client] of privateSseClients.entries()) {
-          closePrivateSseClient(client, "Private Folder password reset.");
-        }
-        activePrivateTokens.clear();
-        privateStreamTickets.clear();
+      if (target === "secret") {
+        saveSecretAuthData(updatedAuth);
+        for (const [client] of secretSseClients.entries()) closeSecretSseClient(client, "Secret Vault password reset.");
+        activeSecretTokens.clear();
+        secretStreamTickets.clear();
+        appendAuditLog(req, "password_reset", "secret", "warning", "Secret Vault password reset via Admin Key.");
 
         const vaultSession = verifyVaultSession(req);
         if (vaultSession.isAuthorized && vaultSession.jti) {
-          const { privateToken, jti: privateJti, expiresAt } = issuePrivateSessionToken(vaultSession.jti, now);
-          const streamTicket = issuePrivateStreamTicket(vaultSession.jti, privateJti, now);
-          const items = loadPrivateFolderItems();
-          const folders = loadPrivateFolderFolders(items);
+          const issued = issueSecretSessionToken(req, vaultSession.jti, now);
+          const streamTicket = issueSecretStreamTicket(vaultSession.jti, issued.jti, now);
+          const items = loadSecretItems();
+          const folders = loadSecretFolders(items);
           return res.json({
             success: true,
-            privateToken,
+            privateToken: issued.privateToken,
             streamTicket,
-            expiresAt,
-            expiresIn: Math.round(TOKEN_TTL_MS / 1000),
+            expiresAt: issued.expiresAt,
+            expiresIn: issued.expiresIn,
             serverTime: now,
             items,
             folders,
-            revision: privateRevision,
-            message: "Private Folder password reset and unlocked securely."
+            revision: secretRevision,
+            message: "Secret Vault password updated and unlocked."
           });
         }
-
-        return res.json({
-          success: true,
-          message: "Private Folder password reset securely. You can now unlock with your new password."
-        });
+        return res.json({ success: true, message: "Secret Vault password updated. Unlock with your new password." });
       }
 
-      // Main Vault password reset
       saveVaultAuthData(updatedAuth);
-      for (const [client] of sseClients.entries()) {
-        closeVaultSseClient(client, "Vault password reset.");
-      }
-      for (const [client] of privateSseClients.entries()) {
-        closePrivateSseClient(client, "Vault password reset.");
-      }
+      for (const [client] of sseClients.entries()) closeVaultSseClient(client, "Vault password reset.");
+      for (const [client] of secretSseClients.entries()) closeSecretSseClient(client, "Vault password reset.");
       activeTokens.clear();
-      activePrivateTokens.clear();
+      activeSecretTokens.clear();
       vaultStreamTickets.clear();
-      privateStreamTickets.clear();
+      secretStreamTickets.clear();
+      appendAuditLog(req, "password_reset", "main", "warning", "Main Vault password reset via Admin Key.");
 
-      const { token, jti, expiresAt } = issueVaultSessionToken(now);
-      const streamTicket = issueVaultStreamTicket(jti, now);
+      const issued = issueMainSessionToken(req, now);
+      const streamTicket = issueVaultStreamTicket(issued.jti, now);
       const items = loadVaultItems();
       const folders = loadVaultFolders(items);
-
       return res.json({
         success: true,
-        token,
+        token: issued.token,
         streamTicket,
-        expiresAt,
-        expiresIn: Math.round(TOKEN_TTL_MS / 1000),
+        expiresAt: issued.expiresAt,
+        expiresIn: issued.expiresIn,
         serverTime: now,
         items,
         folders,
         revision: vaultRevision,
-        message: "Vault password reset and Vault unlocked securely."
+        message: "Vault password reset and unlocked."
       });
-    } catch (err) {
-      console.error("[Vault] Admin password reset error:", err);
-      return res.status(500).json({ success: false, error: "Failed to reset password. Please try again." });
+    } catch {
+      return sendVaultError(res, 500, "RESET_ERROR", "Unable to reset password right now. Please try again.");
     }
   });
 
-  // 0a2. Cryptographically Verified Owner Google Account Password Reset (RS256 Firebase ID Token -> exact owner email, preserves all data)
   app.post("/api/vault/owner-reset-password", async (req, res) => {
     res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate, private");
     try {
       if (!FIREBASE_PROJECT_ID || !VAULT_OWNER_EMAIL) {
-        return res.status(503).json({
-          success: false,
-          error: "Owner Google verification is not configured on this server."
+        return sendVaultError(res, 503, "OWNER_RESET_DISABLED", "Owner Google recovery is not configured.");
+      }
+
+      const now = Date.now();
+      const rateKey = getAuthRateLimitKey(req, "owner_reset");
+      const lockCheck = checkRateLimitLock(authRateLimitMap, rateKey, now);
+      if (lockCheck.locked) {
+        return sendVaultError(res, 429, "TOO_MANY_ATTEMPTS", `Too many attempts. Wait ${lockCheck.retryAfterSec}s.`, {
+          retryAfterSec: lockCheck.retryAfterSec
         });
       }
 
-      const rateKey = getAuthRateLimitKey(req, "owner_reset");
-      const now = Date.now();
-      const existingRecord = authRateLimitMap.get(rateKey);
-      const rateLimitRecord =
-        existingRecord && now - existingRecord.lastAttemptAt < RATE_WINDOW_RESET_MS
-          ? existingRecord
-          : undefined;
+      const body = parseVaultRequestBody(req);
+      const idToken = typeof body?.idToken === "string" ? body.idToken.trim() : "";
+      const target = body?.target === "private" || body?.target === "secret" ? "secret" : "main";
+      const normalizedNew = normalizePasswordInput(String(body?.newPassword || ""));
 
-      const parsedBody = parseVaultRequestBody(req);
-      const idToken = typeof parsedBody?.idToken === "string" ? parsedBody.idToken.trim() : "";
-      const target = parsedBody?.target === "private" ? "private" : "vault";
-      const rawNewPassword = typeof parsedBody?.newPassword === "string" ? parsedBody.newPassword : "";
-      const normalizedNewPassword = normalizePasswordInput(rawNewPassword);
-
-      if (!idToken) {
-        return res.status(400).json({ success: false, error: "Google owner verification token is required." });
-      }
-
+      if (!idToken) return sendVaultError(res, 400, "TOKEN_REQUIRED", "Google owner verification token is required.");
       const verification = await verifyOwnerFirebaseIdToken(idToken);
       if (!verification.valid) {
-        const currentAttempts = (rateLimitRecord ? rateLimitRecord.attempts : 0) + 1;
-        authRateLimitMap.set(rateKey, { attempts: currentAttempts, lastAttemptAt: now });
-        const silentDelayMs = computeSilentAuthDelayMs(currentAttempts);
-        if (silentDelayMs > 0) {
-          await new Promise((resolve) => setTimeout(resolve, silentDelayMs));
-        }
-        return res.status(403).json({
-          success: false,
-          code: "OWNER_VERIFICATION_FAILED",
-          error:
-            verification.reason === "not_owner"
-              ? "Please sign in with the authorized TechVanta owner Google account."
-              : "Google owner verification failed or expired. Please try again."
-        });
+        const fail = recordFailedAuthAttempt(authRateLimitMap, rateKey, now);
+        appendAuditLog(req, "owner_reset_failed", target, "failure", "Owner Google verification failed.");
+        if (fail.delayMs > 0) await new Promise((r) => setTimeout(r, fail.delayMs));
+        return sendVaultError(
+          res,
+          403,
+          "OWNER_VERIFICATION_FAILED",
+          verification.reason === "not_owner"
+            ? "Sign in with the authorized TechVanta owner Google account."
+            : "Owner verification failed or expired. Please try again."
+        );
       }
 
-      if (normalizedNewPassword.length < 8) {
-        return res.status(400).json({
-          success: false,
-          error: "New password must be at least 8 characters long."
-        });
+      if (normalizedNew.length < 8) {
+        return sendVaultError(res, 400, "WEAK_PASSWORD", "New password must be at least 8 characters long.");
+      }
+      if (target === "secret" && (await verifyMainVaultPasswordAsync(normalizedNew))) {
+        return sendVaultError(res, 400, "PASSWORD_REUSE_BLOCKED", "Secret Vault password must differ from the Main Vault password.");
+      }
+      if (target === "main" && (await verifySecretVaultPasswordAsync(normalizedNew))) {
+        return sendVaultError(res, 400, "PASSWORD_REUSE_BLOCKED", "Main Vault password must differ from the Secret Vault password.");
       }
 
       authRateLimitMap.delete(rateKey);
-
-      const { salt, hash } = hashPassword(normalizedNewPassword);
       const updatedAuth: VaultAuthData = {
-        salt,
-        hash,
-        algorithm: "scrypt",
-        params: SCRYPT_PARAMS,
+        ...hashPasswordScrypt(normalizedNew),
         lastUpdated: new Date().toISOString(),
         userUpdated: true
       };
 
-      if (target === "private") {
-        savePrivateAuthData(updatedAuth);
-        for (const [client] of privateSseClients.entries()) {
-          closePrivateSseClient(client, "Private Folder password reset.");
-        }
-        activePrivateTokens.clear();
-        privateStreamTickets.clear();
+      if (target === "secret") {
+        saveSecretAuthData(updatedAuth);
+        for (const [client] of secretSseClients.entries()) closeSecretSseClient(client, "Secret Vault password reset.");
+        activeSecretTokens.clear();
+        secretStreamTickets.clear();
+        appendAuditLog(req, "password_reset", "secret", "warning", "Secret Vault password reset via verified owner account.");
 
         const vaultSession = verifyVaultSession(req);
         if (vaultSession.isAuthorized && vaultSession.jti) {
-          const { privateToken, jti: privateJti, expiresAt } = issuePrivateSessionToken(vaultSession.jti, now);
-          const streamTicket = issuePrivateStreamTicket(vaultSession.jti, privateJti, now);
-          const items = loadPrivateFolderItems();
-          const folders = loadPrivateFolderFolders(items);
+          const issued = issueSecretSessionToken(req, vaultSession.jti, now);
+          const streamTicket = issueSecretStreamTicket(vaultSession.jti, issued.jti, now);
+          const items = loadSecretItems();
+          const folders = loadSecretFolders(items);
           return res.json({
             success: true,
-            privateToken,
+            privateToken: issued.privateToken,
             streamTicket,
-            expiresAt,
-            expiresIn: Math.round(TOKEN_TTL_MS / 1000),
+            expiresAt: issued.expiresAt,
+            expiresIn: issued.expiresIn,
             serverTime: now,
             items,
             folders,
-            revision: privateRevision,
-            message: "Private Folder password reset and unlocked securely."
+            revision: secretRevision,
+            message: "Secret Vault password reset and unlocked."
           });
         }
-        return res.json({
-          success: true,
-          message: "Private Folder password reset securely."
-        });
+        return res.json({ success: true, message: "Secret Vault password reset securely." });
       }
 
       saveVaultAuthData(updatedAuth);
-      for (const [client] of sseClients.entries()) {
-        closeVaultSseClient(client, "Vault password reset.");
-      }
-      for (const [client] of privateSseClients.entries()) {
-        closePrivateSseClient(client, "Vault password reset.");
-      }
+      for (const [client] of sseClients.entries()) closeVaultSseClient(client, "Vault password reset.");
+      for (const [client] of secretSseClients.entries()) closeSecretSseClient(client, "Vault password reset.");
       activeTokens.clear();
-      activePrivateTokens.clear();
+      activeSecretTokens.clear();
       vaultStreamTickets.clear();
-      privateStreamTickets.clear();
+      secretStreamTickets.clear();
+      appendAuditLog(req, "password_reset", "main", "warning", "Main Vault password reset via verified owner account.");
 
-      const { token, jti, expiresAt } = issueVaultSessionToken(now);
-      const streamTicket = issueVaultStreamTicket(jti, now);
+      const issued = issueMainSessionToken(req, now);
+      const streamTicket = issueVaultStreamTicket(issued.jti, now);
       const items = loadVaultItems();
       const folders = loadVaultFolders(items);
-
       return res.json({
         success: true,
-        token,
+        token: issued.token,
         streamTicket,
-        expiresAt,
-        expiresIn: Math.round(TOKEN_TTL_MS / 1000),
+        expiresAt: issued.expiresAt,
+        expiresIn: issued.expiresIn,
         serverTime: now,
         items,
         folders,
         revision: vaultRevision,
-        message: "Vault password reset and Vault unlocked securely."
+        message: "Vault password reset and unlocked."
       });
-    } catch (err) {
-      console.error("[Vault] Owner Google reset error:", err);
-      return res.status(500).json({ success: false, error: "Failed to reset password. Please try again." });
+    } catch {
+      return sendVaultError(res, 500, "RESET_ERROR", "Unable to reset password right now.");
     }
   });
 
-  // 0b. One-Time First-Run Vault Password Claim (ONLY permitted when neither env var nor stored hash exists)
-  app.post("/api/vault/setup-password", (req, res) => {
+  // -----------------------------------------------------------------------
+  // MAIN VAULT AUTHENTICATION
+  // -----------------------------------------------------------------------
+
+  app.post("/api/vault/setup-password", async (req, res) => {
     res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate, private");
     try {
-      if (isVaultAuthInitialized()) {
-        return res.status(409).json({
-          success: false,
-          error: "Vault password is already configured. Please unlock using your Vault password."
-        });
+      if (isMainVaultInitialized()) {
+        return sendVaultError(res, 409, "ALREADY_INITIALIZED", "Vault password is already configured. Please sign in.");
       }
-
-      const parsedBody = parseVaultRequestBody(req);
-      const rawPassword = typeof parsedBody?.password === "string" ? parsedBody.password : "";
-      const normalized = normalizePasswordInput(rawPassword);
+      const body = parseVaultRequestBody(req);
+      const normalized = normalizePasswordInput(String(body?.password || ""));
       if (normalized.length < 8) {
-        return res.status(400).json({
-          success: false,
-          error: "Password must be at least 8 characters long."
-        });
+        return sendVaultError(res, 400, "WEAK_PASSWORD", "Password must be at least 8 characters long.");
+      }
+      if (await verifySecretVaultPasswordAsync(normalized)) {
+        return sendVaultError(res, 400, "PASSWORD_REUSE_BLOCKED", "Main Vault password must differ from the Secret Vault password.");
       }
 
-      const { salt, hash } = hashPassword(normalized);
-      const authData: VaultAuthData = {
-        salt,
-        hash,
-        algorithm: "scrypt",
-        params: SCRYPT_PARAMS,
+      saveVaultAuthData({
+        ...hashPasswordScrypt(normalized),
         lastUpdated: new Date().toISOString(),
         userUpdated: true
-      };
-      saveVaultAuthData(authData);
+      });
+      appendAuditLog(req, "vault_initialized", "main", "success", "Main Vault password configured.");
 
       const now = Date.now();
-      const { token, jti, expiresAt } = issueVaultSessionToken(now);
-      const streamTicket = issueVaultStreamTicket(jti, now);
-
+      const issued = issueMainSessionToken(req, now);
+      const streamTicket = issueVaultStreamTicket(issued.jti, now);
       const items = loadVaultItems();
       const folders = loadVaultFolders(items);
-
       return res.json({
         success: true,
-        token,
+        token: issued.token,
         streamTicket,
-        expiresAt,
-        expiresIn: Math.round(TOKEN_TTL_MS / 1000),
+        expiresAt: issued.expiresAt,
+        expiresIn: issued.expiresIn,
         serverTime: now,
         items,
         folders,
         revision: vaultRevision,
-        message: "Vault password configured and Vault unlocked securely."
+        message: "Vault password configured and unlocked."
       });
-    } catch (err) {
-      console.error("[Vault] Setup password error:", err);
-      return res.status(500).json({ success: false, error: "Failed to configure Vault password." });
+    } catch {
+      return sendVaultError(res, 500, "SETUP_ERROR", "Could not configure Vault password.");
     }
   });
 
-  // 1. Vault Authentication Route with Silent Progressive Pacing & Instant Payload Hydration
   app.post("/api/vault/auth", async (req, res) => {
     res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate, private");
     try {
-      if (!isVaultAuthInitialized()) {
-        return res.status(428).json({
-          success: false,
-          code: "VAULT_UNINITIALIZED",
-          error: "Vault password has not been initialized yet. Please set a new Vault password to continue."
-        });
+      if (!isMainVaultInitialized()) {
+        return sendVaultError(res, 428, "VAULT_UNINITIALIZED", "Vault password has not been configured yet.");
       }
 
-      const rateKey = getAuthRateLimitKey(req, "vault");
       const now = Date.now();
-      const existingRecord = authRateLimitMap.get(rateKey);
-      const rateLimitRecord =
-        existingRecord && now - existingRecord.lastAttemptAt < RATE_WINDOW_RESET_MS
-          ? existingRecord
-          : undefined;
-
-      const parsedBody = parseVaultRequestBody(req);
-      const rawPassword = typeof parsedBody?.password === "string" ? parsedBody.password : "";
-      const normalized = normalizePasswordInput(rawPassword);
-      if (!normalized && !rawPassword) {
-        return res.status(400).json({ success: false, code: "PASSWORD_REQUIRED", error: "Please enter your Vault password." });
+      const rateKey = getAuthRateLimitKey(req, "vault");
+      const lockCheck = checkRateLimitLock(authRateLimitMap, rateKey, now);
+      if (lockCheck.locked) {
+        return sendVaultError(
+          res,
+          429,
+          "TOO_MANY_ATTEMPTS",
+          `Too many failed sign-in attempts. Please wait ${lockCheck.retryAfterSec}s before trying again.`,
+          { retryAfterSec: lockCheck.retryAfterSec }
+        );
       }
 
-      const isValid = await verifyVaultPasscodeAsync(rawPassword);
+      const body = parseVaultRequestBody(req);
+      const rawPassword = typeof body?.password === "string" ? body.password : "";
+      if (!normalizePasswordInput(rawPassword) && !rawPassword) {
+        return sendVaultError(res, 400, "PASSWORD_REQUIRED", "Enter your Vault password to unlock.");
+      }
 
+      const isValid = await verifyMainVaultPasswordAsync(rawPassword);
       if (!isValid) {
-        const storedMeta = loadStoredAuthData();
-        console.warn("[Vault] Auth rejected", {
-          hasStoredAuth: Boolean(storedMeta),
-          hasPrevHashes: Boolean(storedMeta?.previousHashes?.length),
-          hasEnvSecret: getConfiguredEnvVaultPasswords().length > 0,
-          contentType: String(req.headers["content-type"] || "none").slice(0, 48)
-        });
-        const currentAttempts = (rateLimitRecord ? rateLimitRecord.attempts : 0) + 1;
-        authRateLimitMap.set(rateKey, { attempts: currentAttempts, lastAttemptAt: now });
-
-        // Silent non-blocking server pacing to slow automated guessing without exposing lockout timers or attempt counts
-        const silentDelayMs = computeSilentAuthDelayMs(currentAttempts);
-        if (silentDelayMs > 0) {
-          await new Promise((resolve) => setTimeout(resolve, silentDelayMs));
+        const fail = recordFailedAuthAttempt(authRateLimitMap, rateKey, now);
+        appendAuditLog(
+          req,
+          "auth_failed",
+          "main",
+          fail.locked ? "warning" : "failure",
+          fail.locked
+            ? `Repeated failed sign-in attempts; temporarily locked for ${fail.retryAfterSec}s.`
+            : "Failed Main Vault sign-in attempt."
+        );
+        if (fail.delayMs > 0) await new Promise((r) => setTimeout(r, fail.delayMs));
+        if (fail.locked) {
+          return sendVaultError(
+            res,
+            429,
+            "TOO_MANY_ATTEMPTS",
+            `Too many failed attempts. Access temporarily paused for ${fail.retryAfterSec}s.`,
+            { retryAfterSec: fail.retryAfterSec }
+          );
         }
-
-        // Always return clean 401 JSON with the exact requested message (never 403/429 lockout banners)
-        return res.status(401).json({
-          success: false,
-          code: "INVALID_VAULT_PASSWORD",
-          error: INVALID_PASSWORD_MESSAGE
-        });
+        return sendVaultError(res, 401, "INVALID_VAULT_PASSWORD", INVALID_PASSWORD_MESSAGE);
       }
 
-      // Clear failure pacing record on successful login
       authRateLimitMap.delete(rateKey);
 
-      // Clean expired tokens periodically
       for (const [jti, sess] of activeTokens.entries()) {
         if (now >= sess.expiresAt) {
           activeTokens.delete(jti);
-          revokePrivateTokensForVaultSession(jti);
-          closeAllStreamsForVaultJti(jti, "Session expired");
+          revokeSecretTokensForVaultSession(jti);
+          closeAllStreamsForVaultJti(jti, "Session expired.");
         }
       }
 
-      // Generate HMAC-SHA256 signed session token + signed SSE stream ticket
-      const { token, jti, expiresAt } = issueVaultSessionToken(now);
-      const streamTicket = issueVaultStreamTicket(jti, now);
-
-      // Return cached items & folders immediately for zero-latency unlock UX
+      const issued = issueMainSessionToken(req, now);
+      const streamTicket = issueVaultStreamTicket(issued.jti, now);
       const items = loadVaultItems();
       const folders = loadVaultFolders(items);
+      const settings = loadSettings();
+
+      appendAuditLog(req, "auth_success", "main", "success", "Main Vault unlocked.");
 
       return res.json({
         success: true,
-        token,
+        token: issued.token,
         streamTicket,
-        expiresAt,
-        expiresIn: Math.round(TOKEN_TTL_MS / 1000),
+        expiresAt: issued.expiresAt,
+        expiresIn: issued.expiresIn,
         serverTime: now,
         items,
         folders,
+        settings: {
+          mainTimeoutMinutes: settings.mainTimeoutMinutes,
+          secretTimeoutMinutes: settings.secretTimeoutMinutes,
+          maxUploadMb: settings.maxUploadMb,
+          defaultDuplicateMode: settings.defaultDuplicateMode
+        },
         revision: vaultRevision,
-        message: "Vault unlocked successfully."
+        message: "Vault unlocked."
       });
-    } catch (err) {
-      console.error("[Vault] Auth error:", err);
-      return res.status(500).json({ success: false, error: "Internal authentication error." });
+    } catch {
+      return sendVaultError(res, 500, "AUTH_ERROR", "Authentication service encountered an issue. Please retry.");
     }
   });
 
-  // 1b. Verify Active Session Token Route
   app.get("/api/vault/verify-token", (req, res) => {
     res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate, private");
     const session = verifyVaultSession(req);
     if (session.isAuthorized) {
       return res.json({ valid: true, expiresIn: session.expiresIn, serverTime: Date.now() });
     }
-    return res.status(401).json({ valid: false, error: "Session expired or invalid." });
+    return sendVaultError(res, 401, "VAULT_AUTH_REQUIRED", "Session expired or invalid.");
   });
 
-  // 1c. Vault Session Status Route (strictly session-based, zero Puja Offer coupling)
   app.get("/api/vault/access-status", (req, res) => {
     res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate, private");
     const session = verifyVaultSession(req);
@@ -2357,38 +2364,34 @@ export function registerVaultRoutes(app: express.Application) {
       success: true,
       isApproved: session.isAuthorized,
       status: session.isAuthorized ? "unlocked" : "locked",
-      expiresIn: session.expiresIn ?? 0,
-      message: session.isAuthorized ? "Active Vault session authorized." : "Vault is locked. Password authentication required."
+      expiresIn: session.expiresIn ?? 0
     });
   });
 
-  // 1d. Synchronized Session Keepalive Ping (keeps Main Vault & optional Private Vault TTLs synced with client clock)
   app.post("/api/vault/session/ping", requireVaultAuth, (req, res) => {
     const now = Date.now();
     const vaultJti = (req as any).vaultSession.jti as string;
-    const refreshedVault = issueVaultSessionToken(now, vaultJti);
-    const expiresAt = refreshedVault.expiresAt;
+    const refreshedVault = issueMainSessionToken(req, now, vaultJti);
 
     let privateActive = false;
     let privateExpiresAt: number | null = null;
     let privateExpiresIn = 0;
     let refreshedPrivateToken: string | undefined;
 
-    const privHeader = req.headers["x-private-folder-token"];
-    const privTok = typeof privHeader === "string" ? privHeader.trim() : "";
-    if (privTok) {
-      const privVerified = verifyPrivateTokenString(privTok, vaultJti, now);
-      if (privVerified.valid && privVerified.jti) {
-        const refreshedPriv = issuePrivateSessionToken(vaultJti, now, privVerified.jti);
+    const secretTok = extractSecretTokenHeader(req);
+    if (secretTok) {
+      const secretVerified = verifySecretTokenString(secretTok, vaultJti, now, req);
+      if (secretVerified.valid && secretVerified.jti) {
+        const refreshedSecret = issueSecretSessionToken(req, vaultJti, now, secretVerified.jti);
         privateActive = true;
-        privateExpiresAt = refreshedPriv.expiresAt;
-        privateExpiresIn = Math.max(0, Math.round((refreshedPriv.expiresAt - now) / 1000));
-        refreshedPrivateToken = refreshedPriv.privateToken;
+        privateExpiresAt = refreshedSecret.expiresAt;
+        privateExpiresIn = refreshedSecret.expiresIn;
+        refreshedPrivateToken = refreshedSecret.privateToken;
       } else {
-        const decoded = verifySignedTokenPayload(privTok, "p");
+        const decoded = verifySignedTokenPayload(secretTok, "p");
         if (decoded?.jti) {
-          activePrivateTokens.delete(decoded.jti);
-          closePrivateStreamsForJti(decoded.jti, "Private Folder session expired.");
+          activeSecretTokens.delete(decoded.jti);
+          closeSecretStreamsForJti(decoded.jti, "Secret Vault session expired.");
         }
       }
     }
@@ -2398,144 +2401,85 @@ export function registerVaultRoutes(app: express.Application) {
       token: refreshedVault.token,
       ...(refreshedPrivateToken ? { privateToken: refreshedPrivateToken } : {}),
       serverTime: now,
-      expiresAt,
-      expiresIn: Math.max(0, Math.round((expiresAt - now) / 1000)),
+      expiresAt: refreshedVault.expiresAt,
+      expiresIn: refreshedVault.expiresIn,
       privateActive,
       privateExpiresAt,
       privateExpiresIn
     });
   });
 
-  // 2. Lock / Revoke Token Routes
   const handleLock = (req: express.Request, res: express.Response) => {
     const authHeader = req.headers.authorization;
     let token = "";
-    if (authHeader && authHeader.startsWith("Bearer ")) {
-      token = authHeader.substring(7).trim();
-    } else if (req.body && typeof req.body.token === "string") {
-      token = req.body.token.trim();
-    }
+    if (authHeader && authHeader.startsWith("Bearer ")) token = authHeader.substring(7).trim();
+    else if (req.body && typeof req.body.token === "string") token = req.body.token.trim();
     if (token) {
       const payload = verifySignedTokenPayload(token, "v");
       const jti = payload?.jti || token;
       activeTokens.delete(jti);
       revokeJti(jti);
-      revokePrivateTokensForVaultSession(jti, "Vault locked.");
-      closeAllStreamsForVaultJti(jti, "Vault locked.");
+      revokeSecretTokensForVaultSession(jti, "Main Vault locked.");
+      closeAllStreamsForVaultJti(jti, "Main Vault locked.");
+      appendAuditLog(req, "session_locked", "main", "success", "Main Vault locked by user.");
     }
-    return res.json({ success: true, message: "Vault locked and session invalidated." });
+    return res.json({ success: true, message: "Vault locked." });
   };
   app.post("/api/vault/lock", handleLock);
   app.post("/api/vault/auth/lock", handleLock);
 
-  // 3. Change Vault Password Route (Requires Active Vault Session + Current Password)
   app.post("/api/vault/change-password", requireVaultAuth, async (req, res) => {
     try {
       const { currentPassword, newPassword } = parseVaultRequestBody(req);
-      const normalizedCurrent = typeof currentPassword === "string" ? normalizePasswordInput(currentPassword) : "";
-      const normalizedNew = typeof newPassword === "string" ? normalizePasswordInput(newPassword) : "";
-
-      if (!normalizedCurrent) {
-        return res.status(400).json({
-          success: false,
-          error: "Current password is required."
-        });
+      const normalizedCurrent = normalizePasswordInput(String(currentPassword || ""));
+      const normalizedNew = normalizePasswordInput(String(newPassword || ""));
+      if (!normalizedCurrent) return sendVaultError(res, 400, "PASSWORD_REQUIRED", "Current password is required.");
+      if (normalizedNew.length < 8) return sendVaultError(res, 400, "WEAK_PASSWORD", "New password must be at least 8 characters long.");
+      if (!(await verifyMainVaultPasswordAsync(normalizedCurrent))) {
+        appendAuditLog(req, "password_change_failed", "main", "failure", "Incorrect current password supplied during change.");
+        return sendVaultError(res, 401, "INVALID_VAULT_PASSWORD", "Current Main Vault password is incorrect.");
       }
-      if (normalizedNew.length < 8) {
-        return res.status(400).json({
-          success: false,
-          error: "New password must be at least 8 characters long."
-        });
+      if (await verifySecretVaultPasswordAsync(normalizedNew)) {
+        return sendVaultError(res, 400, "PASSWORD_REUSE_BLOCKED", "Main Vault password must be different from the Secret Vault password.");
       }
 
-      if (!(await verifyVaultPasscodeAsync(normalizedCurrent))) {
-        return res.status(401).json({
-          success: false,
-          code: "INVALID_VAULT_PASSWORD",
-          error: "Current Vault password is incorrect."
-        });
-      }
-
-      const { salt, hash } = hashPassword(normalizedNew);
-      const updatedAuth: VaultAuthData = {
-        salt,
-        hash,
-        algorithm: "scrypt",
-        params: SCRYPT_PARAMS,
+      saveVaultAuthData({
+        ...hashPasswordScrypt(normalizedNew),
         lastUpdated: new Date().toISOString(),
         userUpdated: true
-      };
-      saveVaultAuthData(updatedAuth);
-
-      // Invalidate all existing Vault & Private Folder sessions & close live streams
-      for (const [client] of sseClients.entries()) {
-        closeVaultSseClient(client, "Vault password changed. Please sign in again.");
-      }
-      for (const [client] of privateSseClients.entries()) {
-        closePrivateSseClient(client, "Vault password changed. Please sign in again.");
-      }
+      });
+      for (const [client] of sseClients.entries()) closeVaultSseClient(client, "Password updated. Sign in again.");
+      for (const [client] of secretSseClients.entries()) closeSecretSseClient(client, "Main Vault password updated.");
       activeTokens.clear();
-      activePrivateTokens.clear();
+      activeSecretTokens.clear();
       vaultStreamTickets.clear();
-      privateStreamTickets.clear();
+      secretStreamTickets.clear();
+      appendAuditLog(req, "password_changed", "main", "warning", "Main Vault password changed; all sessions revoked.");
 
-      return res.json({
-        success: true,
-        message: "Vault password updated securely. Please sign in again with your new password."
-      });
-    } catch (err) {
-      console.error("[Vault] Change password error:", err);
-      return res.status(500).json({ success: false, error: "Failed to change vault password." });
-    }
-  });
-
-  // 3b. Verify Protected File Passcode (Requires Active Vault Session; verifies against salted Vault hash)
-  app.post("/api/vault/verify-file-passcode", requireVaultAuth, async (req, res) => {
-    try {
-      const { password } = parseVaultRequestBody(req);
-      if (!password || typeof password !== "string") {
-        return res.status(400).json({ success: false, error: "Password is required." });
-      }
-      if (!(await verifyVaultPasscodeAsync(password)) && !(await verifyPrivateFolderPasscodeAsync(password))) {
-        return res.status(401).json({
-          success: false,
-          code: "INVALID_VAULT_PASSWORD",
-          authorized: false,
-          error: INVALID_PASSWORD_MESSAGE
-        });
-      }
-      return res.json({
-        success: true,
-        authorized: true,
-        message: "Protected document unlocked."
-      });
+      return res.json({ success: true, message: "Main Vault password updated. Please sign in with your new password." });
     } catch {
-      return res.status(500).json({ success: false, error: "Server verification error." });
+      return sendVaultError(res, 500, "CHANGE_PASSWORD_ERROR", "Could not update Main Vault password.");
     }
   });
 
-  // 4a. Signed Short-Lived SSE Stream Ticket for Main Vault (prevents putting long-lived Bearer tokens in URLs)
+  // -----------------------------------------------------------------------
+  // MAIN VAULT SSE STREAM
+  // -----------------------------------------------------------------------
+
   app.post("/api/vault/stream-ticket", requireVaultAuth, (req, res) => {
     const vaultJti = (req as any).vaultSession.jti as string;
-    const now = Date.now();
-    const ticket = issueVaultStreamTicket(vaultJti, now);
-    return res.json({
-      success: true,
-      ticket,
-      expiresIn: Math.round(STREAM_TICKET_TTL_MS / 1000)
-    });
+    const ticket = issueVaultStreamTicket(vaultJti, Date.now());
+    return res.json({ success: true, ticket, expiresIn: Math.round(STREAM_TICKET_TTL_MS / 1000) });
   });
 
-  // 4b. Real-Time Sync Event Stream for Main Vault (Signed Ticket or Auth Header)
   app.get("/api/vault/events", (req, res) => {
     res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate, private");
+    const now = Date.now();
     let vaultJti = "";
     let sessionExpiresAt = 0;
-    const now = Date.now();
 
     if (typeof req.query.ticket === "string" && req.query.ticket.trim()) {
-      const ticket = req.query.ticket.trim();
-      const payload = verifySignedTokenPayload(ticket, "vt");
+      const payload = verifySignedTokenPayload(req.query.ticket.trim(), "vt");
       if (payload && payload.vJti && now < payload.exp && !isJtiRevoked(payload.vJti, now)) {
         const localMeta = vaultStreamTickets.get(payload.jti);
         const withinGrace = !localMeta?.usedAt || now - localMeta.usedAt <= TICKET_GRACE_WINDOW_MS;
@@ -2543,9 +2487,17 @@ export function registerVaultRoutes(app: express.Application) {
           const existingSess = activeTokens.get(payload.vJti);
           if (!existingSess || now < existingSess.expiresAt) {
             vaultJti = payload.vJti;
-            sessionExpiresAt = existingSess ? existingSess.expiresAt : now + TOKEN_TTL_MS;
+            sessionExpiresAt = existingSess ? existingSess.expiresAt : now + getMainTimeoutMs();
             if (!existingSess) {
-              activeTokens.set(vaultJti, { createdAt: payload.iat, expiresAt: sessionExpiresAt });
+              activeTokens.set(vaultJti, {
+                jti: vaultJti,
+                scope: "main",
+                createdAt: payload.iat,
+                lastActiveAt: now,
+                expiresAt: sessionExpiresAt,
+                ipMasked: maskIp(getClientIp(req)),
+                device: summarizeDevice(req)
+              });
             }
             if (!localMeta?.usedAt) {
               vaultStreamTickets.set(payload.jti, {
@@ -2568,10 +2520,7 @@ export function registerVaultRoutes(app: express.Application) {
     }
 
     if (!vaultJti || now >= sessionExpiresAt) {
-      return res.status(401).json({
-        success: false,
-        error: "Valid Vault session or stream ticket required."
-      });
+      return sendVaultError(res, 401, "VAULT_AUTH_REQUIRED", "Valid session or stream ticket required.");
     }
 
     res.setHeader("Content-Type", "text/event-stream; charset=utf-8");
@@ -2582,7 +2531,7 @@ export function registerVaultRoutes(app: express.Application) {
     res.flushHeaders?.();
 
     sseClients.set(res, { vaultJti });
-    res.write("retry: 3000\n\n");
+    res.write("retry: 2500\n\n");
     res.write(
       `event: connected\ndata: ${JSON.stringify({
         status: "connected",
@@ -2599,7 +2548,7 @@ export function registerVaultRoutes(app: express.Application) {
       const ts = Date.now();
       if (!currentSess || ts >= currentSess.expiresAt || isJtiRevoked(vaultJti, ts)) {
         clearInterval(keepAlive);
-        closeVaultSseClient(res, "Vault session expired.");
+        closeVaultSseClient(res, "Session expired.");
         return;
       }
       try {
@@ -2617,705 +2566,1205 @@ export function registerVaultRoutes(app: express.Application) {
     });
   });
 
-  // 5. Get All Vault Items + Folders + Revision (Supports lightweight ?since=<rev> delta check)
-  app.get("/api/vault/items", requireVaultAuth, (req, res) => {
-    try {
-      const sinceParam = typeof req.query.since === "string" ? Number(req.query.since) : NaN;
-      const itemsMtimeFresh = cachedVaultItems !== null && getFileMtimeMs(ITEMS_FILE) === cachedVaultItemsMtime;
-      const foldersMtimeFresh = cachedVaultFolders !== null && getFileMtimeMs(FOLDERS_FILE) === cachedVaultFoldersMtime;
-      if (Number.isFinite(sinceParam) && sinceParam === vaultRevision && itemsMtimeFresh && foldersMtimeFresh) {
-        return res.json({ success: true, unchanged: true, revision: vaultRevision });
+  // -----------------------------------------------------------------------
+  // SHARED CRUD ROUTE FACTORY FOR MAIN & SECRET VAULT (Strictly Isolated)
+  // -----------------------------------------------------------------------
+
+  function registerVaultCrudRoutes(options: {
+    prefix: string;
+    scope: "main" | "secret";
+    middlewares: express.RequestHandler[];
+    defaultFolder: string;
+    loadItems: () => VaultItem[];
+    saveItems: (items: VaultItem[], delta?: { type: "upsert"; item: VaultItem } | { type: "delete"; id: string } | { type: "sync" }) => number;
+    loadFolders: (existingItems?: VaultItem[]) => VaultFolder[];
+    saveFolders: (folders: VaultFolder[]) => number;
+    getRevision: () => number;
+    resolveSafePath: (storedFileName: string) => string | null;
+    isProtectedDefault: boolean;
+  }) {
+    const {
+      prefix,
+      scope,
+      middlewares,
+      defaultFolder,
+      loadItems,
+      saveItems,
+      loadFolders,
+      saveFolders,
+      getRevision,
+      resolveSafePath: resolvePath,
+      isProtectedDefault
+    } = options;
+
+    const label = scope === "secret" ? "Secret Vault" : "Main Vault";
+    const auditName = (itemName: string) => (scope === "secret" ? "a Secret Vault item" : `"${itemName}"`);
+    const auditFolderName = (folderName: string) => (scope === "secret" ? "a Secret Vault folder" : `"${folderName}"`);
+
+    // GET Items + Folders (supports ?since=<rev> delta check)
+    app.get(`${prefix}/items`, ...middlewares, (req, res) => {
+      try {
+        const sinceParam = typeof req.query.since === "string" ? Number(req.query.since) : NaN;
+        const rev = getRevision();
+        if (Number.isFinite(sinceParam) && sinceParam === rev) {
+          return res.json({ success: true, unchanged: true, revision: rev });
+        }
+        const items = loadItems();
+        const folders = loadFolders(items);
+        return res.json({ success: true, unchanged: false, items, folders, revision: rev });
+      } catch {
+        return sendVaultError(res, 500, "LOAD_ERROR", `Could not load ${label} items.`);
       }
-      const items = loadVaultItems();
-      const folders = loadVaultFolders(items);
-      return res.json({ success: true, unchanged: false, items, folders, revision: vaultRevision });
-    } catch (err: any) {
-      return res.status(500).json({ success: false, error: err.message });
-    }
-  });
+    });
 
-  // 5b. Main Vault Folders CRUD (Server-Persisted & Real-Time Synced)
-  app.get("/api/vault/folders", requireVaultAuth, (_req, res) => {
-    try {
-      const folders = loadVaultFolders();
-      return res.json({ success: true, folders, revision: vaultRevision });
-    } catch (err: any) {
-      return res.status(500).json({ success: false, error: err.message });
-    }
-  });
-
-  app.post("/api/vault/folders", requireVaultAuth, (req, res) => {
-    try {
-      const cachedResp = getIdempotentResponse("vault:folder", req);
-      if (cachedResp) {
-        return res.status(cachedResp.status).json(cachedResp.body);
+    // GET Folders
+    app.get(`${prefix}/folders`, ...middlewares, (_req, res) => {
+      try {
+        const folders = loadFolders();
+        return res.json({ success: true, folders, revision: getRevision() });
+      } catch {
+        return sendVaultError(res, 500, "LOAD_ERROR", `Could not load ${label} folders.`);
       }
+    });
 
-      const { name, color } = req.body || {};
-      if (!name || typeof name !== "string" || !name.trim()) {
-        return res.status(400).json({ success: false, error: "Folder name is required." });
+    // POST Create Folder (supports nested parentId)
+    app.post(`${prefix}/folders`, ...middlewares, (req, res) => {
+      try {
+        const cached = getIdempotentResponse(`${scope}:folder`, req);
+        if (cached) return res.status(cached.status).json(cached.body);
+
+        const { name, color, parentId } = parseVaultRequestBody(req);
+        if (!name || typeof name !== "string" || !name.trim()) {
+          return sendVaultError(res, 400, "NAME_REQUIRED", "Folder name is required.");
+        }
+        const trimmed = name.trim().slice(0, 80);
+        const folders = loadFolders();
+        if (folders.some((f) => f.name.toLowerCase() === trimmed.toLowerCase())) {
+          return sendVaultError(res, 409, "DUPLICATE_FOLDER", "A folder with this name already exists.");
+        }
+        const resolvedParentId =
+          typeof parentId === "string" && parentId.trim() && folders.some((f) => f.id === parentId.trim())
+            ? parentId.trim()
+            : null;
+
+        const now = new Date().toISOString();
+        const newFolder: VaultFolder = {
+          id: `${scope === "secret" ? "pf_folder" : "folder"}_${Date.now()}_${crypto.randomBytes(3).toString("hex")}`,
+          name: trimmed,
+          parentId: resolvedParentId,
+          color: typeof color === "string" && /^#[0-9a-fA-F]{3,8}$/.test(color.trim())
+            ? color.trim()
+            : scope === "secret" ? "#8B5CF6" : "#3B82F6",
+          createdAt: now,
+          updatedAt: now
+        };
+        folders.push(newFolder);
+        const revision = saveFolders(folders);
+        appendAuditLog(req, "folder_created", scope, "success", `Created ${auditFolderName(trimmed)}.`);
+        const body = { success: true, folder: newFolder, folders, revision };
+        storeIdempotentResponse(`${scope}:folder`, req, 200, body);
+        return res.json(body);
+      } catch {
+        return sendVaultError(res, 500, "FOLDER_CREATE_ERROR", "Could not create folder.");
       }
-      const trimmed = name.trim();
-      const folders = loadVaultFolders();
-      if (folders.some((f) => f.name.toLowerCase() === trimmed.toLowerCase())) {
-        return res.status(409).json({ success: false, error: "A folder with this name already exists." });
+    });
+
+    // PATCH Rename / Recolor / Move Folder
+    app.patch(`${prefix}/folders/:id`, ...middlewares, (req, res) => {
+      try {
+        const { id } = req.params;
+        const { name, color, parentId } = parseVaultRequestBody(req);
+        const folders = loadFolders();
+        const idx = folders.findIndex((f) => f.id === id);
+        if (idx === -1) return sendVaultError(res, 404, "NOT_FOUND", "Folder not found.");
+
+        const existing = folders[idx];
+        const nextName = typeof name === "string" && name.trim() ? name.trim().slice(0, 80) : existing.name;
+        if (scope === "secret" && existing.name === DEFAULT_SECRET_FOLDER && nextName !== DEFAULT_SECRET_FOLDER) {
+          return sendVaultError(res, 400, "PROTECTED_FOLDER", "Default Secret Vault folder cannot be renamed.");
+        }
+        if (
+          nextName.toLowerCase() !== existing.name.toLowerCase() &&
+          folders.some((f) => f.id !== id && f.name.toLowerCase() === nextName.toLowerCase())
+        ) {
+          return sendVaultError(res, 409, "DUPLICATE_FOLDER", "Another folder already uses that name.");
+        }
+
+        let nextParentId: string | null = existing.parentId ?? null;
+        if (parentId !== undefined) {
+          const candidate = typeof parentId === "string" && parentId.trim() ? parentId.trim() : null;
+          if (candidate && !folders.some((f) => f.id === candidate)) {
+            return sendVaultError(res, 400, "INVALID_PARENT", "Parent folder not found.");
+          }
+          if (wouldCreateFolderCycle(folders, id, candidate)) {
+            return sendVaultError(res, 400, "CIRCULAR_FOLDER", "A folder cannot be moved inside itself.");
+          }
+          nextParentId = candidate;
+        }
+
+        const updatedFolder: VaultFolder = {
+          ...existing,
+          name: nextName,
+          parentId: nextParentId,
+          color: typeof color === "string" && /^#[0-9a-fA-F]{3,8}$/.test(color.trim()) ? color.trim() : existing.color,
+          updatedAt: new Date().toISOString()
+        };
+        folders[idx] = updatedFolder;
+        const revision = saveFolders(folders);
+
+        let items: VaultItem[] | undefined;
+        if (nextName !== existing.name) {
+          const allItems = loadItems();
+          let anyMoved = false;
+          const updatedItems = allItems.map((it) => {
+            if (it.folder === existing.name) {
+              anyMoved = true;
+              return { ...it, folder: nextName, updatedAt: new Date().toISOString() };
+            }
+            if (it.originalFolder === existing.name) {
+              anyMoved = true;
+              return { ...it, originalFolder: nextName };
+            }
+            return it;
+          });
+          if (anyMoved) saveItems(updatedItems, { type: "sync" });
+          items = updatedItems;
+        }
+
+        appendAuditLog(req, "folder_updated", scope, "success", `Updated ${auditFolderName(nextName)}.`);
+        return res.json({ success: true, folder: updatedFolder, folders, items, revision });
+      } catch {
+        return sendVaultError(res, 500, "FOLDER_UPDATE_ERROR", "Could not update folder.");
       }
+    });
 
-      const now = new Date().toISOString();
-      const newFolder: VaultFolder = {
-        id: `folder_${Date.now()}_${crypto.randomBytes(3).toString("hex")}`,
-        name: trimmed,
-        color: typeof color === "string" && /^#[0-9a-fA-F]{3,8}$/.test(color.trim()) ? color.trim() : "#FF5500",
-        createdAt: now,
-        updatedAt: now
-      };
-      folders.push(newFolder);
-      const revision = saveVaultFolders(folders);
-      const responseBody = { success: true, folder: newFolder, folders, revision };
-      storeIdempotentResponse("vault:folder", req, 200, responseBody);
-      return res.json(responseBody);
-    } catch (err: any) {
-      return res.status(500).json({ success: false, error: err.message || "Failed to create folder." });
-    }
-  });
+    // DELETE Folder (moves contained items & child folders safely to default/parent)
+    app.delete(`${prefix}/folders/:id`, ...middlewares, (req, res) => {
+      try {
+        const { id } = req.params;
+        const folders = loadFolders();
+        const idx = folders.findIndex((f) => f.id === id);
+        if (idx === -1) return sendVaultError(res, 404, "NOT_FOUND", "Folder not found.");
 
-  app.patch("/api/vault/folders/:id", requireVaultAuth, (req, res) => {
-    try {
-      const { id } = req.params;
-      const { name, color } = req.body || {};
-      const folders = loadVaultFolders();
-      const idx = folders.findIndex((f) => f.id === id);
-      if (idx === -1) {
-        return res.status(404).json({ success: false, error: "Folder not found." });
-      }
+        const target = folders[idx];
+        if (
+          target.name === defaultFolder ||
+          (scope === "main" && target.name === "00 – Private & Confidential")
+        ) {
+          return sendVaultError(res, 400, "PROTECTED_FOLDER", "Core system folders cannot be deleted.");
+        }
 
-      const existing = folders[idx];
-      const nextName = typeof name === "string" && name.trim() ? name.trim() : existing.name;
-      if (
-        nextName.toLowerCase() !== existing.name.toLowerCase() &&
-        folders.some((f) => f.id !== id && f.name.toLowerCase() === nextName.toLowerCase())
-      ) {
-        return res.status(409).json({ success: false, error: "Another folder already uses that name." });
-      }
+        // Reparent any direct child folders so no subfolder is orphaned
+        for (let i = 0; i < folders.length; i++) {
+          if (folders[i].parentId === target.id) {
+            folders[i] = { ...folders[i], parentId: target.parentId ?? null };
+          }
+        }
+        folders.splice(idx, 1);
+        const revision = saveFolders(folders);
 
-      const updatedFolder: VaultFolder = {
-        ...existing,
-        name: nextName,
-        color: typeof color === "string" && /^#[0-9a-fA-F]{3,8}$/.test(color.trim()) ? color.trim() : existing.color,
-        updatedAt: new Date().toISOString()
-      };
-      folders[idx] = updatedFolder;
-      const revision = saveVaultFolders(folders);
-
-      let items: VaultItem[] | undefined;
-      if (nextName !== existing.name) {
-        const allItems = loadVaultItems();
+        const allItems = loadItems();
         let anyMoved = false;
+        const fallbackFolder = target.parentId
+          ? folders.find((f) => f.id === target.parentId)?.name || defaultFolder
+          : defaultFolder;
         const updatedItems = allItems.map((it) => {
-          if (it.folder === existing.name) {
+          if (it.folder === target.name) {
             anyMoved = true;
-            return { ...it, folder: nextName, updatedAt: new Date().toISOString() };
+            return { ...it, folder: fallbackFolder, updatedAt: new Date().toISOString() };
           }
           return it;
         });
-        if (anyMoved) {
-          saveVaultItems(updatedItems, { type: "sync" });
-        }
-        items = updatedItems;
+        if (anyMoved) saveItems(updatedItems, { type: "sync" });
+
+        appendAuditLog(req, "folder_deleted", scope, "warning", `Removed ${auditFolderName(target.name)}; items moved safely.`);
+        return res.json({ success: true, folders, items: updatedItems, revision });
+      } catch {
+        return sendVaultError(res, 500, "FOLDER_DELETE_ERROR", "Could not delete folder.");
       }
+    });
 
-      return res.json({ success: true, folder: updatedFolder, folders, items, revision });
-    } catch (err: any) {
-      return res.status(500).json({ success: false, error: err.message || "Failed to update folder." });
-    }
-  });
+    // GET Download Folder as ZIP archive
+    app.get(`${prefix}/folders/:id/download`, ...middlewares, (req, res) => {
+      try {
+        const { id } = req.params;
+        const folders = loadFolders();
+        const rootFolder = folders.find((f) => f.id === id);
+        if (!rootFolder) return sendVaultError(res, 404, "NOT_FOUND", "Folder not found.");
 
-  app.delete("/api/vault/folders/:id", requireVaultAuth, (req, res) => {
-    try {
-      const { id } = req.params;
-      const folders = loadVaultFolders();
-      const idx = folders.findIndex((f) => f.id === id);
-      if (idx === -1) {
-        return res.status(404).json({ success: false, error: "Folder not found." });
-      }
-      const target = folders[idx];
-      if (target.name === "01 – Windows" || target.name === "00 – Private & Confidential") {
-        return res.status(400).json({ success: false, error: "Core system folders cannot be deleted." });
-      }
+        const folderPathMap = collectDescendantFolderNames(folders, rootFolder);
+        const items = loadItems().filter((it) => !it.deletedAt && it.folder && folderPathMap.has(it.folder));
+        const zipEntries: Array<{ name: string; data: Buffer; modifiedAt?: Date }> = [];
+        let totalSize = 0;
 
-      folders.splice(idx, 1);
-      const revision = saveVaultFolders(folders);
-
-      const allItems = loadVaultItems();
-      let anyMoved = false;
-      const updatedItems = allItems.map((it) => {
-        if (it.folder === target.name) {
-          anyMoved = true;
-          return { ...it, folder: "01 – Windows", updatedAt: new Date().toISOString() };
-        }
-        return it;
-      });
-      if (anyMoved) {
-        saveVaultItems(updatedItems, { type: "sync" });
-      }
-
-      return res.json({ success: true, folders, items: updatedItems, revision });
-    } catch (err: any) {
-      return res.status(500).json({ success: false, error: err.message || "Failed to delete folder." });
-    }
-  });
-
-  // 6. Create / Update Text Document (Strictly Protected + Idempotency & Conflict Guard)
-  app.post("/api/vault/document", requireVaultAuth, async (req, res) => {
-    try {
-      const cachedResp = getIdempotentResponse("vault:doc", req);
-      if (cachedResp) {
-        return res.status(cachedResp.status).json(cachedResp.body);
-      }
-
-      const { id, name, description, category, folder, isProtected, content, links, expectedUpdatedAt, forceOverwrite } =
-        req.body || {};
-
-      if (!name || typeof name !== "string" || !name.trim()) {
-        return res.status(400).json({ success: false, error: "Document name is required." });
-      }
-
-      const items = loadVaultItems();
-      const now = new Date().toISOString();
-
-      const validatedLinks: Array<{ title: string; url: string; status?: "valid" | "invalid" | "warning" }> = [];
-      if (Array.isArray(links)) {
-        for (const link of links) {
-          if (link && typeof link.url === "string" && link.url.trim()) {
-            const check = await validateUrl(link.url);
-            if (check.valid) {
-              validatedLinks.push({
-                title: typeof link.title === "string" && link.title.trim() ? link.title.trim() : link.url.trim(),
-                url: link.url.trim(),
-                status: "valid"
-              });
+        for (const item of items) {
+          const folderPrefix = folderPathMap.get(item.folder || "") || rootFolder.name;
+          let buf: Buffer | null = null;
+          let entryFileName = item.originalFileName || item.name;
+          if (item.fileType === "text" && typeof item.content === "string") {
+            buf = Buffer.from(item.content, "utf-8");
+            if (!/\.[a-z0-9]{1,8}$/i.test(entryFileName)) entryFileName = `${entryFileName}.txt`;
+          } else if (item.storedFileName) {
+            const fp = resolvePath(item.storedFileName);
+            if (fp && fs.existsSync(fp)) {
+              buf = readDecryptedVaultFile(fp, scope).data;
             }
           }
-        }
-      }
-
-      const safeContent = typeof content === "string" ? content : "";
-      const textBytes = Buffer.byteLength(safeContent, "utf-8");
-
-      if (id && typeof id === "string") {
-        const index = items.findIndex((i) => i.id === id);
-        if (index !== -1) {
-          const existing = items[index];
-          if (
-            typeof expectedUpdatedAt === "string" &&
-            expectedUpdatedAt.trim() &&
-            !forceOverwrite &&
-            existing.updatedAt &&
-            existing.updatedAt > expectedUpdatedAt.trim()
-          ) {
-            return res.status(409).json({
-              success: false,
-              code: "SYNC_CONFLICT",
-              serverItem: existing,
-              error: "A newer version of this document was saved from another session."
+          if (buf) {
+            totalSize += buf.length;
+            if (totalSize > 100 * 1024 * 1024) {
+              return sendVaultError(res, 413, "ARCHIVE_TOO_LARGE", "Folder archive exceeds the 100 MB ZIP limit.");
+            }
+            zipEntries.push({
+              name: `${folderPrefix}/${entryFileName}`,
+              data: buf,
+              modifiedAt: new Date(item.updatedAt || item.createdAt || Date.now())
             });
           }
+        }
 
-          const updated: VaultItem = {
-            ...existing,
-            name: name.trim(),
-            description: typeof description === "string" ? description.trim() : existing.description,
-            category: typeof category === "string" && category.trim() ? category.trim() : existing.category || "General",
-            folder: typeof folder === "string" && folder.trim() ? folder.trim() : existing.folder || "01 – Windows",
-            isProtected: typeof isProtected === "boolean" ? isProtected : existing.isProtected,
-            content: safeContent,
-            links: validatedLinks,
-            sizeBytes: textBytes,
-            updatedAt: now
-          };
+        if (zipEntries.length === 0) {
+          return sendVaultError(res, 400, "FOLDER_EMPTY", "This folder contains no downloadable files.");
+        }
 
-          items[index] = updated;
-          // Keep physical uploaded text file synchronized when edited in Vault
-          if (existing.storedFileName) {
-            const safePath = resolveSafeVaultFilePath(existing.storedFileName);
-            if (safePath && fs.existsSync(safePath)) {
-              try {
-                fs.writeFileSync(safePath, safeContent, "utf-8");
-              } catch {
-                // Non-fatal; JSON content remains authoritative
+        const archive = buildZipArchive(zipEntries);
+        const safeZipName = `${rootFolder.name.replace(/["\r\n\\/]+/g, "_")}.zip`;
+        res.setHeader("Content-Type", "application/zip");
+        res.setHeader("Content-Disposition", `attachment; filename="${encodeURIComponent(safeZipName)}"`);
+        res.setHeader("X-Content-Type-Options", "nosniff");
+        appendAuditLog(req, "folder_downloaded", scope, "success", `Exported ${auditFolderName(rootFolder.name)} (${zipEntries.length} items) as ZIP.`);
+        return res.send(archive);
+      } catch {
+        return sendVaultError(res, 500, "ZIP_ERROR", "Could not generate folder ZIP archive.");
+      }
+    });
+
+    // POST Create / Update Text Document (with optimistic conflict protection)
+    app.post(`${prefix}/document`, ...middlewares, async (req, res) => {
+      try {
+        const cached = getIdempotentResponse(`${scope}:doc`, req);
+        if (cached) return res.status(cached.status).json(cached.body);
+
+        const { id, name, description, category, folder, isProtected, content, links, expectedUpdatedAt, forceOverwrite } =
+          parseVaultRequestBody(req);
+
+        if (!name || typeof name !== "string" || !name.trim()) {
+          return sendVaultError(res, 400, "NAME_REQUIRED", "Document title is required.");
+        }
+
+        const items = loadItems();
+        const now = new Date().toISOString();
+
+        const validatedLinks: VaultLink[] = [];
+        if (Array.isArray(links)) {
+          for (const link of links) {
+            if (link && typeof link.url === "string" && link.url.trim()) {
+              const check = await validateUrl(link.url);
+              if (check.valid) {
+                validatedLinks.push({
+                  title: typeof link.title === "string" && link.title.trim() ? link.title.trim() : link.url.trim(),
+                  url: link.url.trim(),
+                  status: "valid"
+                });
               }
             }
           }
-          const revision = saveVaultItems(items, { type: "upsert", item: updated });
-          const responseBody = { success: true, item: updated, revision, message: "Document updated successfully." };
-          storeIdempotentResponse("vault:doc", req, 200, responseBody);
-          return res.json(responseBody);
-        }
-      }
-
-      const newDoc: VaultItem = {
-        id: `vault_text_${Date.now()}_${crypto.randomBytes(3).toString("hex")}`,
-        name: name.trim(),
-        description: typeof description === "string" ? description.trim() : "",
-        category: typeof category === "string" && category.trim() ? category.trim() : "General",
-        folder: typeof folder === "string" && folder.trim() ? folder.trim() : "01 – Windows",
-        isProtected: Boolean(isProtected),
-        fileType: "text",
-        content: safeContent,
-        links: validatedLinks,
-        sizeBytes: textBytes,
-        createdAt: now,
-        updatedAt: now,
-        createdBy: "Murari Panjiyar"
-      };
-
-      items.unshift(newDoc);
-      const revision = saveVaultItems(items, { type: "upsert", item: newDoc });
-      const responseBody = { success: true, item: newDoc, revision, message: "New text document created." };
-      storeIdempotentResponse("vault:doc", req, 200, responseBody);
-      return res.json(responseBody);
-    } catch (err: any) {
-      console.error("[Vault] Save document error:", err);
-      return res.status(500).json({ success: false, error: err.message || "Failed to save document." });
-    }
-  });
-
-  // 6b. Rename or Move Vault Item (Strictly Protected)
-  app.patch("/api/vault/items/:id", requireVaultAuth, (req, res) => {
-    try {
-      const { id } = req.params;
-      const { name, folder, description, isProtected } = req.body || {};
-      const items = loadVaultItems();
-      const index = items.findIndex((i) => i.id === id);
-
-      if (index === -1) {
-        return res.status(404).json({ success: false, error: "Item not found." });
-      }
-
-      const existing = items[index];
-      const updated: VaultItem = {
-        ...existing,
-        name: typeof name === "string" && name.trim() ? name.trim() : existing.name,
-        folder: typeof folder === "string" && folder.trim() ? folder.trim() : existing.folder,
-        description: typeof description === "string" ? description.trim() : existing.description,
-        isProtected: typeof isProtected === "boolean" ? isProtected : existing.isProtected,
-        updatedAt: new Date().toISOString()
-      };
-
-      items[index] = updated;
-      const revision = saveVaultItems(items, { type: "upsert", item: updated });
-      return res.json({ success: true, item: updated, revision, message: "Item updated successfully." });
-    } catch (err: any) {
-      return res.status(500).json({ success: false, error: err.message || "Failed to update item." });
-    }
-  });
-
-  // 7. File Upload Route (Strictly Protected, max 50MB, Idempotent)
-  app.post("/api/vault/upload", requireVaultAuth, async (req, res) => {
-    try {
-      const cachedResp = getIdempotentResponse("vault:upload", req);
-      if (cachedResp) {
-        return res.status(cachedResp.status).json(cachedResp.body);
-      }
-
-      const { name, fileName, description, category, folder, isProtected, mimeType, base64Data } = req.body || {};
-
-      if (!fileName || typeof fileName !== "string" || !base64Data || typeof base64Data !== "string") {
-        return res.status(400).json({ success: false, error: "File name and file content are required." });
-      }
-
-      ensureDirectories();
-
-      let cleanBase64 = base64Data;
-      if (cleanBase64.includes(",")) {
-        cleanBase64 = cleanBase64.split(",")[1];
-      }
-
-      const fileBuffer = Buffer.from(cleanBase64, "base64");
-      const sizeBytes = fileBuffer.length;
-      if (sizeBytes > MAX_UPLOAD_BYTES) {
-        return res.status(413).json({ success: false, error: "File exceeds maximum 50MB limit." });
-      }
-
-      // Sanitize extension strictly to alphanumeric characters
-      const rawExt = path.extname(path.basename(fileName)).toLowerCase().replace(".", "");
-      const ext = /^[a-z0-9]{1,10}$/.test(rawExt) ? rawExt : "bin";
-      const storedFileName = `vault_${Date.now()}_${crypto.randomBytes(6).toString("hex")}.${ext}`;
-      const filePath = resolveSafeVaultFilePath(storedFileName);
-      if (!filePath) {
-        return res.status(400).json({ success: false, error: "Invalid file path." });
-      }
-
-      fs.writeFileSync(filePath, fileBuffer);
-
-      let detectedType: VaultItem["fileType"] = "other";
-      if (isTextUpload(ext, mimeType)) detectedType = "text";
-      else if (ext === "pdf") detectedType = "pdf";
-      else if (["doc", "docx"].includes(ext)) detectedType = "doc";
-      else if (["xls", "xlsx"].includes(ext)) detectedType = "xls";
-      else if (["zip", "rar", "7z", "tar", "gz"].includes(ext)) detectedType = "zip";
-      else if (["jpg", "jpeg"].includes(ext)) detectedType = "jpg";
-      else if (ext === "png") detectedType = "png";
-      else if (ext === "webp") detectedType = "webp";
-
-      const inlineTextContent =
-        detectedType === "text" && sizeBytes <= MAX_INLINE_TEXT_BYTES
-          ? fileBuffer.toString("utf-8")
-          : undefined;
-
-      const now = new Date().toISOString();
-      const safeOriginalName = path.basename(fileName.trim());
-      const newItem: VaultItem = {
-        id: `vault_file_${Date.now()}_${crypto.randomBytes(3).toString("hex")}`,
-        name: typeof name === "string" && name.trim() ? name.trim() : safeOriginalName,
-        description: typeof description === "string" ? description.trim() : "",
-        category: typeof category === "string" && category.trim() ? category.trim() : "General",
-        folder: typeof folder === "string" && folder.trim() ? folder.trim() : "03 – Drivers",
-        isProtected: Boolean(isProtected),
-        fileType: detectedType,
-        originalFileName: safeOriginalName,
-        storedFileName,
-        mimeType: typeof mimeType === "string" && mimeType.trim() ? mimeType.trim() : "application/octet-stream",
-        ...(inlineTextContent !== undefined ? { content: inlineTextContent } : {}),
-        sizeBytes,
-        createdAt: now,
-        updatedAt: now,
-        createdBy: "Murari Panjiyar"
-      };
-
-      const items = loadVaultItems();
-      items.unshift(newItem);
-      const revision = saveVaultItems(items, { type: "upsert", item: newItem });
-
-      const responseBody = {
-        success: true,
-        item: newItem,
-        revision,
-        message: "File successfully uploaded and saved to secure vault."
-      };
-      storeIdempotentResponse("vault:upload", req, 200, responseBody);
-      return res.json(responseBody);
-    } catch (err: any) {
-      console.error("[Vault] File upload error:", err);
-      return res.status(500).json({ success: false, error: err.message || "Failed to upload file." });
-    }
-  });
-
-  // 8. Download Route (Strictly Protected + Path Traversal Guard)
-  app.get("/api/vault/download/:id", requireVaultAuth, (req, res) => {
-    try {
-      const { id } = req.params;
-      const items = loadVaultItems();
-      const item = items.find((i) => i.id === id);
-
-      if (!item) {
-        return res.status(404).json({ success: false, error: "File not found in Vault." });
-      }
-
-      if (item.fileType === "text" && item.content !== undefined) {
-        const safeTitle = item.name.replace(/["\r\n\\/]/g, "_");
-        const downloadName = safeTitle.endsWith(".txt") ? safeTitle : `${safeTitle}.txt`;
-        res.setHeader("Content-Disposition", `attachment; filename="${encodeURIComponent(downloadName)}"`);
-        res.setHeader("Content-Type", "text/plain; charset=utf-8");
-        return res.send(item.content);
-      }
-
-      if (item.storedFileName) {
-        const filePath = resolveSafeVaultFilePath(item.storedFileName);
-        if (!filePath || !fs.existsSync(filePath)) {
-          return res.status(404).json({ success: false, error: "Physical file is missing from secure storage." });
         }
 
-        const safeDownloadName = (item.originalFileName || item.name).replace(/["\r\n\\/]/g, "_");
-        res.setHeader("Content-Disposition", `attachment; filename="${encodeURIComponent(safeDownloadName)}"`);
-        res.setHeader("X-Content-Type-Options", "nosniff");
-        if (item.mimeType) {
-          res.setHeader("Content-Type", item.mimeType);
-        }
-        return res.sendFile(filePath);
-      }
+        const safeContent = typeof content === "string" ? content : "";
+        const contentBuf = Buffer.from(safeContent, "utf-8");
+        const checksum = sha256Hex(contentBuf);
+        const textBytes = contentBuf.length;
 
-      return res.status(400).json({ success: false, error: "File cannot be downloaded." });
-    } catch (err) {
-      console.error("[Vault] Download error:", err);
-      return res.status(500).json({ success: false, error: "Download failed." });
-    }
-  });
+        if (id && typeof id === "string") {
+          const index = items.findIndex((i) => i.id === id);
+          if (index !== -1) {
+            const existing = items[index];
+            if (
+              typeof expectedUpdatedAt === "string" &&
+              expectedUpdatedAt.trim() &&
+              !forceOverwrite &&
+              existing.updatedAt &&
+              existing.updatedAt > expectedUpdatedAt.trim()
+            ) {
+              return sendVaultError(res, 409, "SYNC_CONFLICT", "A newer version was saved from another device.", {
+                serverItem: existing
+              });
+            }
 
-  // 9. Delete Vault Item Route (Strictly Protected + Path Traversal Guard)
-  app.delete("/api/vault/items/:id", requireVaultAuth, (req, res) => {
-    try {
-      const { id } = req.params;
-      const items = loadVaultItems();
-      const index = items.findIndex((i) => i.id === id);
+            const targetFolder =
+              scope === "secret"
+                ? normalizeSecretSubFolder(typeof folder === "string" ? folder : existing.folder)
+                : typeof folder === "string" && folder.trim() ? folder.trim() : existing.folder || defaultFolder;
 
-      if (index === -1) {
-        return res.status(404).json({ success: false, error: "Item not found." });
-      }
-
-      const item = items[index];
-      if (item.storedFileName) {
-        const filePath = resolveSafeVaultFilePath(item.storedFileName);
-        if (filePath && fs.existsSync(filePath)) {
-          try {
-            fs.unlinkSync(filePath);
-          } catch (e) {
-            console.warn(`[Vault] Could not remove physical file ${filePath}:`, e);
+            const updated: VaultItem = {
+              ...existing,
+              name: name.trim(),
+              description: typeof description === "string" ? description.trim() : existing.description,
+              category: scope === "secret"
+                ? "Secret Vault"
+                : typeof category === "string" && category.trim() ? category.trim() : existing.category || "General",
+              folder: targetFolder,
+              isProtected: scope === "secret" ? true : typeof isProtected === "boolean" ? isProtected : existing.isProtected,
+              content: safeContent,
+              links: validatedLinks,
+              sizeBytes: textBytes,
+              checksum,
+              encrypted: true,
+              revision: (existing.revision || 1) + 1,
+              updatedAt: now
+            };
+            items[index] = updated;
+            if (existing.storedFileName) {
+              const safePath = resolvePath(existing.storedFileName);
+              if (safePath) {
+                try { writeEncryptedVaultFile(safePath, contentBuf, scope); } catch { /* JSON remains authoritative */ }
+              }
+            }
+            const revision = saveItems(items, { type: "upsert", item: updated });
+            appendAuditLog(req, "doc_updated", scope, "success", `Updated ${auditName(updated.name)}.`);
+            const body = { success: true, item: updated, revision, message: "Document updated." };
+            storeIdempotentResponse(`${scope}:doc`, req, 200, body);
+            return res.json(body);
           }
         }
+
+        const targetFolder =
+          scope === "secret"
+            ? normalizeSecretSubFolder(typeof folder === "string" ? folder : undefined)
+            : typeof folder === "string" && folder.trim() ? folder.trim() : defaultFolder;
+
+        const newDoc: VaultItem = {
+          id: `${scope === "secret" ? "private_doc" : "vault_text"}_${Date.now()}_${crypto.randomBytes(4).toString("hex")}`,
+          name: name.trim(),
+          description: typeof description === "string" ? description.trim() : "",
+          category: scope === "secret"
+            ? "Secret Vault"
+            : typeof category === "string" && category.trim() ? category.trim() : "General",
+          folder: targetFolder,
+          isProtected: isProtectedDefault || Boolean(isProtected),
+          fileType: "text",
+          content: safeContent,
+          links: validatedLinks,
+          sizeBytes: textBytes,
+          checksum,
+          encrypted: true,
+          revision: 1,
+          deletedAt: null,
+          createdAt: now,
+          updatedAt: now,
+          createdBy: scope === "secret" ? "Secret Vault Owner" : "TechVanta Admin"
+        };
+
+        items.unshift(newDoc);
+        const revision = saveItems(items, { type: "upsert", item: newDoc });
+        appendAuditLog(req, "doc_created", scope, "success", `Created ${auditName(newDoc.name)}.`);
+        const body = { success: true, item: newDoc, revision, message: "Document created." };
+        storeIdempotentResponse(`${scope}:doc`, req, 200, body);
+        return res.json(body);
+      } catch {
+        return sendVaultError(res, 500, "DOC_SAVE_ERROR", "Could not save document. Your draft is safe — please retry.");
       }
+    });
 
-      items.splice(index, 1);
-      const revision = saveVaultItems(items, { type: "delete", id });
+    // PATCH Rename / Move / Update Item Metadata
+    app.patch(`${prefix}/items/:id`, ...middlewares, (req, res) => {
+      try {
+        const { id } = req.params;
+        const { name, folder, description, isProtected } = parseVaultRequestBody(req);
+        const items = loadItems();
+        const index = items.findIndex((i) => i.id === id);
+        if (index === -1) return sendVaultError(res, 404, "NOT_FOUND", "Item not found.");
 
-      return res.json({ success: true, id, revision, message: "Item deleted from Vault." });
-    } catch (err: any) {
-      return res.status(500).json({ success: false, error: err.message });
-    }
+        const existing = items[index];
+        const nextFolder =
+          scope === "secret"
+            ? typeof folder === "string" && folder.trim() ? normalizeSecretSubFolder(folder) : normalizeSecretSubFolder(existing.folder)
+            : typeof folder === "string" && folder.trim() ? folder.trim() : existing.folder;
+
+        const updated: VaultItem = {
+          ...existing,
+          name: typeof name === "string" && name.trim() ? name.trim() : existing.name,
+          description: typeof description === "string" ? description.trim() : existing.description,
+          folder: nextFolder,
+          isProtected: scope === "secret" ? true : typeof isProtected === "boolean" ? isProtected : existing.isProtected,
+          revision: (existing.revision || 1) + 1,
+          updatedAt: new Date().toISOString()
+        };
+        items[index] = updated;
+        const revision = saveItems(items, { type: "upsert", item: updated });
+        appendAuditLog(req, "item_updated", scope, "success", `Updated metadata for ${auditName(updated.name)}.`);
+        return res.json({ success: true, item: updated, revision, message: "Item updated." });
+      } catch {
+        return sendVaultError(res, 500, "ITEM_UPDATE_ERROR", "Could not update item.");
+      }
+    });
+
+    // POST Upload File (AES-256-GCM encrypted at rest, SHA-256 checksum, validation, duplicate handling)
+    app.post(`${prefix}/upload`, ...middlewares, async (req, res) => {
+      try {
+        const cached = getIdempotentResponse(`${scope}:upload`, req);
+        if (cached) return res.status(cached.status).json(cached.body);
+
+        const body = parseVaultRequestBody(req);
+        const { name, fileName, description, category, folder, isProtected, mimeType, base64Data, duplicateMode } = body;
+
+        if (!fileName || typeof fileName !== "string" || !base64Data || typeof base64Data !== "string") {
+          return sendVaultError(res, 400, "INVALID_UPLOAD", "File name and content are required.");
+        }
+
+        const safeOriginalRaw = path.basename(fileName.trim()).replace(/[\x00-\x1f]/g, "");
+        if (!safeOriginalRaw) return sendVaultError(res, 400, "INVALID_FILENAME", "Invalid file name.");
+
+        const rawExt = path.extname(safeOriginalRaw).toLowerCase().replace(".", "");
+        if (BLOCKED_DANGEROUS_EXTENSIONS.has(rawExt)) {
+          return sendVaultError(res, 400, "FILE_TYPE_BLOCKED", `Files with .${rawExt} extension are blocked for security. Compress inside a .zip archive instead.`);
+        }
+        const ext = /^[a-z0-9]{1,10}$/.test(rawExt) ? rawExt : "bin";
+
+        const maxBytes = getMaxUploadBytes();
+        const cleanBase64 = base64Data.includes(",") ? base64Data.split(",")[1] : base64Data;
+        const fileBuffer = Buffer.from(cleanBase64, "base64");
+        if (fileBuffer.length > maxBytes) {
+          return sendVaultError(res, 413, "FILE_TOO_LARGE", `File exceeds the ${loadSettings().maxUploadMb} MB upload limit.`);
+        }
+
+        const targetFolder =
+          scope === "secret"
+            ? normalizeSecretSubFolder(typeof folder === "string" ? folder : undefined)
+            : typeof folder === "string" && folder.trim() ? folder.trim() : defaultFolder;
+
+        const items = loadItems();
+        const resolvedDupMode: "rename" | "replace" | "skip" =
+          duplicateMode === "replace" || duplicateMode === "skip" || duplicateMode === "rename"
+            ? duplicateMode
+            : loadSettings().defaultDuplicateMode;
+
+        const existingMatchIdx = items.findIndex(
+          (it) =>
+            !it.deletedAt &&
+            (it.folder || "") === targetFolder &&
+            (it.originalFileName || it.name).toLowerCase() === safeOriginalRaw.toLowerCase()
+        );
+
+        if (existingMatchIdx !== -1 && resolvedDupMode === "skip") {
+          const existing = items[existingMatchIdx];
+          return res.json({
+            success: true,
+            skipped: true,
+            item: existing,
+            revision: getRevision(),
+            message: `Skipped duplicate file "${safeOriginalRaw}".`
+          });
+        }
+
+        let finalOriginalName = safeOriginalRaw;
+        if (existingMatchIdx !== -1 && resolvedDupMode === "rename") {
+          finalOriginalName = resolveDuplicateFileName(safeOriginalRaw, targetFolder, items);
+        }
+
+        const storedFileName = `${scope === "secret" ? "private" : "vault"}_${Date.now()}_${crypto.randomBytes(6).toString("hex")}.${ext}`;
+        const filePath = resolvePath(storedFileName);
+        if (!filePath) return sendVaultError(res, 400, "INVALID_PATH", "Invalid storage path.");
+
+        const { checksum } = writeEncryptedVaultFile(filePath, fileBuffer, scope);
+        const detectedType = detectFileType(ext, mimeType);
+        const inlineTextContent =
+          detectedType === "text" && fileBuffer.length <= MAX_INLINE_TEXT_BYTES
+            ? fileBuffer.toString("utf-8")
+            : undefined;
+        const now = new Date().toISOString();
+
+        if (existingMatchIdx !== -1 && resolvedDupMode === "replace") {
+          const prev = items[existingMatchIdx];
+          removePhysicalFileSafe(scope, prev.storedFileName);
+          const replaced: VaultItem = {
+            ...prev,
+            name: typeof name === "string" && name.trim() ? name.trim() : finalOriginalName,
+            description: typeof description === "string" && description.trim() ? description.trim() : prev.description,
+            fileType: detectedType,
+            originalFileName: finalOriginalName,
+            storedFileName,
+            mimeType: typeof mimeType === "string" && mimeType.trim() ? mimeType.trim() : "application/octet-stream",
+            ...(inlineTextContent !== undefined ? { content: inlineTextContent } : { content: undefined }),
+            sizeBytes: fileBuffer.length,
+            checksum,
+            encrypted: true,
+            revision: (prev.revision || 1) + 1,
+            updatedAt: now
+          };
+          items[existingMatchIdx] = replaced;
+          const revision = saveItems(items, { type: "upsert", item: replaced });
+          appendAuditLog(req, "file_replaced", scope, "success", `Replaced ${auditName(replaced.name)} (AES-256 encrypted).`);
+          const respBody = { success: true, replaced: true, item: replaced, revision, message: "File replaced and encrypted." };
+          storeIdempotentResponse(`${scope}:upload`, req, 200, respBody);
+          return res.json(respBody);
+        }
+
+        const newItem: VaultItem = {
+          id: `${scope === "secret" ? "private_file" : "vault_file"}_${Date.now()}_${crypto.randomBytes(4).toString("hex")}`,
+          name: typeof name === "string" && name.trim()
+            ? (existingMatchIdx !== -1 && resolvedDupMode === "rename" ? finalOriginalName : name.trim())
+            : finalOriginalName,
+          description: typeof description === "string" ? description.trim() : "",
+          category: scope === "secret"
+            ? "Secret Vault"
+            : typeof category === "string" && category.trim() ? category.trim() : "General",
+          folder: targetFolder,
+          isProtected: isProtectedDefault || Boolean(isProtected),
+          fileType: detectedType,
+          originalFileName: finalOriginalName,
+          storedFileName,
+          mimeType: typeof mimeType === "string" && mimeType.trim() ? mimeType.trim() : "application/octet-stream",
+          ...(inlineTextContent !== undefined ? { content: inlineTextContent } : {}),
+          sizeBytes: fileBuffer.length,
+          checksum,
+          encrypted: true,
+          revision: 1,
+          deletedAt: null,
+          createdAt: now,
+          updatedAt: now,
+          createdBy: scope === "secret" ? "Secret Vault Owner" : "TechVanta Admin"
+        };
+
+        items.unshift(newItem);
+        const revision = saveItems(items, { type: "upsert", item: newItem });
+        appendAuditLog(req, "file_uploaded", scope, "success", `Uploaded ${auditName(newItem.name)} (encrypted at rest).`);
+        const respBody = { success: true, item: newItem, revision, message: "File encrypted and uploaded." };
+        storeIdempotentResponse(`${scope}:upload`, req, 200, respBody);
+        return res.json(respBody);
+      } catch {
+        return sendVaultError(res, 500, "UPLOAD_ERROR", "Could not upload file. Please retry.");
+      }
+    });
+
+    // POST Short-Lived Signed Download Ticket
+    app.post(`${prefix}/download-ticket/:id`, ...middlewares, (req, res) => {
+      const { id } = req.params;
+      const items = loadItems();
+      if (!items.some((i) => i.id === id)) return sendVaultError(res, 404, "NOT_FOUND", "File not found.");
+      const vaultJti = (req as any).vaultSession.jti as string;
+      const secretJti = (req as any).secretVaultJti as string | undefined;
+      const ticket = issueDownloadTicket(scope, id, vaultJti, secretJti);
+      return res.json({
+        success: true,
+        ticket,
+        expiresIn: Math.round(DOWNLOAD_TICKET_TTL_MS / 1000),
+        url: `${prefix}/download/${encodeURIComponent(id)}?ticket=${encodeURIComponent(ticket)}`
+      });
+    });
+
+    // GET Download Item (Accepts either Bearer Auth OR short-lived single-item ticket)
+    app.get(`${prefix}/download/:id`, (req, res) => {
+      try {
+        res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate, private");
+        res.setHeader("X-Content-Type-Options", "nosniff");
+        const { id } = req.params;
+        const ticketParam = typeof req.query.ticket === "string" ? req.query.ticket.trim() : "";
+        let authorized = false;
+
+        if (ticketParam) {
+          const payload = verifySignedTokenPayload(ticketParam, scope === "secret" ? "pd" : "vd");
+          const now = Date.now();
+          if (
+            payload &&
+            payload.itemId === id &&
+            now < payload.exp &&
+            payload.vJti &&
+            !isJtiRevoked(payload.vJti, now) &&
+            (scope !== "secret" || (payload.pJti && !isJtiRevoked(payload.pJti, now)))
+          ) {
+            authorized = true;
+          }
+        } else {
+          const vSess = verifyVaultSession(req);
+          if (vSess.isAuthorized && vSess.jti) {
+            if (scope === "secret") {
+              const sTok = extractSecretTokenHeader(req);
+              const sVer = verifySecretTokenString(sTok, vSess.jti, Date.now(), req);
+              authorized = Boolean(sVer.valid);
+            } else {
+              authorized = true;
+            }
+          }
+        }
+
+        if (!authorized) {
+          return sendVaultError(res, 401, scope === "secret" ? "SECRET_VAULT_LOCKED" : "VAULT_AUTH_REQUIRED", "Download authorization required.");
+        }
+
+        const items = loadItems();
+        const item = items.find((i) => i.id === id);
+        if (!item) return sendVaultError(res, 404, "NOT_FOUND", "File not found.");
+
+        const inlineMode = req.query.inline === "1";
+        const disp = inlineMode ? "inline" : "attachment";
+
+        if (item.fileType === "text" && item.content !== undefined) {
+          const buf = Buffer.from(item.content, "utf-8");
+          const computedHash = sha256Hex(buf);
+          const safeTitle = item.name.replace(/["\r\n\\/]/g, "_");
+          const downloadName = safeTitle.endsWith(".txt") || /\.[a-z0-9]{1,6}$/i.test(safeTitle) ? safeTitle : `${safeTitle}.txt`;
+          res.setHeader("Content-Disposition", `${disp}; filename="${encodeURIComponent(downloadName)}"`);
+          res.setHeader("Content-Type", "text/plain; charset=utf-8");
+          res.setHeader("X-Vault-Checksum", computedHash);
+          appendAuditLog(req, "file_downloaded", scope, "success", `Downloaded ${auditName(item.name)}.`);
+          return res.send(buf);
+        }
+
+        if (item.storedFileName) {
+          const filePath = resolvePath(item.storedFileName);
+          if (!filePath || !fs.existsSync(filePath)) {
+            return sendVaultError(res, 404, "FILE_MISSING", "Encrypted storage file could not be located.");
+          }
+          const { data, checksum } = readDecryptedVaultFile(filePath, scope);
+          if (item.checksum && item.checksum !== checksum) {
+            appendAuditLog(req, "integrity_mismatch", scope, "failure", `Checksum mismatch detected for ${auditName(item.name)}.`);
+            return sendVaultError(res, 500, "INTEGRITY_ERROR", "File integrity check failed. Refusing to serve corrupted data.");
+          }
+          const safeDownloadName = (item.originalFileName || item.name).replace(/["\r\n\\/]/g, "_");
+          res.setHeader("Content-Disposition", `${disp}; filename="${encodeURIComponent(safeDownloadName)}"`);
+          res.setHeader("Content-Type", item.mimeType || "application/octet-stream");
+          res.setHeader("X-Vault-Checksum", checksum);
+          appendAuditLog(req, "file_downloaded", scope, "success", `Downloaded ${auditName(item.name)}.`);
+          return res.send(data);
+        }
+
+        return sendVaultError(res, 400, "NOT_DOWNLOADABLE", "This item has no downloadable payload.");
+      } catch {
+        return sendVaultError(res, 500, "DOWNLOAD_ERROR", "Could not decrypt or download file.");
+      }
+    });
+
+    // DELETE Item -> Moves to Trash by default; ?permanent=true permanently deletes
+    app.delete(`${prefix}/items/:id`, ...middlewares, (req, res) => {
+      try {
+        const { id } = req.params;
+        const permanent = req.query.permanent === "true" || req.query.permanent === "1";
+        const items = loadItems();
+        const index = items.findIndex((i) => i.id === id);
+        if (index === -1) return sendVaultError(res, 404, "NOT_FOUND", "Item not found.");
+
+        const item = items[index];
+        if (permanent || item.deletedAt) {
+          removePhysicalFileSafe(scope, item.storedFileName);
+          items.splice(index, 1);
+          const revision = saveItems(items, { type: "delete", id });
+          appendAuditLog(req, "item_deleted_permanent", scope, "warning", `Permanently deleted ${auditName(item.name)}.`);
+          return res.json({ success: true, id, permanent: true, revision, message: "Item permanently deleted." });
+        }
+
+        const now = new Date().toISOString();
+        const trashed: VaultItem = {
+          ...item,
+          deletedAt: now,
+          originalFolder: item.folder || defaultFolder,
+          trashedBy: scope === "secret" ? "Secret Vault Owner" : "TechVanta Admin",
+          updatedAt: now
+        };
+        items[index] = trashed;
+        const revision = saveItems(items, { type: "upsert", item: trashed });
+        appendAuditLog(req, "item_trashed", scope, "success", `Moved ${auditName(item.name)} to Trash.`);
+        return res.json({ success: true, id, item: trashed, permanent: false, revision, message: "Moved to Trash." });
+      } catch {
+        return sendVaultError(res, 500, "DELETE_ERROR", "Could not delete item.");
+      }
+    });
+
+    // POST Restore Item from Trash
+    app.post(`${prefix}/items/:id/restore`, ...middlewares, (req, res) => {
+      try {
+        const { id } = req.params;
+        const items = loadItems();
+        const index = items.findIndex((i) => i.id === id);
+        if (index === -1) return sendVaultError(res, 404, "NOT_FOUND", "Item not found.");
+
+        const existing = items[index];
+        const folders = loadFolders();
+        const targetFolder =
+          existing.originalFolder && folders.some((f) => f.name === existing.originalFolder)
+            ? existing.originalFolder
+            : defaultFolder;
+
+        const restored: VaultItem = {
+          ...existing,
+          folder: targetFolder,
+          deletedAt: null,
+          originalFolder: undefined,
+          trashedBy: undefined,
+          updatedAt: new Date().toISOString()
+        };
+        items[index] = restored;
+        const revision = saveItems(items, { type: "upsert", item: restored });
+        appendAuditLog(req, "item_restored", scope, "success", `Restored ${auditName(restored.name)} from Trash.`);
+        return res.json({ success: true, item: restored, revision, message: `Restored to ${targetFolder}.` });
+      } catch {
+        return sendVaultError(res, 500, "RESTORE_ERROR", "Could not restore item.");
+      }
+    });
+
+    // POST Empty Trash
+    app.post(`${prefix}/trash/empty`, ...middlewares, (req, res) => {
+      try {
+        const items = loadItems();
+        const remaining: VaultItem[] = [];
+        let removedCount = 0;
+        for (const item of items) {
+          if (item.deletedAt) {
+            removePhysicalFileSafe(scope, item.storedFileName);
+            removedCount += 1;
+          } else {
+            remaining.push(item);
+          }
+        }
+        const revision = saveItems(remaining, { type: "sync" });
+        if (removedCount > 0) {
+          appendAuditLog(req, "trash_emptied", scope, "warning", `Emptied Trash (${removedCount} item${removedCount === 1 ? "" : "s"} purged).`);
+        }
+        return res.json({
+          success: true,
+          removedCount,
+          items: remaining,
+          revision,
+          message: removedCount > 0 ? `Deleted ${removedCount} item${removedCount === 1 ? "" : "s"} permanently.` : "Trash is already empty."
+        });
+      } catch {
+        return sendVaultError(res, 500, "TRASH_EMPTY_ERROR", "Could not empty Trash.");
+      }
+    });
+  }
+
+  // Register Main Vault CRUD
+  registerVaultCrudRoutes({
+    prefix: "/api/vault",
+    scope: "main",
+    middlewares: [requireVaultAuth],
+    defaultFolder: DEFAULT_MAIN_FOLDER,
+    loadItems: loadVaultItems,
+    saveItems: saveVaultItems,
+    loadFolders: loadVaultFolders,
+    saveFolders: saveVaultFolders,
+    getRevision: () => vaultRevision,
+    resolveSafePath: resolveSafeMainFilePath,
+    isProtectedDefault: false
   });
 
-  // 10. Validate Link URL Route (Strictly Protected + SSRF Guard)
-  app.post("/api/vault/validate-url", requireVaultAuth, async (req, res) => {
+  // -----------------------------------------------------------------------
+  // UTILITIES, STATS, ADMIN DASHBOARD & SETTINGS
+  // -----------------------------------------------------------------------
+
+  app.post("/api/vault/verify-file-passcode", requireVaultAuth, async (req, res) => {
     try {
-      const { url } = req.body || {};
-      const result = await validateUrl(url);
-      return res.json({ success: true, ...result });
-    } catch (err: any) {
-      return res.status(500).json({ success: false, error: err.message });
+      const { password } = parseVaultRequestBody(req);
+      if (!password || typeof password !== "string") {
+        return sendVaultError(res, 400, "PASSWORD_REQUIRED", "Password is required.");
+      }
+      if (!(await verifyMainVaultPasswordAsync(password)) && !(await verifySecretVaultPasswordAsync(password))) {
+        return sendVaultError(res, 401, "INVALID_VAULT_PASSWORD", INVALID_PASSWORD_MESSAGE, { authorized: false });
+      }
+      return res.json({ success: true, authorized: true, message: "Protected document unlocked." });
+    } catch {
+      return sendVaultError(res, 500, "VERIFY_ERROR", "Verification failed.");
     }
   });
 
-  // 11. Vault Stats Route (Strictly Protected)
+  app.post("/api/vault/validate-url", requireVaultAuth, async (req, res) => {
+    const { url } = parseVaultRequestBody(req);
+    const result = await validateUrl(url);
+    return res.json({ success: true, ...result });
+  });
+
   app.get("/api/vault/stats", requireVaultAuth, (_req, res) => {
     try {
-      const items = loadVaultItems();
+      const items = loadVaultItems().filter((i) => !i.deletedAt);
       let totalBytes = 0;
       const categoryCounts: Record<string, number> = {};
       const fileTypeCounts: Record<string, number> = {};
-
       for (const item of items) {
         totalBytes += item.sizeBytes || 0;
         categoryCounts[item.category] = (categoryCounts[item.category] || 0) + 1;
         fileTypeCounts[item.fileType] = (fileTypeCounts[item.fileType] || 0) + 1;
       }
-
       return res.json({
         success: true,
         stats: {
           totalItems: items.length,
           totalBytes,
-          totalBytesFormatted: `${(totalBytes / 1024).toFixed(1)} KB`,
+          totalBytesFormatted: totalBytes >= 1024 * 1024
+            ? `${(totalBytes / (1024 * 1024)).toFixed(2)} MB`
+            : `${(totalBytes / 1024).toFixed(1)} KB`,
           categoryCounts,
           fileTypeCounts,
           activeTokensCount: activeTokens.size,
           lastUpdated: items.length > 0 ? items[0].updatedAt : new Date().toISOString()
         }
       });
-    } catch (err: any) {
-      return res.status(500).json({ success: false, error: err.message });
+    } catch {
+      return sendVaultError(res, 500, "STATS_ERROR", "Could not load statistics.");
     }
   });
 
-  // 12. Vault Recovery Info Route (Strictly Protected)
-  app.get("/api/vault/recovery-info", requireVaultAuth, (_req, res) => {
-    return res.json({
-      success: true,
-      recoveryEmail: "Mpanjiyar100@gmail.com",
-      maskedEmail: "Mp***@gmail.com"
-    });
-  });
-
-  // 13. Update Recovery Email Route (Strictly Protected)
-  app.post("/api/vault/recovery-email", requireVaultAuth, (req, res) => {
-    const { newEmail } = req.body || {};
-    if (!newEmail || typeof newEmail !== "string" || !newEmail.includes("@")) {
-      return res.status(400).json({ success: false, error: "Valid email is required." });
-    }
-    return res.json({
-      success: true,
-      message: `Recovery email updated to ${newEmail.trim()}`
-    });
-  });
-
-  // =========================================================================
-  // PRIVATE FOLDER ROUTES (Dual-Layer Isolated Auth, Storage & Real-Time SSE)
-  // =========================================================================
-
-  // PF-0. One-Time First-Run Private Folder Password Claim (Requires Active Vault Session & Uninitialized Private Auth)
-  app.post("/api/vault/private-folder/setup-password", requireVaultAuth, (req, res) => {
-    res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate, private");
+  // Comprehensive Admin Dashboard Overview (ZERO Secret Vault item names or metadata leaked!)
+  app.get("/api/vault/admin/overview", requireVaultAuth, (req, res) => {
     try {
-      if (isPrivateFolderAuthInitialized()) {
-        return res.status(409).json({
-          success: false,
-          error: "Private Folder password is already configured."
-        });
+      const currentVaultJti = (req as any).vaultSession.jti as string;
+      const mainItems = loadVaultItems();
+      const activeMainItems = mainItems.filter((i) => !i.deletedAt);
+      const trashedMainItems = mainItems.filter((i) => Boolean(i.deletedAt));
+      const mainFolders = loadVaultFolders(mainItems);
+
+      // Secret Vault aggregate counts ONLY — never expose names, descriptions, or filenames
+      const secretItems = loadSecretItems();
+      const activeSecretCount = secretItems.filter((i) => !i.deletedAt).length;
+      const trashedSecretCount = secretItems.filter((i) => Boolean(i.deletedAt)).length;
+      const secretFolders = loadSecretFolders(secretItems);
+      const secretBytes = secretItems.reduce((sum, it) => sum + (it.sizeBytes || 0), 0);
+
+      const mainBytes = activeMainItems.reduce((sum, it) => sum + (it.sizeBytes || 0), 0);
+      const trashBytes = trashedMainItems.reduce((sum, it) => sum + (it.sizeBytes || 0), 0);
+      const diskBytes = computePhysicalStorageBytes(FILES_DIR) + computePhysicalStorageBytes(SECRET_FILES_DIR);
+
+      const typeCounts: Record<string, number> = {};
+      for (const it of activeMainItems) {
+        typeCounts[it.fileType] = (typeCounts[it.fileType] || 0) + 1;
       }
 
-      const parsedBody = parseVaultRequestBody(req);
-      const rawPassword = typeof parsedBody?.password === "string" ? parsedBody.password : "";
-      const normalized = normalizePasswordInput(rawPassword);
-      if (normalized.length < 8) {
-        return res.status(400).json({
-          success: false,
-          error: "Private Folder password must be at least 8 characters long."
-        });
-      }
-
-      const { salt, hash } = hashPassword(normalized);
-      const authData: VaultAuthData = {
-        salt,
-        hash,
-        algorithm: "scrypt",
-        params: SCRYPT_PARAMS,
-        lastUpdated: new Date().toISOString(),
-        userUpdated: true
-      };
-      savePrivateAuthData(authData);
-
-      const vaultJti = (req as any).vaultSession.jti as string;
       const now = Date.now();
-      const { privateToken, jti: privateJti, expiresAt } = issuePrivateSessionToken(vaultJti, now);
-      const streamTicket = issuePrivateStreamTicket(vaultJti, privateJti, now);
+      const sessions: Array<{
+        jti: string;
+        scope: "main" | "secret";
+        device: string;
+        ipMasked: string;
+        createdAt: number;
+        lastActiveAt: number;
+        expiresInSec: number;
+        isCurrent: boolean;
+      }> = [];
 
-      const items = loadPrivateFolderItems();
-      const folders = loadPrivateFolderFolders(items);
+      for (const [jti, s] of activeTokens.entries()) {
+        if (now < s.expiresAt && !isJtiRevoked(jti, now)) {
+          sessions.push({
+            jti,
+            scope: "main",
+            device: s.device,
+            ipMasked: s.ipMasked,
+            createdAt: s.createdAt,
+            lastActiveAt: s.lastActiveAt,
+            expiresInSec: Math.max(0, Math.round((s.expiresAt - now) / 1000)),
+            isCurrent: jti === currentVaultJti
+          });
+        }
+      }
+      for (const [jti, s] of activeSecretTokens.entries()) {
+        if (now < s.expiresAt && !isJtiRevoked(jti, now)) {
+          sessions.push({
+            jti,
+            scope: "secret",
+            device: s.device,
+            ipMasked: s.ipMasked,
+            createdAt: s.createdAt,
+            lastActiveAt: s.lastActiveAt,
+            expiresInSec: Math.max(0, Math.round((s.expiresAt - now) / 1000)),
+            isCurrent: s.vaultJti === currentVaultJti
+          });
+        }
+      }
+      sessions.sort((a, b) => b.lastActiveAt - a.lastActiveAt);
+
+      const logs = loadAuditLogs();
+      const failedAuthCount = logs.filter((e) => e.event.includes("auth_failed") || e.event.includes("reset_failed")).length;
+      const settings = loadSettings();
+      const keyStatus = getMasterKeyStatus();
 
       return res.json({
         success: true,
-        privateToken,
-        streamTicket,
-        expiresAt,
-        expiresIn: Math.round(TOKEN_TTL_MS / 1000),
-        serverTime: now,
-        items,
-        folders,
-        revision: privateRevision,
-        message: "Private Folder password configured and unlocked securely."
+        overview: {
+          storage: {
+            mainBytes,
+            trashBytes,
+            secretBytes,
+            diskBytes,
+            totalLogicalBytes: mainBytes + trashBytes + secretBytes
+          },
+          main: {
+            initialized: isMainVaultInitialized(),
+            activeFiles: activeMainItems.length,
+            trashedFiles: trashedMainItems.length,
+            folders: mainFolders.length,
+            typeCounts,
+            lastUpdated: activeMainItems[0]?.updatedAt || null
+          },
+          secret: {
+            initialized: isSecretVaultInitialized(),
+            activeFiles: activeSecretCount,
+            trashedFiles: trashedSecretCount,
+            folders: secretFolders.length,
+            activeSessions: activeSecretTokens.size
+          },
+          security: {
+            encryptionActive: keyStatus.active,
+            encryptionAlgorithm: "AES-256-GCM",
+            passwordHashAlgorithm: "scrypt",
+            keySource: keyStatus.source === "env" ? "Environment Variable" : keyStatus.source === "keyfile" ? "Server Keyfile" : "Session Key",
+            failedAuthCount,
+            activeLockouts:
+              Array.from(authRateLimitMap.values()).filter((r) => r.lockedUntil > now).length +
+              Array.from(secretAuthRateLimitMap.values()).filter((r) => r.lockedUntil > now).length
+          },
+          sessions,
+          auditLogs: logs.slice(0, 60),
+          recentActivity: activeMainItems.slice(0, 8).map((it) => ({
+            id: it.id,
+            name: it.name,
+            folder: it.folder || DEFAULT_MAIN_FOLDER,
+            fileType: it.fileType,
+            sizeBytes: it.sizeBytes,
+            updatedAt: it.updatedAt
+          })),
+          settings: {
+            ...settings,
+            maskedRecoveryEmail: maskEmail(settings.recoveryEmail)
+          }
+        }
       });
-    } catch (err) {
-      console.error("[Vault Private Folder] Setup password error:", err);
-      return res.status(500).json({ success: false, error: "Failed to configure Private Folder password." });
+    } catch {
+      return sendVaultError(res, 500, "OVERVIEW_ERROR", "Could not load Vault dashboard overview.");
     }
   });
 
-  // PF-1. Authenticate Private Folder (Requires Active Vault Session + Independent Private Folder Password)
+  app.post("/api/vault/admin/sessions/:jti/revoke", requireVaultAuth, (req, res) => {
+    const targetJti = req.params.jti;
+    if (!targetJti || targetJti.length < 8) {
+      return sendVaultError(res, 400, "INVALID_SESSION", "Invalid session identifier.");
+    }
+    if (activeTokens.has(targetJti)) {
+      activeTokens.delete(targetJti);
+      revokeJti(targetJti);
+      revokeSecretTokensForVaultSession(targetJti, "Session revoked by administrator.");
+      closeAllStreamsForVaultJti(targetJti, "Session revoked by administrator.");
+      appendAuditLog(req, "session_revoked", "main", "warning", "Active Main Vault session revoked.");
+      return res.json({ success: true, message: "Session revoked." });
+    }
+    if (activeSecretTokens.has(targetJti)) {
+      activeSecretTokens.delete(targetJti);
+      revokeJti(targetJti);
+      closeSecretStreamsForJti(targetJti, "Secret Vault session revoked by administrator.");
+      appendAuditLog(req, "session_revoked", "secret", "warning", "Active Secret Vault session revoked.");
+      return res.json({ success: true, message: "Secret Vault session revoked." });
+    }
+    return sendVaultError(res, 404, "SESSION_NOT_FOUND", "Session was already closed or expired.");
+  });
+
+  app.post("/api/vault/admin/settings", requireVaultAuth, (req, res) => {
+    try {
+      const body = parseVaultRequestBody(req);
+      const current = loadSettings();
+      const next: VaultSettings = {
+        ...current,
+        mainTimeoutMinutes:
+          typeof body.mainTimeoutMinutes === "number"
+            ? Math.max(1, Math.min(60, Math.round(body.mainTimeoutMinutes)))
+            : current.mainTimeoutMinutes,
+        secretTimeoutMinutes:
+          typeof body.secretTimeoutMinutes === "number"
+            ? Math.max(1, Math.min(60, Math.round(body.secretTimeoutMinutes)))
+            : current.secretTimeoutMinutes,
+        maxUploadMb:
+          typeof body.maxUploadMb === "number"
+            ? Math.max(5, Math.min(50, Math.round(body.maxUploadMb)))
+            : current.maxUploadMb,
+        defaultDuplicateMode:
+          body.defaultDuplicateMode === "rename" || body.defaultDuplicateMode === "replace" || body.defaultDuplicateMode === "skip"
+            ? body.defaultDuplicateMode
+            : current.defaultDuplicateMode,
+        recoveryEmail:
+          typeof body.recoveryEmail === "string" && body.recoveryEmail.includes("@")
+            ? body.recoveryEmail.trim()
+            : current.recoveryEmail,
+        updatedAt: new Date().toISOString()
+      };
+      const saved = saveSettings(next);
+      appendAuditLog(req, "settings_updated", "system", "success", `Updated Vault policy (auto-lock ${saved.mainTimeoutMinutes}m/${saved.secretTimeoutMinutes}m, max ${saved.maxUploadMb} MB).`);
+      return res.json({ success: true, settings: saved, message: "Vault settings saved." });
+    } catch {
+      return sendVaultError(res, 500, "SETTINGS_ERROR", "Could not save Vault settings.");
+    }
+  });
+
+  app.get("/api/vault/recovery-info", requireVaultAuth, (_req, res) => {
+    const settings = loadSettings();
+    return res.json({
+      success: true,
+      recoveryEmail: settings.recoveryEmail,
+      maskedEmail: maskEmail(settings.recoveryEmail)
+    });
+  });
+
+  app.post("/api/vault/recovery-email", requireVaultAuth, (req, res) => {
+    const { newEmail } = parseVaultRequestBody(req);
+    if (!newEmail || typeof newEmail !== "string" || !newEmail.includes("@") || !newEmail.includes(".")) {
+      return sendVaultError(res, 400, "INVALID_EMAIL", "Enter a valid recovery email address.");
+    }
+    const saved = saveSettings({ ...loadSettings(), recoveryEmail: newEmail.trim() });
+    appendAuditLog(req, "recovery_email_updated", "system", "success", "Updated recovery email address.");
+    return res.json({
+      success: true,
+      recoveryEmail: saved.recoveryEmail,
+      maskedEmail: maskEmail(saved.recoveryEmail),
+      message: "Recovery email updated."
+    });
+  });
+
+  // =========================================================================
+  // SECRET VAULT ROUTES (Completely Isolated Second Security Layer)
+  // =========================================================================
+
+  app.post("/api/vault/private-folder/setup-password", requireVaultAuth, async (req, res) => {
+    res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate, private");
+    try {
+      if (isSecretVaultInitialized()) {
+        return sendVaultError(res, 409, "ALREADY_INITIALIZED", "Secret Vault password is already configured.");
+      }
+      const normalized = normalizePasswordInput(String(parseVaultRequestBody(req)?.password || ""));
+      if (normalized.length < 8) {
+        return sendVaultError(res, 400, "WEAK_PASSWORD", "Secret Vault password must be at least 8 characters long.");
+      }
+      if (await verifyMainVaultPasswordAsync(normalized)) {
+        return sendVaultError(res, 400, "PASSWORD_REUSE_BLOCKED", "Secret Vault password must be different from the Main Vault password.");
+      }
+
+      saveSecretAuthData({
+        ...hashPasswordScrypt(normalized),
+        lastUpdated: new Date().toISOString(),
+        userUpdated: true
+      });
+      const vaultJti = (req as any).vaultSession.jti as string;
+      const now = Date.now();
+      const issued = issueSecretSessionToken(req, vaultJti, now);
+      const streamTicket = issueSecretStreamTicket(vaultJti, issued.jti, now);
+      const items = loadSecretItems();
+      const folders = loadSecretFolders(items);
+      appendAuditLog(req, "vault_initialized", "secret", "success", "Secret Vault password configured.");
+
+      return res.json({
+        success: true,
+        privateToken: issued.privateToken,
+        streamTicket,
+        expiresAt: issued.expiresAt,
+        expiresIn: issued.expiresIn,
+        serverTime: now,
+        items,
+        folders,
+        revision: secretRevision,
+        message: "Secret Vault initialized and unlocked."
+      });
+    } catch {
+      return sendVaultError(res, 500, "SETUP_ERROR", "Could not configure Secret Vault password.");
+    }
+  });
+
   app.post("/api/vault/private-folder/auth", requireVaultAuth, async (req, res) => {
     res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate, private");
     try {
-      if (!isPrivateFolderAuthInitialized()) {
-        return res.status(428).json({
-          success: false,
-          code: "PRIVATE_FOLDER_UNINITIALIZED",
-          error: "Private Folder password has not been configured yet."
-        });
+      if (!isSecretVaultInitialized()) {
+        return sendVaultError(res, 428, "PRIVATE_FOLDER_UNINITIALIZED", "Secret Vault password has not been configured yet.");
       }
 
       const vaultJti = (req as any).vaultSession.jti as string;
-      const rateKey = getAuthRateLimitKey(req, `private:${vaultJti.slice(0, 12)}`);
       const now = Date.now();
-      const existingRecord = privateAuthRateLimitMap.get(rateKey);
-      const rateRecord =
-        existingRecord && now - existingRecord.lastAttemptAt < RATE_WINDOW_RESET_MS
-          ? existingRecord
-          : undefined;
-
-      const parsedBody = parseVaultRequestBody(req);
-      const rawPassword = typeof parsedBody?.password === "string" ? parsedBody.password : "";
-      const normalized = normalizePasswordInput(rawPassword);
-      if (!normalized && !rawPassword) {
-        return res.status(400).json({ success: false, code: "PASSWORD_REQUIRED", error: "Please enter the Private Folder password." });
+      const rateKey = getAuthRateLimitKey(req, `secret:${vaultJti.slice(0, 12)}`);
+      const lockCheck = checkRateLimitLock(secretAuthRateLimitMap, rateKey, now);
+      if (lockCheck.locked) {
+        return sendVaultError(
+          res,
+          429,
+          "TOO_MANY_ATTEMPTS",
+          `Too many failed attempts. Secret Vault paused for ${lockCheck.retryAfterSec}s.`,
+          { retryAfterSec: lockCheck.retryAfterSec }
+        );
       }
 
-      const isValid = await verifyPrivateFolderPasscodeAsync(rawPassword);
+      const rawPassword = typeof parseVaultRequestBody(req)?.password === "string" ? parseVaultRequestBody(req).password : "";
+      if (!normalizePasswordInput(rawPassword) && !rawPassword) {
+        return sendVaultError(res, 400, "PASSWORD_REQUIRED", "Enter your Secret Vault password.");
+      }
+
+      const isValid = await verifySecretVaultPasswordAsync(rawPassword);
       if (!isValid) {
-        const storedPrivMeta = loadStoredPrivateFolderAuthData();
-        console.warn("[Vault Private Folder] Auth rejected", {
-          hasStoredAuth: Boolean(storedPrivMeta),
-          hasPrevHashes: Boolean(storedPrivMeta?.previousHashes?.length),
-          hasEnvSecret: getConfiguredEnvPrivatePasswords().length > 0,
-          contentType: String(req.headers["content-type"] || "none").slice(0, 48)
-        });
-        const currentAttempts = (rateRecord ? rateRecord.attempts : 0) + 1;
-        privateAuthRateLimitMap.set(rateKey, { attempts: currentAttempts, lastAttemptAt: now });
-
-        // Silent progressive pacing without exposing lockout countdowns or attempt counts
-        const silentDelayMs = computeSilentAuthDelayMs(currentAttempts);
-        if (silentDelayMs > 0) {
-          await new Promise((resolve) => setTimeout(resolve, silentDelayMs));
+        const fail = recordFailedAuthAttempt(secretAuthRateLimitMap, rateKey, now);
+        appendAuditLog(
+          req,
+          "auth_failed",
+          "secret",
+          fail.locked ? "warning" : "failure",
+          fail.locked
+            ? `Repeated failed Secret Vault attempts; temporarily paused for ${fail.retryAfterSec}s.`
+            : "Failed Secret Vault unlock attempt."
+        );
+        if (fail.delayMs > 0) await new Promise((r) => setTimeout(r, fail.delayMs));
+        if (fail.locked) {
+          return sendVaultError(
+            res,
+            429,
+            "TOO_MANY_ATTEMPTS",
+            `Too many failed attempts. Access paused for ${fail.retryAfterSec}s.`,
+            { retryAfterSec: fail.retryAfterSec }
+          );
         }
-
-        // Always return clean 401 JSON with exact message and distinct code so Main Vault stays unlocked
-        return res.status(401).json({
-          success: false,
-          code: "INVALID_PRIVATE_PASSWORD",
-          error: INVALID_PASSWORD_MESSAGE
-        });
+        return sendVaultError(res, 401, "INVALID_PRIVATE_PASSWORD", INVALID_PASSWORD_MESSAGE);
       }
 
-      privateAuthRateLimitMap.delete(rateKey);
-
-      // Clean expired private tokens
-      for (const [privJti, sess] of activePrivateTokens.entries()) {
-        if (now >= sess.expiresAt || !activeTokens.has(sess.vaultJti)) {
-          activePrivateTokens.delete(privJti);
-          closePrivateStreamsForJti(privJti, "Private session expired");
+      secretAuthRateLimitMap.delete(rateKey);
+      for (const [sJti, sess] of activeSecretTokens.entries()) {
+        if (now >= sess.expiresAt || !sess.vaultJti || !activeTokens.has(sess.vaultJti)) {
+          activeSecretTokens.delete(sJti);
+          closeSecretStreamsForJti(sJti, "Secret Vault session expired.");
         }
       }
 
-      const { privateToken, jti: privateJti, expiresAt } = issuePrivateSessionToken(vaultJti, now);
-      const streamTicket = issuePrivateStreamTicket(vaultJti, privateJti, now);
-
-      const items = loadPrivateFolderItems();
-      const folders = loadPrivateFolderFolders(items);
+      const issued = issueSecretSessionToken(req, vaultJti, now);
+      const streamTicket = issueSecretStreamTicket(vaultJti, issued.jti, now);
+      const items = loadSecretItems();
+      const folders = loadSecretFolders(items);
+      appendAuditLog(req, "auth_success", "secret", "success", "Secret Vault unlocked.");
 
       return res.json({
         success: true,
-        privateToken,
+        privateToken: issued.privateToken,
         streamTicket,
-        expiresAt,
-        expiresIn: Math.round(TOKEN_TTL_MS / 1000),
+        expiresAt: issued.expiresAt,
+        expiresIn: issued.expiresIn,
         serverTime: now,
         items,
         folders,
-        revision: privateRevision,
-        message: "Private Folder unlocked securely."
+        revision: secretRevision,
+        message: "Secret Vault unlocked."
       });
-    } catch (err) {
-      console.error("[Vault Private Folder] Auth error:", err);
-      return res.status(500).json({ success: false, error: "Internal authentication error." });
+    } catch {
+      return sendVaultError(res, 500, "AUTH_ERROR", "Secret Vault authentication failed. Please retry.");
     }
   });
 
-  // PF-2. Lock Private Folder (Revoke Private Folder Token & close its SSE stream)
   app.post("/api/vault/private-folder/lock", requireVaultAuth, (req, res) => {
-    const headerTok = req.headers["x-private-folder-token"];
-    const bodyTok = req.body?.privateToken;
-    const tok = typeof headerTok === "string" ? headerTok.trim() : typeof bodyTok === "string" ? bodyTok.trim() : "";
+    const tok = extractSecretTokenHeader(req) || (typeof req.body?.privateToken === "string" ? req.body.privateToken.trim() : "");
     if (tok) {
       const payload = verifySignedTokenPayload(tok, "p");
-      const privJti = payload?.jti || tok;
-      activePrivateTokens.delete(privJti);
-      revokeJti(privJti);
-      closePrivateStreamsForJti(privJti, "Private Folder locked.");
+      const sJti = payload?.jti || tok;
+      activeSecretTokens.delete(sJti);
+      revokeJti(sJti);
+      closeSecretStreamsForJti(sJti, "Secret Vault locked.");
+      appendAuditLog(req, "session_locked", "secret", "success", "Secret Vault locked.");
     }
-    return res.json({ success: true, message: "Private Folder locked." });
+    return res.json({ success: true, message: "Secret Vault locked." });
   });
 
-  // PF-2b. Signed Short-Lived SSE Stream Ticket for Private Folder (Dual-Layer Protected)
-  app.post("/api/vault/private-folder/stream-ticket", requireVaultAuth, requirePrivateFolderAuth, (req, res) => {
+  app.post("/api/vault/private-folder/stream-ticket", requireVaultAuth, requireSecretVaultAuth, (req, res) => {
     const vaultJti = (req as any).vaultSession.jti as string;
-    const privateJti = (req as any).privateFolderJti as string;
-    const now = Date.now();
-    const ticket = issuePrivateStreamTicket(vaultJti, privateJti, now);
-    return res.json({
-      success: true,
-      ticket,
-      expiresIn: Math.round(STREAM_TICKET_TTL_MS / 1000)
-    });
+    const secretJti = (req as any).secretVaultJti as string;
+    const ticket = issueSecretStreamTicket(vaultJti, secretJti, Date.now());
+    return res.json({ success: true, ticket, expiresIn: Math.round(STREAM_TICKET_TTL_MS / 1000) });
   });
 
-  // PF-2c. Isolated Real-Time Event Stream for Private Folder (Signed Ticket with StrictMode Grace)
   app.get("/api/vault/private-folder/events", (req, res) => {
     res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate, private");
     const now = Date.now();
@@ -3323,60 +3772,60 @@ export function registerVaultRoutes(app: express.Application) {
     const payload = ticket ? verifySignedTokenPayload(ticket, "pt") : null;
 
     if (
-      !payload ||
-      !payload.vJti ||
-      !payload.pJti ||
-      now >= payload.exp ||
-      isJtiRevoked(payload.vJti, now) ||
-      isJtiRevoked(payload.pJti, now)
+      !payload || !payload.vJti || !payload.pJti || now >= payload.exp ||
+      isJtiRevoked(payload.vJti, now) || isJtiRevoked(payload.pJti, now)
     ) {
-      return res.status(401).json({
-        success: false,
-        code: "PRIVATE_FOLDER_LOCKED",
-        error: "Valid Private Folder stream ticket required."
-      });
+      return sendVaultError(res, 401, "SECRET_VAULT_LOCKED", "Valid Secret Vault stream ticket required.");
     }
 
-    const localMeta = privateStreamTickets.get(payload.jti);
+    const localMeta = secretStreamTickets.get(payload.jti);
     const withinGrace = !localMeta?.usedAt || now - localMeta.usedAt <= TICKET_GRACE_WINDOW_MS;
     if (!withinGrace) {
-      privateStreamTickets.delete(payload.jti);
-      return res.status(401).json({
-        success: false,
-        code: "PRIVATE_FOLDER_LOCKED",
-        error: "Valid Private Folder stream ticket required."
-      });
+      secretStreamTickets.delete(payload.jti);
+      return sendVaultError(res, 401, "SECRET_VAULT_LOCKED", "Stream ticket expired.");
     }
 
     const existingVault = activeTokens.get(payload.vJti);
-    const existingPriv = activePrivateTokens.get(payload.pJti);
-    if ((existingVault && now >= existingVault.expiresAt) || (existingPriv && now >= existingPriv.expiresAt)) {
-      privateStreamTickets.delete(payload.jti);
-      return res.status(401).json({
-        success: false,
-        code: "PRIVATE_FOLDER_LOCKED",
-        error: "Private Folder session expired."
+    const existingSecret = activeSecretTokens.get(payload.pJti);
+    if ((existingVault && now >= existingVault.expiresAt) || (existingSecret && now >= existingSecret.expiresAt)) {
+      secretStreamTickets.delete(payload.jti);
+      return sendVaultError(res, 401, "SECRET_VAULT_LOCKED", "Secret Vault session expired.");
+    }
+
+    const vExp = existingVault ? existingVault.expiresAt : now + getMainTimeoutMs();
+    const sExp = existingSecret ? existingSecret.expiresAt : now + getSecretTimeoutMs();
+    if (!existingVault) {
+      activeTokens.set(payload.vJti, {
+        jti: payload.vJti,
+        scope: "main",
+        createdAt: payload.iat,
+        lastActiveAt: now,
+        expiresAt: vExp,
+        ipMasked: maskIp(getClientIp(req)),
+        device: summarizeDevice(req)
       });
     }
-
-    const vaultExpiresAt = existingVault ? existingVault.expiresAt : now + TOKEN_TTL_MS;
-    const privExpiresAt = existingPriv ? existingPriv.expiresAt : now + TOKEN_TTL_MS;
-    if (!existingVault) {
-      activeTokens.set(payload.vJti, { createdAt: payload.iat, expiresAt: vaultExpiresAt });
-    }
-    if (!existingPriv) {
-      activePrivateTokens.set(payload.pJti, { vaultJti: payload.vJti, createdAt: payload.iat, expiresAt: privExpiresAt });
-    }
-
-    if (!localMeta?.usedAt) {
-      privateStreamTickets.set(payload.jti, {
+    if (!existingSecret) {
+      activeSecretTokens.set(payload.pJti, {
+        jti: payload.pJti,
+        scope: "secret",
         vaultJti: payload.vJti,
-        privateJti: payload.pJti,
+        createdAt: payload.iat,
+        lastActiveAt: now,
+        expiresAt: sExp,
+        ipMasked: maskIp(getClientIp(req)),
+        device: summarizeDevice(req)
+      });
+    }
+    if (!localMeta?.usedAt) {
+      secretStreamTickets.set(payload.jti, {
+        vaultJti: payload.vJti,
+        secretJti: payload.pJti,
         expiresAt: Math.min(payload.exp, now + TICKET_GRACE_WINDOW_MS),
         usedAt: now
       });
     } else {
-      privateStreamTickets.delete(payload.jti);
+      secretStreamTickets.delete(payload.jti);
     }
 
     res.setHeader("Content-Type", "text/event-stream; charset=utf-8");
@@ -3387,16 +3836,16 @@ export function registerVaultRoutes(app: express.Application) {
     res.flushHeaders?.();
 
     const vaultJti = payload.vJti;
-    const privateJti = payload.pJti;
-    privateSseClients.set(res, { vaultJti, privateJti });
+    const secretJti = payload.pJti;
+    secretSseClients.set(res, { vaultJti, secretJti });
 
-    res.write("retry: 3000\n\n");
+    res.write("retry: 2500\n\n");
     res.write(
       `event: connected\ndata: ${JSON.stringify({
         status: "connected",
-        revision: privateRevision,
-        expiresAt: privExpiresAt,
-        expiresIn: Math.max(0, Math.round((privExpiresAt - now) / 1000)),
+        revision: secretRevision,
+        expiresAt: sExp,
+        expiresIn: Math.max(0, Math.round((sExp - now) / 1000)),
         timestamp: now
       })}\n\n`
     );
@@ -3404,11 +3853,11 @@ export function registerVaultRoutes(app: express.Application) {
 
     const keepAlive = setInterval(() => {
       const vSess = activeTokens.get(vaultJti);
-      const pSess = activePrivateTokens.get(privateJti);
+      const sSess = activeSecretTokens.get(secretJti);
       const ts = Date.now();
-      if (!vSess || ts >= vSess.expiresAt || !pSess || ts >= pSess.expiresAt || isJtiRevoked(vaultJti, ts) || isJtiRevoked(privateJti, ts)) {
+      if (!vSess || ts >= vSess.expiresAt || !sSess || ts >= sSess.expiresAt || isJtiRevoked(vaultJti, ts) || isJtiRevoked(secretJti, ts)) {
         clearInterval(keepAlive);
-        closePrivateSseClient(res, "Private Folder session expired.");
+        closeSecretSseClient(res, "Secret Vault session expired.");
         return;
       }
       try {
@@ -3416,615 +3865,74 @@ export function registerVaultRoutes(app: express.Application) {
         flushSseResponse(res);
       } catch {
         clearInterval(keepAlive);
-        privateSseClients.delete(res);
+        secretSseClients.delete(res);
       }
     }, 15000);
 
     req.on("close", () => {
       clearInterval(keepAlive);
-      privateSseClients.delete(res);
+      secretSseClients.delete(res);
     });
   });
 
-  // PF-3. Change Private Folder Password (Strictly Inside Authenticated Private Folder + Requires Current Password)
-  app.post("/api/vault/private-folder/change-password", requireVaultAuth, requirePrivateFolderAuth, async (req, res) => {
+  app.post("/api/vault/private-folder/change-password", requireVaultAuth, requireSecretVaultAuth, async (req, res) => {
     try {
       const { currentPassword, newPassword } = parseVaultRequestBody(req);
-      const normalizedCurrent = typeof currentPassword === "string" ? normalizePasswordInput(currentPassword) : "";
-      const normalizedNew = typeof newPassword === "string" ? normalizePasswordInput(newPassword) : "";
-
-      if (!normalizedCurrent) {
-        return res.status(400).json({
-          success: false,
-          error: "Current Private Folder password is required."
-        });
+      const normalizedCurrent = normalizePasswordInput(String(currentPassword || ""));
+      const normalizedNew = normalizePasswordInput(String(newPassword || ""));
+      if (!normalizedCurrent) return sendVaultError(res, 400, "PASSWORD_REQUIRED", "Current Secret Vault password is required.");
+      if (normalizedNew.length < 8) return sendVaultError(res, 400, "WEAK_PASSWORD", "New password must be at least 8 characters long.");
+      if (!(await verifySecretVaultPasswordAsync(normalizedCurrent))) {
+        appendAuditLog(req, "password_change_failed", "secret", "failure", "Incorrect current Secret Vault password supplied.");
+        return sendVaultError(res, 401, "INVALID_PRIVATE_PASSWORD", "Current Secret Vault password is incorrect.");
       }
-      if (normalizedNew.length < 8) {
-        return res.status(400).json({
-          success: false,
-          error: "New password must be at least 8 characters long."
-        });
+      if (await verifyMainVaultPasswordAsync(normalizedNew)) {
+        return sendVaultError(res, 400, "PASSWORD_REUSE_BLOCKED", "Secret Vault password must be different from the Main Vault password.");
       }
 
-      if (!(await verifyPrivateFolderPasscodeAsync(normalizedCurrent))) {
-        return res.status(401).json({
-          success: false,
-          code: "INVALID_PRIVATE_PASSWORD",
-          error: "Current Private Folder password is incorrect."
-        });
-      }
-
-      const { salt, hash } = hashPassword(normalizedNew);
-      const updatedAuth: VaultAuthData = {
-        salt,
-        hash,
-        algorithm: "scrypt",
-        params: SCRYPT_PARAMS,
+      saveSecretAuthData({
+        ...hashPasswordScrypt(normalizedNew),
         lastUpdated: new Date().toISOString(),
         userUpdated: true
-      };
-      savePrivateAuthData(updatedAuth);
-
-      // Revoke all active Private Folder sessions & close Private SSE streams immediately
-      for (const [client] of privateSseClients.entries()) {
-        closePrivateSseClient(client, "Private Folder password updated. Please unlock again.");
-      }
-      activePrivateTokens.clear();
-      privateStreamTickets.clear();
-
-      return res.json({
-        success: true,
-        message: "Private Folder password updated securely. Please unlock with your new password."
       });
-    } catch (err) {
-      console.error("[Vault Private Folder] Change password error:", err);
-      return res.status(500).json({ success: false, error: "Failed to change Private Folder password." });
+      for (const [client] of secretSseClients.entries()) closeSecretSseClient(client, "Secret Vault password changed.");
+      activeSecretTokens.clear();
+      secretStreamTickets.clear();
+      appendAuditLog(req, "password_changed", "secret", "warning", "Secret Vault password changed; sessions locked.");
+
+      return res.json({ success: true, message: "Secret Vault password updated. Unlock with your new password." });
+    } catch {
+      return sendVaultError(res, 500, "CHANGE_PASSWORD_ERROR", "Could not update Secret Vault password.");
     }
   });
 
-  // PF-4. Get All Private Folder Items + Sub-Folders + Revision (Supports lightweight ?since=<rev> delta check)
-  app.get("/api/vault/private-folder/items", requireVaultAuth, requirePrivateFolderAuth, (req, res) => {
-    try {
-      const sinceParam = typeof req.query.since === "string" ? Number(req.query.since) : NaN;
-      const itemsMtimeFresh = cachedPrivateItems !== null && getFileMtimeMs(PRIVATE_ITEMS_FILE) === cachedPrivateItemsMtime;
-      const foldersMtimeFresh = cachedPrivateFolders !== null && getFileMtimeMs(PRIVATE_FOLDERS_FILE) === cachedPrivateFoldersMtime;
-      if (Number.isFinite(sinceParam) && sinceParam === privateRevision && itemsMtimeFresh && foldersMtimeFresh) {
-        return res.json({ success: true, unchanged: true, revision: privateRevision });
-      }
-      const items = loadPrivateFolderItems();
-      const folders = loadPrivateFolderFolders(items);
-      return res.json({ success: true, unchanged: false, items, folders, revision: privateRevision });
-    } catch (err: any) {
-      return res.status(500).json({ success: false, error: err.message });
-    }
-  });
-
-  // PF-4b. Private Folder Sub-Folders CRUD (Dual-Layer Protected & Isolated Real-Time Sync)
-  app.get("/api/vault/private-folder/folders", requireVaultAuth, requirePrivateFolderAuth, (_req, res) => {
-    try {
-      const folders = loadPrivateFolderFolders();
-      return res.json({ success: true, folders, revision: privateRevision });
-    } catch (err: any) {
-      return res.status(500).json({ success: false, error: err.message });
-    }
-  });
-
-  app.post("/api/vault/private-folder/folders", requireVaultAuth, requirePrivateFolderAuth, (req, res) => {
-    try {
-      const cachedResp = getIdempotentResponse("private:folder", req);
-      if (cachedResp) {
-        return res.status(cachedResp.status).json(cachedResp.body);
-      }
-
-      const { name, color } = req.body || {};
-      if (!name || typeof name !== "string" || !name.trim()) {
-        return res.status(400).json({ success: false, error: "Private folder name is required." });
-      }
-      const trimmed = name.trim();
-      const folders = loadPrivateFolderFolders();
-      if (folders.some((f) => f.name.toLowerCase() === trimmed.toLowerCase())) {
-        return res.status(409).json({ success: false, error: "A private folder with this name already exists." });
-      }
-      const now = new Date().toISOString();
-      const newFolder: VaultFolder = {
-        id: `pf_folder_${Date.now()}_${crypto.randomBytes(3).toString("hex")}`,
-        name: trimmed,
-        color: typeof color === "string" && /^#[0-9a-fA-F]{3,8}$/.test(color.trim()) ? color.trim() : "#F43F5E",
-        createdAt: now,
-        updatedAt: now
-      };
-      folders.push(newFolder);
-      const revision = savePrivateFolderFolders(folders);
-      const responseBody = { success: true, folder: newFolder, folders, revision };
-      storeIdempotentResponse("private:folder", req, 200, responseBody);
-      return res.json(responseBody);
-    } catch (err: any) {
-      return res.status(500).json({ success: false, error: err.message || "Failed to create private folder." });
-    }
-  });
-
-  app.patch("/api/vault/private-folder/folders/:id", requireVaultAuth, requirePrivateFolderAuth, (req, res) => {
-    try {
-      const { id } = req.params;
-      const { name, color } = req.body || {};
-      const folders = loadPrivateFolderFolders();
-      const idx = folders.findIndex((f) => f.id === id);
-      if (idx === -1) {
-        return res.status(404).json({ success: false, error: "Private folder not found." });
-      }
-      const existing = folders[idx];
-      if (existing.name === DEFAULT_PRIVATE_SUBFOLDER && typeof name === "string" && name.trim() !== DEFAULT_PRIVATE_SUBFOLDER) {
-        return res.status(400).json({ success: false, error: "Default private folder cannot be renamed." });
-      }
-      const nextName = typeof name === "string" && name.trim() ? name.trim() : existing.name;
-      if (
-        nextName.toLowerCase() !== existing.name.toLowerCase() &&
-        folders.some((f) => f.id !== id && f.name.toLowerCase() === nextName.toLowerCase())
-      ) {
-        return res.status(409).json({ success: false, error: "Another private folder already uses that name." });
-      }
-      const updatedFolder: VaultFolder = {
-        ...existing,
-        name: nextName,
-        color: typeof color === "string" && /^#[0-9a-fA-F]{3,8}$/.test(color.trim()) ? color.trim() : existing.color,
-        updatedAt: new Date().toISOString()
-      };
-      folders[idx] = updatedFolder;
-      const revision = savePrivateFolderFolders(folders);
-
-      let items: VaultItem[] | undefined;
-      if (nextName !== existing.name) {
-        const allItems = loadPrivateFolderItems();
-        let anyMoved = false;
-        const updatedItems = allItems.map((it) => {
-          if (it.folder === existing.name) {
-            anyMoved = true;
-            return { ...it, folder: nextName, updatedAt: new Date().toISOString() };
-          }
-          return it;
-        });
-        if (anyMoved) {
-          savePrivateFolderItems(updatedItems, { type: "sync" });
-        }
-        items = updatedItems;
-      }
-
-      return res.json({ success: true, folder: updatedFolder, folders, items, revision });
-    } catch (err: any) {
-      return res.status(500).json({ success: false, error: err.message || "Failed to update private folder." });
-    }
-  });
-
-  app.delete("/api/vault/private-folder/folders/:id", requireVaultAuth, requirePrivateFolderAuth, (req, res) => {
-    try {
-      const { id } = req.params;
-      const folders = loadPrivateFolderFolders();
-      const idx = folders.findIndex((f) => f.id === id);
-      if (idx === -1) {
-        return res.status(404).json({ success: false, error: "Private folder not found." });
-      }
-      const target = folders[idx];
-      if (target.name === DEFAULT_PRIVATE_SUBFOLDER) {
-        return res.status(400).json({ success: false, error: "Default private folder cannot be deleted." });
-      }
-
-      folders.splice(idx, 1);
-      const revision = savePrivateFolderFolders(folders);
-
-      const allItems = loadPrivateFolderItems();
-      let anyMoved = false;
-      const updatedItems = allItems.map((it) => {
-        if (it.folder === target.name) {
-          anyMoved = true;
-          return { ...it, folder: DEFAULT_PRIVATE_SUBFOLDER, updatedAt: new Date().toISOString() };
-        }
-        return it;
-      });
-      if (anyMoved) {
-        savePrivateFolderItems(updatedItems, { type: "sync" });
-      }
-
-      return res.json({ success: true, folders, items: updatedItems, revision });
-    } catch (err: any) {
-      return res.status(500).json({ success: false, error: err.message || "Failed to delete private folder." });
-    }
-  });
-
-  // PF-5. Create / Update Private Text Document (Dual-Layer Protected + Idempotency & Conflict Guard)
-  app.post("/api/vault/private-folder/document", requireVaultAuth, requirePrivateFolderAuth, async (req, res) => {
-    try {
-      const cachedResp = getIdempotentResponse("private:doc", req);
-      if (cachedResp) {
-        return res.status(cachedResp.status).json(cachedResp.body);
-      }
-
-      const { id, name, description, folder, content, links, expectedUpdatedAt, forceOverwrite } = req.body || {};
-      if (!name || typeof name !== "string" || !name.trim()) {
-        return res.status(400).json({ success: false, error: "Document name is required." });
-      }
-
-      const items = loadPrivateFolderItems();
-      const now = new Date().toISOString();
-
-      const validatedLinks: Array<{ title: string; url: string; status?: "valid" | "invalid" | "warning" }> = [];
-      if (Array.isArray(links)) {
-        for (const link of links) {
-          if (link && typeof link.url === "string" && link.url.trim()) {
-            const check = await validateUrl(link.url);
-            if (check.valid) {
-              validatedLinks.push({
-                title: typeof link.title === "string" && link.title.trim() ? link.title.trim() : link.url.trim(),
-                url: link.url.trim(),
-                status: "valid"
-              });
-            }
-          }
-        }
-      }
-
-      const safeContent = typeof content === "string" ? content : "";
-      const textBytes = Buffer.byteLength(safeContent, "utf-8");
-
-      if (id && typeof id === "string") {
-        const index = items.findIndex((i) => i.id === id);
-        if (index !== -1) {
-          const existing = items[index];
-          if (
-            typeof expectedUpdatedAt === "string" &&
-            expectedUpdatedAt.trim() &&
-            !forceOverwrite &&
-            existing.updatedAt &&
-            existing.updatedAt > expectedUpdatedAt.trim()
-          ) {
-            return res.status(409).json({
-              success: false,
-              code: "SYNC_CONFLICT",
-              serverItem: existing,
-              error: "A newer version of this private document was saved from another session."
-            });
-          }
-
-          const updated: VaultItem = {
-            ...existing,
-            name: name.trim(),
-            description: typeof description === "string" ? description.trim() : existing.description,
-            category: "Private Folder",
-            folder: normalizePrivateSubFolder(typeof folder === "string" ? folder : existing.folder),
-            isProtected: true,
-            content: safeContent,
-            links: validatedLinks,
-            sizeBytes: textBytes,
-            updatedAt: now
-          };
-          items[index] = updated;
-          if (existing.storedFileName) {
-            const safePath = resolveSafePrivateFilePath(existing.storedFileName);
-            if (safePath && fs.existsSync(safePath)) {
-              try {
-                fs.writeFileSync(safePath, safeContent, "utf-8");
-              } catch {
-                // Non-fatal; JSON content remains authoritative
-              }
-            }
-          }
-          const revision = savePrivateFolderItems(items, { type: "upsert", item: updated });
-          const responseBody = { success: true, item: updated, revision, message: "Private document updated." };
-          storeIdempotentResponse("private:doc", req, 200, responseBody);
-          return res.json(responseBody);
-        }
-      }
-
-      const newDoc: VaultItem = {
-        id: `private_doc_${Date.now()}_${crypto.randomBytes(4).toString("hex")}`,
-        name: name.trim(),
-        description: typeof description === "string" ? description.trim() : "",
-        category: "Private Folder",
-        folder: normalizePrivateSubFolder(folder),
-        isProtected: true,
-        fileType: "text",
-        content: safeContent,
-        links: validatedLinks,
-        sizeBytes: textBytes,
-        createdAt: now,
-        updatedAt: now,
-        createdBy: "Private Folder Owner"
-      };
-
-      items.unshift(newDoc);
-      const revision = savePrivateFolderItems(items, { type: "upsert", item: newDoc });
-      const responseBody = { success: true, item: newDoc, revision, message: "Private document created." };
-      storeIdempotentResponse("private:doc", req, 200, responseBody);
-      return res.json(responseBody);
-    } catch (err: any) {
-      console.error("[Vault Private Folder] Save document error:", err);
-      return res.status(500).json({ success: false, error: err.message || "Failed to save private document." });
-    }
-  });
-
-  // PF-6. Rename / Move / Update Private Folder Item (Dual-Layer Protected)
-  app.patch("/api/vault/private-folder/items/:id", requireVaultAuth, requirePrivateFolderAuth, (req, res) => {
-    try {
-      const { id } = req.params;
-      const { name, description, folder } = req.body || {};
-      const items = loadPrivateFolderItems();
-      const index = items.findIndex((i) => i.id === id);
-
-      if (index === -1) {
-        return res.status(404).json({ success: false, error: "Private item not found." });
-      }
-
-      const existing = items[index];
-      const updated: VaultItem = {
-        ...existing,
-        name: typeof name === "string" && name.trim() ? name.trim() : existing.name,
-        description: typeof description === "string" ? description.trim() : existing.description,
-        folder: typeof folder === "string" && folder.trim() ? normalizePrivateSubFolder(folder) : normalizePrivateSubFolder(existing.folder),
-        isProtected: true,
-        updatedAt: new Date().toISOString()
-      };
-
-      items[index] = updated;
-      const revision = savePrivateFolderItems(items, { type: "upsert", item: updated });
-      return res.json({ success: true, item: updated, revision, message: "Private item updated." });
-    } catch (err: any) {
-      return res.status(500).json({ success: false, error: err.message || "Failed to update private item." });
-    }
-  });
-
-  // PF-7. Upload File to Private Folder (Dual-Layer Protected, max 50MB, isolated storage, Idempotent)
-  app.post("/api/vault/private-folder/upload", requireVaultAuth, requirePrivateFolderAuth, async (req, res) => {
-    try {
-      const cachedResp = getIdempotentResponse("private:upload", req);
-      if (cachedResp) {
-        return res.status(cachedResp.status).json(cachedResp.body);
-      }
-
-      const { name, fileName, description, folder, mimeType, base64Data } = req.body || {};
-      if (!fileName || typeof fileName !== "string" || !base64Data || typeof base64Data !== "string") {
-        return res.status(400).json({ success: false, error: "File name and file content are required." });
-      }
-
-      ensureDirectories();
-
-      let cleanBase64 = base64Data;
-      if (cleanBase64.includes(",")) {
-        cleanBase64 = cleanBase64.split(",")[1];
-      }
-
-      const fileBuffer = Buffer.from(cleanBase64, "base64");
-      const sizeBytes = fileBuffer.length;
-      if (sizeBytes > MAX_UPLOAD_BYTES) {
-        return res.status(413).json({ success: false, error: "File exceeds maximum 50MB limit." });
-      }
-
-      const rawExt = path.extname(path.basename(fileName)).toLowerCase().replace(".", "");
-      const ext = /^[a-z0-9]{1,10}$/.test(rawExt) ? rawExt : "bin";
-      const storedFileName = `private_${Date.now()}_${crypto.randomBytes(6).toString("hex")}.${ext}`;
-      const filePath = resolveSafePrivateFilePath(storedFileName);
-      if (!filePath) {
-        return res.status(400).json({ success: false, error: "Invalid file path." });
-      }
-
-      fs.writeFileSync(filePath, fileBuffer);
-
-      let detectedType: VaultItem["fileType"] = "other";
-      if (isTextUpload(ext, mimeType)) detectedType = "text";
-      else if (ext === "pdf") detectedType = "pdf";
-      else if (["doc", "docx"].includes(ext)) detectedType = "doc";
-      else if (["xls", "xlsx"].includes(ext)) detectedType = "xls";
-      else if (["zip", "rar", "7z", "tar", "gz"].includes(ext)) detectedType = "zip";
-      else if (["jpg", "jpeg"].includes(ext)) detectedType = "jpg";
-      else if (ext === "png") detectedType = "png";
-      else if (ext === "webp") detectedType = "webp";
-
-      const inlineTextContent =
-        detectedType === "text" && sizeBytes <= MAX_INLINE_TEXT_BYTES
-          ? fileBuffer.toString("utf-8")
-          : undefined;
-
-      const now = new Date().toISOString();
-      const safeOriginalName = path.basename(fileName.trim());
-      const newItem: VaultItem = {
-        id: `private_file_${Date.now()}_${crypto.randomBytes(4).toString("hex")}`,
-        name: typeof name === "string" && name.trim() ? name.trim() : safeOriginalName,
-        description: typeof description === "string" ? description.trim() : "",
-        category: "Private Folder",
-        folder: normalizePrivateSubFolder(folder),
-        isProtected: true,
-        fileType: detectedType,
-        originalFileName: safeOriginalName,
-        storedFileName,
-        mimeType: typeof mimeType === "string" && mimeType.trim() ? mimeType.trim() : "application/octet-stream",
-        ...(inlineTextContent !== undefined ? { content: inlineTextContent } : {}),
-        sizeBytes,
-        createdAt: now,
-        updatedAt: now,
-        createdBy: "Private Folder Owner"
-      };
-
-      const items = loadPrivateFolderItems();
-      items.unshift(newItem);
-      const revision = savePrivateFolderItems(items, { type: "upsert", item: newItem });
-
-      const responseBody = {
-        success: true,
-        item: newItem,
-        revision,
-        message: "File uploaded securely to Private Folder."
-      };
-      storeIdempotentResponse("private:upload", req, 200, responseBody);
-      return res.json(responseBody);
-    } catch (err: any) {
-      console.error("[Vault Private Folder] Upload error:", err);
-      return res.status(500).json({ success: false, error: err.message || "Failed to upload private file." });
-    }
-  });
-
-  // PF-8. Download Private Folder File (Dual-Layer Protected + Path Traversal Guard)
-  app.get("/api/vault/private-folder/download/:id", requireVaultAuth, requirePrivateFolderAuth, (req, res) => {
-    try {
-      const { id } = req.params;
-      const items = loadPrivateFolderItems();
-      const item = items.find((i) => i.id === id);
-
-      if (!item) {
-        return res.status(404).json({ success: false, error: "Private file not found." });
-      }
-
-      if (item.fileType === "text" && item.content !== undefined) {
-        const safeTitle = item.name.replace(/["\r\n\\/]/g, "_");
-        const downloadName = safeTitle.endsWith(".txt") ? safeTitle : `${safeTitle}.txt`;
-        res.setHeader("Content-Disposition", `attachment; filename="${encodeURIComponent(downloadName)}"`);
-        res.setHeader("Content-Type", "text/plain; charset=utf-8");
-        return res.send(item.content);
-      }
-
-      if (item.storedFileName) {
-        const filePath = resolveSafePrivateFilePath(item.storedFileName);
-        if (!filePath || !fs.existsSync(filePath)) {
-          return res.status(404).json({ success: false, error: "Physical private file is missing." });
-        }
-        const safeDownloadName = (item.originalFileName || item.name).replace(/["\r\n\\/]/g, "_");
-        res.setHeader("Content-Disposition", `attachment; filename="${encodeURIComponent(safeDownloadName)}"`);
-        res.setHeader("X-Content-Type-Options", "nosniff");
-        if (item.mimeType) {
-          res.setHeader("Content-Type", item.mimeType);
-        }
-        return res.sendFile(filePath);
-      }
-
-      return res.status(400).json({ success: false, error: "File cannot be downloaded." });
-    } catch (err) {
-      console.error("[Vault Private Folder] Download error:", err);
-      return res.status(500).json({ success: false, error: "Download failed." });
-    }
-  });
-
-  // PF-9. Delete Private Folder Item (Dual-Layer Protected + Path Traversal Guard)
-  app.delete("/api/vault/private-folder/items/:id", requireVaultAuth, requirePrivateFolderAuth, (req, res) => {
-    try {
-      const { id } = req.params;
-      const items = loadPrivateFolderItems();
-      const index = items.findIndex((i) => i.id === id);
-
-      if (index === -1) {
-        return res.status(404).json({ success: false, error: "Private item not found." });
-      }
-
-      const item = items[index];
-      if (item.storedFileName) {
-        const filePath = resolveSafePrivateFilePath(item.storedFileName);
-        if (filePath && fs.existsSync(filePath)) {
-          try {
-            fs.unlinkSync(filePath);
-          } catch (e) {
-            console.warn(`[Vault Private Folder] Could not remove file ${filePath}:`, e);
-          }
-        }
-      }
-
-      items.splice(index, 1);
-      const revision = savePrivateFolderItems(items, { type: "delete", id });
-
-      return res.json({ success: true, id, revision, message: "Item permanently deleted from Private Folder." });
-    } catch (err: any) {
-      return res.status(500).json({ success: false, error: err.message });
-    }
+  // Register Secret Vault CRUD (Strictly Dual-Layer Isolated)
+  registerVaultCrudRoutes({
+    prefix: "/api/vault/private-folder",
+    scope: "secret",
+    middlewares: [requireVaultAuth, requireSecretVaultAuth],
+    defaultFolder: DEFAULT_SECRET_FOLDER,
+    loadItems: loadSecretItems,
+    saveItems: saveSecretItems,
+    loadFolders: loadSecretFolders,
+    saveFolders: saveSecretFolders,
+    getRevision: () => secretRevision,
+    resolveSafePath: resolveSafeSecretFilePath,
+    isProtectedDefault: true
   });
 }
 
-// Standalone Express app factory so serverless platforms (e.g. Vercel /api/vault/*) serve the exact same Vault API
+// Standalone Express app factory for serverless environments
 export function createVaultApp(): express.Application {
   const vaultApp = express();
-
-  // Guard for serverless runtimes (e.g., Vercel) that pre-parse req.body and drain the request stream
-  vaultApp.use((req, _res, next) => {
-    if (req.body !== undefined && req.body !== null) {
-      if (Buffer.isBuffer(req.body)) {
-        try {
-          req.body = JSON.parse(req.body.toString("utf-8"));
-        } catch {
-          // keep buffer if non-JSON
-        }
-      } else if (typeof req.body === "string") {
-        const trimmed = req.body.trim();
-        if (trimmed.startsWith("{") || trimmed.startsWith("[")) {
-          try {
-            req.body = JSON.parse(trimmed);
-          } catch {
-            // keep raw string
-          }
-        }
-      }
-      (req as any)._body = true;
-    } else if ((req as any).readableEnded) {
-      req.body = {};
-      (req as any)._body = true;
-    }
-    return next();
-  });
-
   vaultApp.use(express.json({ limit: "50mb" }));
   vaultApp.use(express.urlencoded({ limit: "50mb", extended: true }));
   vaultApp.use(express.text({ type: "text/plain", limit: "1mb" }));
 
-  // Return clean JSON instead of Express HTML on malformed JSON payloads
   vaultApp.use((err: any, _req: express.Request, res: express.Response, next: express.NextFunction) => {
     if (err) {
       const status = typeof err.status === "number" && err.status >= 400 && err.status < 500 ? err.status : 400;
-      return res.status(status).json({
-        success: false,
-        error: "Invalid request payload. Please try again."
-      });
-    }
-    return next();
-  });
-
-  // Strict same-origin CORS matching server.ts (no wildcard CORS on authenticated Vault endpoints)
-  const configuredAppHosts = [process.env.APP_URL, process.env.SHARED_APP_URL, process.env.VERCEL_URL]
-    .map((candidate) => {
-      if (typeof candidate !== "string" || !candidate.trim()) return "";
-      const withScheme = /^https?:\/\//i.test(candidate.trim()) ? candidate.trim() : `https://${candidate.trim()}`;
-      try {
-        return new URL(withScheme).host.trim().toLowerCase().replace(/:(443|80)$/, "");
-      } catch {
-        return "";
-      }
-    })
-    .filter(Boolean);
-
-  vaultApp.use((req, res, next) => {
-    const requestOrigin = typeof req.headers.origin === "string" ? req.headers.origin : "";
-    const forwardedHosts = typeof req.headers["x-forwarded-host"] === "string"
-      ? req.headers["x-forwarded-host"].split(",").map((h) => h.trim()).filter(Boolean)
-      : [];
-    const directHost = typeof req.headers.host === "string" ? req.headers.host.trim() : "";
-
-    if (requestOrigin && (forwardedHosts.length > 0 || directHost || configuredAppHosts.length > 0)) {
-      try {
-        const originHost = new URL(requestOrigin).host.trim().toLowerCase().replace(/:(443|80)$/, "");
-        const allowedHosts = new Set(
-          [...forwardedHosts, directHost, ...configuredAppHosts]
-            .filter(Boolean)
-            .map((h) => h.trim().toLowerCase().replace(/:(443|80)$/, ""))
-        );
-        if (originHost && allowedHosts.has(originHost)) {
-          res.header("Access-Control-Allow-Origin", requestOrigin);
-          res.header("Access-Control-Allow-Credentials", "true");
-          res.header("Vary", "Origin");
-        }
-      } catch {
-        // Ignore malformed Origin
-      }
-    }
-
-    res.header(
-      "Access-Control-Allow-Headers",
-      "Origin, X-Requested-With, Content-Type, Accept, Authorization, x-admin-key, x-private-folder-token"
-    );
-    res.header("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS");
-    if (req.method === "OPTIONS") {
-      return res.sendStatus(204);
+      return sendVaultError(res, status, "INVALID_PAYLOAD", "Invalid request payload. Please try again.");
     }
     return next();
   });
@@ -4032,11 +3940,7 @@ export function createVaultApp(): express.Application {
   registerVaultRoutes(vaultApp);
 
   vaultApp.all("/api/vault/*", (req, res) => {
-    return res.status(404).json({
-      success: false,
-      error: `Vault API endpoint '${req.method} ${req.path}' not found.`,
-      isApi404: true
-    });
+    return sendVaultError(res, 404, "ENDPOINT_NOT_FOUND", `Vault endpoint '${req.method} ${req.path}' not found.`);
   });
 
   return vaultApp;

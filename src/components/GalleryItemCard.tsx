@@ -61,7 +61,7 @@ export const GalleryItemCard = React.memo<GalleryItemCardProps>(
         onClick={() => onPreview(item)}
         onKeyDown={handleKeyDown}
         aria-label={`View ${item.title} in full screen`}
-        className={`gallery-card-opt group relative rounded-2xl overflow-hidden border ${cardStyle} flex flex-col cursor-pointer select-none transition-[transform,border-color,box-shadow] duration-200 ease-out hover:-translate-y-1 hover:shadow-xl hover:border-[#FF5500]/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF5500] focus-visible:ring-offset-2 ${
+        className={`gallery-card-opt group relative rounded-2xl overflow-hidden border ${cardStyle} flex flex-col cursor-pointer select-none transition-[transform,border-color,box-shadow] duration-200 ease-out hover:-translate-y-1 hover:shadow-xl hover:border-brand/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand focus-visible:ring-offset-2 ${
           currentTheme === 'light'
             ? 'focus-visible:ring-offset-white'
             : 'focus-visible:ring-offset-zinc-950'
@@ -165,7 +165,7 @@ export const GalleryItemCard = React.memo<GalleryItemCardProps>(
           <span className="truncate font-mono text-[11px]" title={item.cameraInfo}>
             {shortCamera}
           </span>
-          <span className="text-[11px] font-semibold text-[#FF5500] whitespace-nowrap shrink-0 group-hover:underline">
+          <span className="text-[11px] font-semibold text-brand whitespace-nowrap shrink-0 group-hover:underline">
             Inspect
           </span>
         </div>

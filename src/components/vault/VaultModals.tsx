@@ -1,326 +1,478 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
 import {
   X,
+  Upload,
+  FileText,
+  Download,
+  Pencil,
+  Trash2,
+  FolderOpen,
+  Lock,
+  Eye,
+  EyeOff,
   Copy,
   Check,
-  Download,
-  Edit3,
-  Trash2,
-  FolderInput,
   ExternalLink,
-  Upload,
   Plus,
   Loader2,
   AlertCircle,
-  RefreshCw,
-  FileText,
-  KeyRound,
-  Eye,
-  EyeOff,
-  Shield,
-  Lock
+  ShieldCheck,
+  RotateCcw,
+  Ban,
+  AlertTriangle,
+  Link as LinkIcon
 } from 'lucide-react';
 import {
   VaultItem,
   VaultFolder,
   VaultLink,
+  DuplicateMode,
   MAX_UPLOAD_BYTES,
+  buildFolderTree,
   formatBytes,
-  formatShortDate,
+  formatExactDate,
   getItemTypeLabel,
   isImageItem,
   isPdfItem,
-  isTextItem,
+  isMediaItem,
   isSafeExternalUrl,
-  createClientRequestId,
   sanitizePasswordInput
 } from './vaultTypes';
-import { fetchVaultBlob, extractVaultErrorMessage } from './vaultApi';
+import {
+  fetchVaultBlob,
+  uploadVaultFileWithProgress,
+  extractVaultErrorMessage
+} from './vaultApi';
+import { getVaultPalette } from './vaultTheme';
 
-interface ModalShellProps {
-  title: string;
-  subtitle?: string;
-  onClose: () => void;
-  maxWidth?: string;
-  children: React.ReactNode;
-  footer?: React.ReactNode;
-}
+const BLOCKED_EXTENSIONS = new Set([
+  'exe', 'msi', 'bat', 'cmd', 'com', 'scr', 'pif', 'ps1', 'vbs', 'js', 'jse', 'wsf', 'sh', 'dll', 'sys', 'reg', 'hta', 'jar'
+]);
 
-const ModalShell: React.FC<ModalShellProps> = ({
-  title,
-  subtitle,
-  onClose,
-  maxWidth = 'max-w-2xl',
-  children,
-  footer
-}) => {
+const FOLDER_SWATCHES = [
+  { label: 'Brand Red', value: '#E90005' },
+  { label: 'Violet', value: '#7C3AED' },
+  { label: 'Electric Blue', value: '#2563EB' },
+  { label: 'Emerald', value: '#059669' },
+  { label: 'Amber', value: '#D97706' },
+  { label: 'Slate', value: '#64748B' }
+];
+
+function useEscapeClose(onClose: () => void, active = true) {
   useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
+    if (!active) return;
+    const handler = (e: KeyboardEvent) => {
       if (e.key === 'Escape') onClose();
     };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [onClose]);
+    window.addEventListener('keydown', handler);
+    return () => window.removeEventListener('keydown', handler);
+  }, [onClose, active]);
+}
 
+const ModalFrame: React.FC<{
+  currentTheme?: string;
+  isSecret?: boolean;
+  maxWidth?: string;
+  onClose: () => void;
+  children: React.ReactNode;
+}> = ({ currentTheme = 'normal', isSecret = false, maxWidth = 'max-w-lg', onClose, children }) => {
+  useEscapeClose(onClose, true);
+  const p = getVaultPalette(currentTheme, isSecret);
   return (
     <div
-      className="fixed inset-0 z-[120] bg-black/75 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4"
-      onClick={(e) => {
+      className={`fixed inset-0 z-[120] flex items-end sm:items-center justify-center p-0 sm:p-4 motion-safe:animate-[fadeIn_0.16s_ease-out] ${p.overlayBg}`}
+      onMouseDown={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
     >
       <div
-        className={`w-full ${maxWidth} max-h-[92vh] sm:max-h-[88vh] bg-[#0f111a] border border-white/10 rounded-t-2xl sm:rounded-xl shadow-2xl flex flex-col overflow-hidden`}
+        role="dialog"
+        aria-modal="true"
+        className={`w-full ${maxWidth} max-h-[92vh] flex flex-col rounded-t-2xl sm:rounded-2xl border overflow-hidden ${p.modalBg} ${p.monoFont}`}
       >
-        <div className="px-5 py-4 border-b border-white/10 flex items-center justify-between gap-3 shrink-0">
-          <div className="min-w-0">
-            <h3 className="text-sm sm:text-base font-semibold text-white truncate">{title}</h3>
-            {subtitle && <p className="text-xs text-slate-400 truncate mt-0.5">{subtitle}</p>}
-          </div>
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Close modal"
-            className="w-9 h-9 rounded-lg text-slate-400 hover:text-white hover:bg-white/5 flex items-center justify-center transition-colors cursor-pointer shrink-0"
-          >
-            <X size={18} />
-          </button>
-        </div>
-        <div className="flex-1 overflow-y-auto p-5">{children}</div>
-        {footer && (
-          <div className="px-5 py-3.5 border-t border-white/10 bg-[#0b0d14] flex items-center justify-end gap-2.5 shrink-0">
-            {footer}
-          </div>
-        )}
+        {children}
       </div>
     </div>
   );
 };
 
-// =========================================================================
-// 1. ITEM PREVIEW / READER MODAL
-// =========================================================================
-interface ItemPreviewModalProps {
-  item: VaultItem;
-  isPrivate: boolean;
-  token: string;
-  privateToken?: string | null;
+// ---------------------------------------------------------------------------
+// 1. CONFIRM ACTION MODAL
+// ---------------------------------------------------------------------------
+
+export interface ConfirmActionModalProps {
+  title: string;
+  message: string;
+  confirmLabel: string;
+  tone?: 'danger' | 'warning' | 'primary';
+  isSecret?: boolean;
+  isBusy?: boolean;
+  currentTheme?: string;
+  onConfirm: () => void;
   onClose: () => void;
-  onEdit: (item: VaultItem) => void;
+}
+
+export const ConfirmActionModal: React.FC<ConfirmActionModalProps> = ({
+  title,
+  message,
+  confirmLabel,
+  tone = 'danger',
+  isSecret = false,
+  isBusy = false,
+  currentTheme = 'normal',
+  onConfirm,
+  onClose
+}) => {
+  const p = getVaultPalette(currentTheme, isSecret);
+  const toneClass = tone === 'danger' ? p.dangerBtn : tone === 'warning' ? p.warningBtn : p.primaryBtn;
+  const iconTone = tone === 'danger' ? p.dangerBox : tone === 'warning' ? p.warningBox : p.accentIconBox;
+
+  return (
+    <ModalFrame currentTheme={currentTheme} isSecret={isSecret} maxWidth="max-w-md" onClose={onClose}>
+      <div className="p-6">
+        <div className="flex items-start gap-3.5">
+          <div className={`w-10 h-10 rounded-xl border flex items-center justify-center shrink-0 ${iconTone}`}>
+            <AlertTriangle size={18} />
+          </div>
+          <div className="min-w-0 flex-1">
+            <h3 className={`text-base font-semibold ${p.heading}`}>{title}</h3>
+            <p className={`text-sm mt-1.5 leading-relaxed ${p.muted}`}>{message}</p>
+          </div>
+        </div>
+        <div className="flex items-center justify-end gap-2.5 mt-6">
+          <button
+            type="button"
+            onClick={onClose}
+            disabled={isBusy}
+            className={`h-10 px-4 rounded-xl text-sm font-medium transition-colors cursor-pointer disabled:opacity-50 ${p.secondaryBtn}`}
+          >
+            Cancel
+          </button>
+          <button
+            type="button"
+            onClick={onConfirm}
+            disabled={isBusy}
+            className={`h-10 px-4 rounded-xl text-sm font-semibold inline-flex items-center gap-2 transition-colors cursor-pointer disabled:opacity-50 ${toneClass}`}
+          >
+            {isBusy && <Loader2 size={15} className="animate-spin" />}
+            <span>{confirmLabel}</span>
+          </button>
+        </div>
+      </div>
+    </ModalFrame>
+  );
+};
+
+// ---------------------------------------------------------------------------
+// 2. ITEM PREVIEW MODAL
+// ---------------------------------------------------------------------------
+
+export interface ItemPreviewModalProps {
+  item: VaultItem;
+  isSecret?: boolean;
+  apiBase: string;
+  vaultToken: string;
+  privateToken?: string | null;
+  currentTheme?: string;
+  onClose: () => void;
   onDownload: (item: VaultItem) => void;
-  onRenameMove: (item: VaultItem) => void;
-  onDelete: (item: VaultItem) => void;
+  onEdit?: (item: VaultItem) => void;
+  onRenameMove?: (item: VaultItem) => void;
+  onTrashOrDelete?: (item: VaultItem) => void;
+  onRestore?: (item: VaultItem) => void;
 }
 
 export const ItemPreviewModal: React.FC<ItemPreviewModalProps> = ({
   item,
-  isPrivate,
-  token,
+  isSecret = false,
+  apiBase,
+  vaultToken,
   privateToken,
+  currentTheme = 'normal',
   onClose,
-  onEdit,
   onDownload,
+  onEdit,
   onRenameMove,
-  onDelete
+  onTrashOrDelete,
+  onRestore
 }) => {
-  const [copied, setCopied] = useState(false);
+  const p = getVaultPalette(currentTheme, isSecret);
   const [blobUrl, setBlobUrl] = useState<string | null>(null);
-  const [previewLoading, setPreviewLoading] = useState(false);
+  const [loadingPreview, setLoadingPreview] = useState(false);
   const [previewError, setPreviewError] = useState<string | null>(null);
+  const [copiedContent, setCopiedContent] = useState(false);
+  const [copiedChecksum, setCopiedChecksum] = useState(false);
 
-  const canPreviewBinary = !isTextItem(item) && (isImageItem(item) || isPdfItem(item));
+  const isImg = isImageItem(item);
+  const isPdf = isPdfItem(item);
+  const isMedia = isMediaItem(item);
+  const needsBlob = Boolean(item.storedFileName) && (isImg || isPdf || isMedia);
+  const isAudio = Boolean(item.mimeType && item.mimeType.toLowerCase().startsWith('audio/'));
+  const isTrashed = Boolean(item.deletedAt);
 
   useEffect(() => {
-    if (!canPreviewBinary) return;
+    if (!needsBlob) return;
     let active = true;
     let createdUrl: string | null = null;
-    setPreviewLoading(true);
+    setLoadingPreview(true);
     setPreviewError(null);
-
-    const endpoint = isPrivate
-      ? `/api/vault/private-folder/download/${encodeURIComponent(item.id)}`
-      : `/api/vault/download/${encodeURIComponent(item.id)}`;
-
-    fetchVaultBlob(endpoint, token, isPrivate ? privateToken : null)
+    fetchVaultBlob(`${apiBase}/download/${encodeURIComponent(item.id)}?inline=1`, vaultToken, privateToken)
       .then((res) => {
         if (!active) return;
         if (!res.ok || !res.blob) {
-          setPreviewError('Preview unavailable for this file. Use Download to open it locally.');
+          setPreviewError('Preview could not be loaded. Use Download to open this file.');
           return;
         }
         createdUrl = URL.createObjectURL(res.blob);
         setBlobUrl(createdUrl);
       })
       .catch(() => {
-        if (active) setPreviewError('Could not load file preview.');
+        if (active) setPreviewError('Unable to load preview right now.');
       })
       .finally(() => {
-        if (active) setPreviewLoading(false);
+        if (active) setLoadingPreview(false);
       });
 
     return () => {
       active = false;
       if (createdUrl) URL.revokeObjectURL(createdUrl);
     };
-  }, [canPreviewBinary, isPrivate, item.id, token, privateToken]);
+  }, [apiBase, item.id, needsBlob, privateToken, vaultToken]);
 
-  const handleCopyText = async () => {
-    if (!item.content) return;
+  const handleCopyText = async (text: string, mode: 'content' | 'checksum') => {
     try {
-      await navigator.clipboard.writeText(item.content);
-      setCopied(true);
-      setTimeout(() => setCopied(false), 1800);
+      await navigator.clipboard.writeText(text);
+      if (mode === 'content') {
+        setCopiedContent(true);
+        setTimeout(() => setCopiedContent(false), 1800);
+      } else {
+        setCopiedChecksum(true);
+        setTimeout(() => setCopiedChecksum(false), 1800);
+      }
     } catch {
-      // Clipboard blocked
+      // clipboard unavailable
     }
   };
 
   return (
-    <ModalShell
-      title={item.name}
-      subtitle={`${item.folder || 'General'} · ${getItemTypeLabel(item)} · ${formatBytes(item.sizeBytes)} · Updated ${formatShortDate(item.updatedAt)}`}
-      onClose={onClose}
-      maxWidth="max-w-3xl"
-      footer={
-        <div className="w-full flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={() => onDelete(item)}
-              className="h-9 px-3 rounded-lg border border-rose-500/25 text-rose-300 hover:bg-rose-500/15 text-xs font-medium flex items-center gap-1.5 cursor-pointer"
-            >
-              <Trash2 size={14} />
-              <span>Delete</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => onRenameMove(item)}
-              className="h-9 px-3 rounded-lg border border-white/10 bg-white/5 hover:bg-white/10 text-slate-200 text-xs font-medium flex items-center gap-1.5 cursor-pointer"
-            >
-              <FolderInput size={14} />
-              <span>Rename / Move</span>
-            </button>
-          </div>
-          <div className="flex items-center gap-2">
-            {isTextItem(item) && (
+    <ModalFrame currentTheme={currentTheme} isSecret={isSecret} maxWidth="max-w-3xl" onClose={onClose}>
+      <div className={`px-5 py-4 border-b flex items-start justify-between gap-3 shrink-0 ${p.border}`}>
+        <div className="min-w-0">
+          <div className={`flex flex-wrap items-center gap-2 text-xs mb-1 ${p.muted}`}>
+            <span>{getItemTypeLabel(item)}</span>
+            <span aria-hidden="true">·</span>
+            <span className="truncate">{item.folder || 'General'}</span>
+            {item.encrypted && (
               <>
-                <button
-                  type="button"
-                  onClick={handleCopyText}
-                  className="h-9 px-3 rounded-lg border border-white/10 bg-white/5 hover:bg-white/10 text-slate-200 text-xs font-medium flex items-center gap-1.5 cursor-pointer"
-                >
-                  {copied ? <Check size={14} className="text-emerald-400" /> : <Copy size={14} />}
-                  <span>{copied ? 'Copied' : 'Copy'}</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => onEdit(item)}
-                  className="h-9 px-3.5 rounded-lg bg-[#FF5500] hover:bg-[#e84d00] text-white text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
-                >
-                  <Edit3 size={14} />
-                  <span>Edit</span>
-                </button>
+                <span aria-hidden="true">·</span>
+                <span className={`inline-flex items-center gap-1 ${p.accentText}`}>
+                  <ShieldCheck size={12} /> Encrypted
+                </span>
               </>
             )}
-            <button
-              type="button"
-              onClick={() => onDownload(item)}
-              className="h-9 px-3.5 rounded-lg border border-white/15 bg-white/10 hover:bg-white/15 text-white text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
-            >
-              <Download size={14} />
-              <span>Download</span>
-            </button>
           </div>
+          <h3 className={`text-base sm:text-lg font-semibold break-words ${p.heading}`}>{item.name}</h3>
         </div>
-      }
-    >
-      <div className="space-y-4">
-        {item.description && (
-          <p className="text-sm text-slate-300 leading-relaxed">{item.description}</p>
-        )}
+        <button
+          type="button"
+          onClick={onClose}
+          aria-label="Close preview"
+          className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 cursor-pointer ${p.muted} ${p.hoverBg}`}
+        >
+          <X size={18} />
+        </button>
+      </div>
 
-        {isTextItem(item) ? (
-          <div className="rounded-lg bg-[#080a0f] border border-white/10 p-4 overflow-x-auto">
-            <pre className="text-xs sm:text-sm text-slate-200 font-mono whitespace-pre-wrap break-words leading-relaxed">
-              {item.content || '(Empty document)'}
-            </pre>
-          </div>
-        ) : canPreviewBinary ? (
-          <div className="rounded-lg bg-[#080a0f] border border-white/10 p-3 min-h-[240px] flex items-center justify-center">
-            {previewLoading ? (
-              <div className="flex items-center gap-2 text-xs text-slate-400">
-                <Loader2 size={16} className="animate-spin" />
-                <span>Loading preview...</span>
+      <div className="p-5 overflow-y-auto space-y-5 flex-1">
+        {item.description && <p className={`text-sm leading-relaxed ${p.text}`}>{item.description}</p>}
+
+        {needsBlob && (
+          <div className={`rounded-xl border overflow-hidden ${p.panelAlt}`}>
+            {loadingPreview ? (
+              <div className={`h-56 flex items-center justify-center gap-2.5 text-sm ${p.muted}`}>
+                <Loader2 size={18} className="animate-spin" />
+                <span>Decrypting preview...</span>
               </div>
             ) : previewError ? (
-              <p className="text-xs text-slate-400 text-center">{previewError}</p>
-            ) : blobUrl && isImageItem(item) ? (
-              <img
-                src={blobUrl}
-                alt={item.name}
-                className="max-h-[58vh] w-auto object-contain rounded"
-              />
-            ) : blobUrl && isPdfItem(item) ? (
-              <iframe
-                src={blobUrl}
-                title={item.name}
-                className="w-full h-[58vh] rounded bg-white"
-              />
+              <div className={`p-8 text-center text-sm flex flex-col items-center gap-2 ${p.muted}`}>
+                <AlertCircle size={20} className="text-amber-500" />
+                <span>{previewError}</span>
+              </div>
+            ) : blobUrl ? (
+              isImg ? (
+                <div className="p-3 flex items-center justify-center max-h-[55vh] overflow-auto">
+                  <img src={blobUrl} alt={item.name} className="max-h-[50vh] w-auto rounded-lg object-contain" />
+                </div>
+              ) : isPdf ? (
+                <iframe src={blobUrl} title={item.name} className="w-full h-[55vh] bg-white" />
+              ) : isAudio ? (
+                <div className="p-6">
+                  <audio controls src={blobUrl} className="w-full" />
+                </div>
+              ) : (
+                <video controls src={blobUrl} className="w-full max-h-[55vh] bg-black" />
+              )
             ) : null}
           </div>
-        ) : (
-          <div className="rounded-lg bg-[#080a0f] border border-white/10 p-6 text-center space-y-2">
-            <FileText size={28} className="mx-auto text-slate-500" />
-            <p className="text-sm font-medium text-slate-200">{item.originalFileName || item.name}</p>
-            <p className="text-xs text-slate-400">
-              Inline preview is not supported for this file format. Download to open it directly.
-            </p>
+        )}
+
+        {typeof item.content === 'string' && item.content.length > 0 && (
+          <div className={`rounded-xl border overflow-hidden ${p.panelAlt}`}>
+            <div className={`px-3.5 py-2 border-b flex items-center justify-between ${p.border}`}>
+              <span className={`text-xs font-medium ${p.muted}`}>Content</span>
+              <button
+                type="button"
+                onClick={() => handleCopyText(item.content || '', 'content')}
+                className={`inline-flex items-center gap-1.5 text-xs px-2.5 py-1 rounded-lg cursor-pointer ${p.text} ${p.hoverBg}`}
+              >
+                {copiedContent ? <Check size={13} className="text-emerald-500" /> : <Copy size={13} />}
+                <span>{copiedContent ? 'Copied' : 'Copy'}</span>
+              </button>
+            </div>
+            <pre className={`p-4 text-xs sm:text-sm whitespace-pre-wrap break-words font-mono leading-relaxed max-h-[46vh] overflow-y-auto ${p.text}`}>
+              {item.content}
+            </pre>
           </div>
         )}
 
         {Array.isArray(item.links) && item.links.length > 0 && (
-          <div className="pt-2 space-y-2">
-            <h4 className="text-xs font-medium uppercase tracking-wider text-slate-400">Attached Links</h4>
-            <div className="divide-y divide-white/10 rounded-lg border border-white/10 bg-[#080a0f]">
-              {item.links.map((link, index) => {
-                const safe = isSafeExternalUrl(link.url);
-                return (
-                  <div key={`${link.url}_${index}`} className="px-3.5 py-2.5 flex items-center justify-between gap-3">
-                    <div className="min-w-0">
-                      <p className="text-xs font-medium text-slate-200 truncate">{link.title || link.url}</p>
-                      <p className="text-[11px] text-slate-500 truncate">{link.url}</p>
-                    </div>
-                    {safe && (
-                      <a
-                        href={link.url}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="h-8 px-2.5 rounded-md border border-white/10 hover:bg-white/10 text-xs text-slate-200 flex items-center gap-1.5 shrink-0"
-                      >
-                        <span>Open</span>
-                        <ExternalLink size={12} />
-                      </a>
-                    )}
+          <div className="space-y-2">
+            <h4 className={`text-xs font-semibold ${p.muted}`}>Attached Links</h4>
+            <div className="space-y-1.5">
+              {item.links.filter((l) => isSafeExternalUrl(l.url)).map((link, idx) => (
+                <a
+                  key={`${link.url}_${idx}`}
+                  href={link.url}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className={`flex items-center justify-between gap-3 px-3.5 py-2.5 rounded-xl border transition-colors ${p.panelAlt} ${p.hoverBg}`}
+                >
+                  <div className="min-w-0">
+                    <div className={`text-sm font-medium truncate ${p.heading}`}>{link.title || link.url}</div>
+                    <div className={`text-xs truncate ${p.muted}`}>{link.url}</div>
                   </div>
-                );
-              })}
+                  <ExternalLink size={15} className={`${p.muted} shrink-0`} />
+                </a>
+              ))}
             </div>
           </div>
         )}
+
+        <div className={`grid grid-cols-2 sm:grid-cols-4 gap-3 pt-3 border-t text-xs ${p.border}`}>
+          <div>
+            <div className={p.subtle}>Size</div>
+            <div className={`font-medium mt-0.5 tabular-nums ${p.heading}`}>{formatBytes(item.sizeBytes)}</div>
+          </div>
+          <div>
+            <div className={p.subtle}>Updated</div>
+            <div className={`font-medium mt-0.5 tabular-nums ${p.heading}`}>{formatExactDate(item.updatedAt)}</div>
+          </div>
+          <div>
+            <div className={p.subtle}>Created</div>
+            <div className={`font-medium mt-0.5 tabular-nums ${p.heading}`}>{formatExactDate(item.createdAt)}</div>
+          </div>
+          <div>
+            <div className={p.subtle}>Revision</div>
+            <div className={`font-medium mt-0.5 tabular-nums ${p.heading}`}>v{item.revision || 1}</div>
+          </div>
+        </div>
+
+        {item.checksum && (
+          <div className={`flex items-center justify-between gap-3 px-3.5 py-2.5 rounded-xl border ${p.panelAlt}`}>
+            <div className="min-w-0">
+              <div className={`text-[11px] ${p.subtle}`}>SHA-256 Integrity Checksum</div>
+              <div className={`text-xs font-mono truncate ${p.text}`}>{item.checksum}</div>
+            </div>
+            <button
+              type="button"
+              onClick={() => handleCopyText(item.checksum || '', 'checksum')}
+              className={`h-8 px-2.5 rounded-lg text-xs inline-flex items-center gap-1 shrink-0 cursor-pointer ${p.text} ${p.hoverBg}`}
+            >
+              {copiedChecksum ? <Check size={13} className="text-emerald-500" /> : <Copy size={13} />}
+              <span>{copiedChecksum ? 'Copied' : 'Copy'}</span>
+            </button>
+          </div>
+        )}
       </div>
-    </ModalShell>
+
+      <div className={`px-5 py-3.5 border-t flex flex-wrap items-center justify-between gap-2 shrink-0 ${p.modalFooterBg}`}>
+        <div className="flex items-center gap-2">
+          {!isTrashed && onTrashOrDelete && (
+            <button
+              type="button"
+              onClick={() => onTrashOrDelete(item)}
+              className={`h-10 px-3.5 rounded-xl text-xs font-medium border inline-flex items-center gap-1.5 cursor-pointer ${p.dangerTextBtn}`}
+            >
+              <Trash2 size={14} />
+              <span>Move to Trash</span>
+            </button>
+          )}
+          {isTrashed && onRestore && (
+            <button
+              type="button"
+              onClick={() => onRestore(item)}
+              className={`h-10 px-3.5 rounded-xl text-xs font-medium border inline-flex items-center gap-1.5 cursor-pointer ${p.successBox}`}
+            >
+              <RotateCcw size={14} />
+              <span>Restore</span>
+            </button>
+          )}
+          {isTrashed && onTrashOrDelete && (
+            <button
+              type="button"
+              onClick={() => onTrashOrDelete(item)}
+              className={`h-10 px-3.5 rounded-xl text-xs font-medium border inline-flex items-center gap-1.5 cursor-pointer ${p.dangerBox}`}
+            >
+              <Trash2 size={14} />
+              <span>Delete Forever</span>
+            </button>
+          )}
+        </div>
+        <div className="flex items-center gap-2">
+          {!isTrashed && onRenameMove && (
+            <button
+              type="button"
+              onClick={() => onRenameMove(item)}
+              className={`h-10 px-3.5 rounded-xl text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer ${p.secondaryBtn}`}
+            >
+              <FolderOpen size={14} />
+              <span>Rename / Move</span>
+            </button>
+          )}
+          {!isTrashed && onEdit && item.fileType === 'text' && (
+            <button
+              type="button"
+              onClick={() => onEdit(item)}
+              className={`h-10 px-3.5 rounded-xl text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer ${p.secondaryBtn}`}
+            >
+              <Pencil size={14} />
+              <span>Edit</span>
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => onDownload(item)}
+            className={`h-10 px-4 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer transition-colors ${p.primaryBtn}`}
+          >
+            <Download size={14} />
+            <span>Download</span>
+          </button>
+        </div>
+      </div>
+    </ModalFrame>
   );
 };
 
-// =========================================================================
-// 2. TEXT DOCUMENT EDITOR MODAL (WITH CONFLICT GUARD & DRAFT PRESERVATION)
-// =========================================================================
-interface DocumentEditorModalProps {
-  initialItem: VaultItem | null;
+// ---------------------------------------------------------------------------
+// 3. DOCUMENT EDITOR MODAL
+// ---------------------------------------------------------------------------
+
+export interface DocumentEditorModalProps {
+  initialItem?: VaultItem | null;
   folders: VaultFolder[];
   defaultFolder: string;
-  isPrivate: boolean;
-  onClose: () => void;
+  isSecret?: boolean;
+  currentTheme?: string;
   onSave: (payload: {
     id?: string;
     name: string;
@@ -328,41 +480,39 @@ interface DocumentEditorModalProps {
     folder: string;
     content: string;
     links: VaultLink[];
-    isProtected?: boolean;
     expectedUpdatedAt?: string;
     forceOverwrite?: boolean;
-    clientRequestId: string;
   }) => Promise<{ ok: boolean; error?: string; conflictItem?: VaultItem }>;
+  onClose: () => void;
 }
 
 export const DocumentEditorModal: React.FC<DocumentEditorModalProps> = ({
   initialItem,
   folders,
   defaultFolder,
-  isPrivate,
-  onClose,
-  onSave
+  isSecret = false,
+  currentTheme = 'normal',
+  onSave,
+  onClose
 }) => {
+  const p = getVaultPalette(currentTheme, isSecret);
+  const orderedFolders = buildFolderTree(folders);
   const [name, setName] = useState(initialItem?.name || '');
   const [description, setDescription] = useState(initialItem?.description || '');
   const [folder, setFolder] = useState(initialItem?.folder || defaultFolder);
   const [content, setContent] = useState(initialItem?.content || '');
-  const [links, setLinks] = useState<VaultLink[]>(initialItem?.links ? [...initialItem.links] : []);
-  const [isProtected, setIsProtected] = useState(Boolean(initialItem?.isProtected || isPrivate));
+  const [links, setLinks] = useState<VaultLink[]>(initialItem?.links || []);
   const [newLinkTitle, setNewLinkTitle] = useState('');
   const [newLinkUrl, setNewLinkUrl] = useState('');
-  const [expectedUpdatedAt, setExpectedUpdatedAt] = useState<string | undefined>(initialItem?.updatedAt);
-
-  const [isSaving, setIsSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [conflictItem, setConflictItem] = useState<VaultItem | null>(null);
-  const requestIdRef = useRef<string>(createClientRequestId('doc'));
+  const [isSaving, setIsSaving] = useState(false);
 
-  const handleAddLink = () => {
+  const addLink = () => {
     const trimmedUrl = newLinkUrl.trim();
     if (!trimmedUrl) return;
     if (!isSafeExternalUrl(trimmedUrl)) {
-      setError('Links must start with https:// or http://');
+      setError('Enter a valid http:// or https:// URL.');
       return;
     }
     setLinks((prev) => [...prev, { title: newLinkTitle.trim() || trimmedUrl, url: trimmedUrl, status: 'valid' }]);
@@ -371,154 +521,121 @@ export const DocumentEditorModal: React.FC<DocumentEditorModalProps> = ({
     setError(null);
   };
 
-  const handleSubmit = async (forceOverwrite = false) => {
+  const submit = async (forceOverwrite = false) => {
     if (!name.trim()) {
-      setError('Document title is required.');
+      setError('Enter a title for this note.');
       return;
     }
     setIsSaving(true);
     setError(null);
-    if (forceOverwrite) {
-      requestIdRef.current = createClientRequestId('doc');
-    }
     try {
-      const result = await onSave({
+      const res = await onSave({
         id: initialItem?.id,
         name: name.trim(),
         description: description.trim(),
         folder,
         content,
         links,
-        isProtected,
-        expectedUpdatedAt,
-        forceOverwrite,
-        clientRequestId: requestIdRef.current
+        expectedUpdatedAt: initialItem?.updatedAt,
+        forceOverwrite
       });
-      if (result.conflictItem) {
-        setConflictItem(result.conflictItem);
-        setError(extractVaultErrorMessage(result.error, 'A newer version exists on the server.'));
-        return;
+      if (!res.ok) {
+        if (res.conflictItem) {
+          setConflictItem(res.conflictItem);
+          setError('A newer version of this note was saved on another device.');
+        } else {
+          setError(res.error || 'Could not save note. Your draft is still here.');
+        }
+      } else {
+        onClose();
       }
-      if (!result.ok) {
-        setError(extractVaultErrorMessage(result.error, 'Could not save document. Your draft is preserved — retry when ready.'));
-        return;
-      }
-      onClose();
     } finally {
       setIsSaving(false);
     }
   };
 
-  const handleLoadServerVersion = () => {
-    if (!conflictItem) return;
-    setName(conflictItem.name);
-    setDescription(conflictItem.description || '');
-    setFolder(conflictItem.folder || defaultFolder);
-    setContent(conflictItem.content || '');
-    setLinks(conflictItem.links ? [...conflictItem.links] : []);
-    setExpectedUpdatedAt(conflictItem.updatedAt);
-    setConflictItem(null);
-    setError(null);
-    requestIdRef.current = createClientRequestId('doc');
-  };
-
-  const folderNames = Array.from(new Set([defaultFolder, ...folders.map((f) => f.name), folder].filter(Boolean)));
-  const byteSize = new TextEncoder().encode(content).length;
-
   return (
-    <ModalShell
-      title={initialItem ? 'Edit Text Document' : isPrivate ? 'New Private Document' : 'New Text Document'}
-      subtitle={`${formatBytes(byteSize)} · Changes sync immediately across all sessions`}
-      onClose={onClose}
-      maxWidth="max-w-3xl"
-      footer={
-        <>
-          <button
-            type="button"
-            onClick={onClose}
-            disabled={isSaving}
-            className="h-10 px-4 rounded-lg border border-white/10 bg-white/5 hover:bg-white/10 text-xs font-medium text-slate-300 cursor-pointer"
-          >
-            Cancel
-          </button>
-          <button
-            type="button"
-            onClick={() => void handleSubmit(false)}
-            disabled={isSaving}
-            className={`h-10 px-5 rounded-lg text-white text-xs font-semibold flex items-center gap-2 cursor-pointer disabled:opacity-50 ${
-              isPrivate ? 'bg-rose-600 hover:bg-rose-500' : 'bg-[#FF5500] hover:bg-[#e84d00]'
-            }`}
-          >
-            {isSaving && <Loader2 size={14} className="animate-spin" />}
-            <span>{isSaving ? 'Saving...' : initialItem ? 'Save Changes' : 'Create Document'}</span>
-          </button>
-        </>
-      }
-    >
-      <div className="space-y-4">
+    <ModalFrame currentTheme={currentTheme} isSecret={isSecret} maxWidth="max-w-2xl" onClose={onClose}>
+      <div className={`px-5 py-4 border-b flex items-center justify-between gap-3 shrink-0 ${p.border}`}>
+        <div className="flex items-center gap-2.5">
+          <FileText size={18} className={p.accentText} />
+          <h3 className={`text-base font-semibold ${p.heading}`}>
+            {initialItem ? 'Edit Encrypted Note' : isSecret ? 'New Secret Note' : 'New Encrypted Note'}
+          </h3>
+        </div>
+        <button
+          type="button"
+          onClick={onClose}
+          aria-label="Close editor"
+          className={`w-10 h-10 rounded-xl flex items-center justify-center cursor-pointer ${p.muted} ${p.hoverBg}`}
+        >
+          <X size={18} />
+        </button>
+      </div>
+
+      <form
+        onSubmit={(e) => {
+          e.preventDefault();
+          void submit(false);
+        }}
+        className="p-5 overflow-y-auto space-y-4 flex-1"
+      >
         {error && (
-          <div className="p-3 rounded-lg bg-rose-500/10 border border-rose-500/30 text-rose-300 text-xs space-y-2">
+          <div className={`p-3.5 rounded-xl border text-xs space-y-2.5 ${p.dangerBox}`}>
             <div className="flex items-start gap-2">
-              <AlertCircle size={15} className="shrink-0 mt-0.5 text-rose-400" />
+              <AlertCircle size={15} className="shrink-0 mt-0.5" />
               <span>{error}</span>
             </div>
-            {conflictItem ? (
-              <div className="flex flex-wrap items-center gap-2 pl-6">
+            {conflictItem && (
+              <div className="flex flex-wrap gap-2 pt-1">
                 <button
                   type="button"
-                  onClick={handleLoadServerVersion}
-                  className="h-8 px-3 rounded-md bg-white/10 hover:bg-white/15 text-white text-xs font-medium cursor-pointer"
+                  onClick={() => {
+                    setName(conflictItem.name);
+                    setDescription(conflictItem.description || '');
+                    setContent(conflictItem.content || '');
+                    setLinks(conflictItem.links || []);
+                    setConflictItem(null);
+                    setError(null);
+                  }}
+                  className={`h-8 px-3 rounded-lg text-xs font-medium cursor-pointer ${p.secondaryBtn}`}
                 >
                   Load Latest Version
                 </button>
                 <button
                   type="button"
-                  onClick={() => void handleSubmit(true)}
-                  className="h-8 px-3 rounded-md bg-rose-600 hover:bg-rose-500 text-white text-xs font-medium cursor-pointer"
+                  onClick={() => void submit(true)}
+                  className={`h-8 px-3 rounded-lg text-xs font-semibold cursor-pointer ${p.warningBtn}`}
                 >
-                  Overwrite With My Changes
-                </button>
-              </div>
-            ) : (
-              <div className="pl-6">
-                <button
-                  type="button"
-                  onClick={() => void handleSubmit(false)}
-                  className="inline-flex items-center gap-1.5 text-xs font-medium text-white underline underline-offset-4 cursor-pointer"
-                >
-                  <RefreshCw size={12} />
-                  <span>Retry Save</span>
+                  Keep My Draft & Overwrite
                 </button>
               </div>
             )}
           </div>
         )}
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-          <div>
-            <label className="block text-xs font-medium text-slate-300 mb-1.5">Document Title</label>
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+          <div className="sm:col-span-2">
+            <label className={`block text-xs font-medium mb-1.5 ${p.text}`}>Title</label>
             <input
               type="text"
               value={name}
-              onChange={(e) => {
-                setName(e.target.value);
-                setError(null);
-              }}
-              placeholder="e.g., Windows Activation Notes"
-              className="w-full h-10 bg-[#080a0f] border border-white/15 focus:border-[#FF5500] rounded-lg px-3 text-sm text-white placeholder-slate-500 outline-none"
+              onChange={(e) => { setName(e.target.value); setError(null); }}
+              placeholder="e.g. Server Recovery Checklist"
+              required
+              className={`w-full h-11 rounded-xl border px-3.5 text-sm outline-none ${p.input}`}
             />
           </div>
-
           <div>
-            <label className="block text-xs font-medium text-slate-300 mb-1.5">Folder</label>
+            <label className={`block text-xs font-medium mb-1.5 ${p.text}`}>Folder</label>
             <select
               value={folder}
               onChange={(e) => setFolder(e.target.value)}
-              className="w-full h-10 bg-[#080a0f] border border-white/15 focus:border-[#FF5500] rounded-lg px-3 text-sm text-white outline-none"
+              className={`w-full h-11 rounded-xl border px-3 text-sm outline-none ${p.input}`}
             >
-              {folderNames.map((fName) => (
-                <option key={fName} value={fName} className="bg-[#0f111a]">
-                  {fName}
+              {orderedFolders.map((f) => (
+                <option key={f.id} value={f.name} className={p.selectOption}>
+                  {'— '.repeat(f.depth)}{f.name}
                 </option>
               ))}
             </select>
@@ -526,119 +643,112 @@ export const DocumentEditorModal: React.FC<DocumentEditorModalProps> = ({
         </div>
 
         <div>
-          <label className="block text-xs font-medium text-slate-300 mb-1.5">Summary (optional)</label>
+          <label className={`block text-xs font-medium mb-1.5 ${p.text}`}>Summary (optional)</label>
           <input
             type="text"
             value={description}
             onChange={(e) => setDescription(e.target.value)}
-            placeholder="Brief note about what this document contains"
-            className="w-full h-10 bg-[#080a0f] border border-white/15 focus:border-[#FF5500] rounded-lg px-3 text-sm text-white placeholder-slate-500 outline-none"
+            placeholder="Brief note description"
+            className={`w-full h-10 rounded-xl border px-3.5 text-sm outline-none ${p.input}`}
           />
         </div>
 
         <div>
-          <div className="flex items-center justify-between mb-1.5">
-            <label className="text-xs font-medium text-slate-300">Content</label>
-            <span className="text-[11px] text-slate-500 tabular-nums">{content.length} chars</span>
-          </div>
+          <label className={`block text-xs font-medium mb-1.5 ${p.text}`}>Content</label>
           <textarea
             value={content}
             onChange={(e) => setContent(e.target.value)}
-            rows={11}
-            placeholder="Write commands, notes, scripts, or documentation..."
-            className="w-full bg-[#080a0f] border border-white/15 focus:border-[#FF5500] rounded-lg p-3.5 text-xs sm:text-sm font-mono text-slate-100 placeholder-slate-600 outline-none resize-y leading-relaxed"
+            rows={9}
+            placeholder="Write your notes, commands, or structured records..."
+            className={`w-full rounded-xl border p-3.5 text-sm font-mono outline-none resize-y leading-relaxed ${p.input}`}
           />
         </div>
 
-        {/* Optional Attached Links */}
-        <div className="space-y-2 pt-1">
-          <label className="block text-xs font-medium text-slate-300">Attached Links</label>
+        <div className={`space-y-2.5 pt-2 border-t ${p.border}`}>
+          <div className={`flex items-center gap-1.5 text-xs font-medium ${p.text}`}>
+            <LinkIcon size={13} />
+            <span>Reference Links</span>
+          </div>
+          {links.length > 0 && (
+            <div className="space-y-1.5">
+              {links.map((l, idx) => (
+                <div key={`${l.url}_${idx}`} className={`flex items-center justify-between gap-2 px-3 py-2 rounded-lg border text-xs ${p.panelAlt}`}>
+                  <span className={`truncate ${p.heading}`}>{l.title} — <span className={p.muted}>{l.url}</span></span>
+                  <button
+                    type="button"
+                    onClick={() => setLinks((prev) => prev.filter((_, i) => i !== idx))}
+                    className={`${p.muted} hover:text-rose-500 p-1 cursor-pointer`}
+                    aria-label="Remove link"
+                  >
+                    <X size={13} />
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
           <div className="grid grid-cols-1 sm:grid-cols-[1fr_1.4fr_auto] gap-2">
             <input
               type="text"
               value={newLinkTitle}
               onChange={(e) => setNewLinkTitle(e.target.value)}
-              placeholder="Link label"
-              className="h-9 bg-[#080a0f] border border-white/15 rounded-lg px-3 text-xs text-white placeholder-slate-500 outline-none"
+              placeholder="Label"
+              className={`h-10 rounded-xl border px-3 text-xs outline-none ${p.input}`}
             />
             <input
               type="url"
               value={newLinkUrl}
               onChange={(e) => setNewLinkUrl(e.target.value)}
               placeholder="https://example.com"
-              className="h-9 bg-[#080a0f] border border-white/15 rounded-lg px-3 text-xs text-white placeholder-slate-500 outline-none"
+              className={`h-10 rounded-xl border px-3 text-xs outline-none ${p.input}`}
             />
             <button
               type="button"
-              onClick={handleAddLink}
-              className="h-9 px-3 rounded-lg border border-white/15 bg-white/5 hover:bg-white/10 text-xs font-medium text-slate-200 flex items-center justify-center gap-1 cursor-pointer"
+              onClick={addLink}
+              className={`h-10 px-3.5 rounded-xl text-xs font-medium inline-flex items-center justify-center gap-1 cursor-pointer ${p.secondaryBtn}`}
             >
-              <Plus size={14} />
-              <span>Add</span>
+              <Plus size={14} /> Add
             </button>
           </div>
-          {links.length > 0 && (
-            <div className="divide-y divide-white/10 rounded-lg border border-white/10 bg-[#080a0f]">
-              {links.map((lk, idx) => (
-                <div key={`${lk.url}_${idx}`} className="px-3 py-2 flex items-center justify-between gap-2 text-xs">
-                  <span className="text-slate-300 truncate">
-                    {lk.title} <span className="text-slate-500">· {lk.url}</span>
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => setLinks((prev) => prev.filter((_, i) => i !== idx))}
-                    className="text-slate-500 hover:text-rose-400 p-1 cursor-pointer shrink-0"
-                    aria-label="Remove link"
-                  >
-                    <X size={14} />
-                  </button>
-                </div>
-              ))}
-            </div>
-          )}
         </div>
 
-        {!isPrivate && (
-          <label className="flex items-center gap-2.5 text-xs text-slate-300 cursor-pointer pt-1">
-            <input
-              type="checkbox"
-              checked={isProtected}
-              onChange={(e) => setIsProtected(e.target.checked)}
-              className="w-4 h-4 rounded border-white/20 bg-[#080a0f] accent-[#FF5500]"
-            />
-            <span>Mark as sensitive / protected document</span>
-          </label>
-        )}
-      </div>
-    </ModalShell>
+        <div className={`flex items-center justify-end gap-2.5 pt-3 border-t ${p.border}`}>
+          <button type="button" onClick={onClose} disabled={isSaving} className={`h-10 px-4 rounded-xl text-sm font-medium cursor-pointer ${p.secondaryBtn}`}>
+            Cancel
+          </button>
+          <button type="submit" disabled={isSaving} className={`h-10 px-5 rounded-xl text-sm font-semibold inline-flex items-center gap-2 cursor-pointer disabled:opacity-50 ${p.primaryBtn}`}>
+            {isSaving && <Loader2 size={15} className="animate-spin" />}
+            <span>{isSaving ? 'Saving...' : initialItem ? 'Save Changes' : 'Create Note'}</span>
+          </button>
+        </div>
+      </form>
+    </ModalFrame>
   );
 };
 
-// =========================================================================
-// 3. FILE UPLOAD MODAL (MULTI-FILE + IDEMPOTENT REQUEST IDS)
-// =========================================================================
-interface QueuedUpload {
+// ---------------------------------------------------------------------------
+// 4. MULTI-FILE UPLOAD MODAL
+// ---------------------------------------------------------------------------
+
+interface UploadQueueItem {
   id: string;
-  requestId: string;
   file: File;
-  status: 'pending' | 'uploading' | 'done' | 'error';
-  error?: string;
+  status: 'queued' | 'uploading' | 'done' | 'skipped' | 'error' | 'cancelled';
+  progress: number;
+  message?: string;
 }
 
-interface FileUploadModalProps {
+export interface FileUploadModalProps {
   folders: VaultFolder[];
   defaultFolder: string;
-  isPrivate: boolean;
+  apiBase: string;
+  vaultToken: string;
+  privateToken?: string | null;
+  maxUploadMb?: number;
+  defaultDuplicateMode?: DuplicateMode;
+  isSecret?: boolean;
+  currentTheme?: string;
+  onItemUploaded: (item: VaultItem) => void;
   onClose: () => void;
-  onUploadFile: (payload: {
-    fileName: string;
-    name: string;
-    description: string;
-    folder: string;
-    mimeType: string;
-    base64Data: string;
-    clientRequestId: string;
-  }) => Promise<{ ok: boolean; error?: string }>;
 }
 
 function readFileAsBase64(file: File): Promise<string> {
@@ -653,149 +763,188 @@ function readFileAsBase64(file: File): Promise<string> {
 export const FileUploadModal: React.FC<FileUploadModalProps> = ({
   folders,
   defaultFolder,
-  isPrivate,
-  onClose,
-  onUploadFile
+  apiBase,
+  vaultToken,
+  privateToken,
+  maxUploadMb = Math.round(MAX_UPLOAD_BYTES / (1024 * 1024)),
+  defaultDuplicateMode = 'rename',
+  isSecret = false,
+  currentTheme = 'normal',
+  onItemUploaded,
+  onClose
 }) => {
+  const p = getVaultPalette(currentTheme, isSecret);
+  const orderedFolders = buildFolderTree(folders);
   const [folder, setFolder] = useState(defaultFolder);
   const [description, setDescription] = useState('');
-  const [queue, setQueue] = useState<QueuedUpload[]>([]);
+  const [duplicateMode, setDuplicateMode] = useState<DuplicateMode>(defaultDuplicateMode);
+  const [queue, setQueue] = useState<UploadQueueItem[]>([]);
   const [isDragging, setIsDragging] = useState(false);
-  const [isUploading, setIsUploading] = useState(false);
+  const [isRunning, setIsRunning] = useState(false);
+  const [alertText, setAlertText] = useState<string | null>(null);
+  const controllersRef = useRef<Map<string, AbortController>>(new Map());
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const maxBytes = maxUploadMb * 1024 * 1024;
 
-  const addFiles = (fileList: FileList | null) => {
-    if (!fileList) return;
-    const additions: QueuedUpload[] = [];
-    Array.from(fileList).forEach((file) => {
-      if (file.size > MAX_UPLOAD_BYTES) {
+  const enqueueFiles = useCallback(
+    (incoming: FileList | File[]) => {
+      const rejected: string[] = [];
+      const additions: UploadQueueItem[] = [];
+      Array.from(incoming).forEach((file) => {
+        const ext = file.name.split('.').pop()?.toLowerCase() || '';
+        if (BLOCKED_EXTENSIONS.has(ext)) {
+          rejected.push(`${file.name} (blocked type)`);
+          return;
+        }
+        if (file.size > maxBytes) {
+          rejected.push(`${file.name} (over ${maxUploadMb} MB)`);
+          return;
+        }
         additions.push({
-          id: `${file.name}_${Date.now()}_${Math.random()}`,
-          requestId: createClientRequestId('upl'),
+          id: `${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
           file,
-          status: 'error',
-          error: 'Exceeds 50 MB limit'
+          status: 'queued',
+          progress: 0
         });
-      } else {
-        additions.push({
-          id: `${file.name}_${Date.now()}_${Math.random()}`,
-          requestId: createClientRequestId('upl'),
-          file,
-          status: 'pending'
-        });
+      });
+      setAlertText(rejected.length > 0 ? `Skipped ${rejected.length} file(s): ${rejected.join(', ')}` : null);
+      if (additions.length > 0) setQueue((prev) => [...prev, ...additions]);
+    },
+    [maxBytes, maxUploadMb]
+  );
+
+  const uploadSingle = async (entry: UploadQueueItem) => {
+    const controller = new AbortController();
+    controllersRef.current.set(entry.id, controller);
+    setQueue((prev) =>
+      prev.map((q) => (q.id === entry.id ? { ...q, status: 'uploading', progress: 2, message: undefined } : q))
+    );
+    try {
+      const base64Data = await readFileAsBase64(entry.file);
+      if (controller.signal.aborted) {
+        setQueue((prev) => prev.map((q) => (q.id === entry.id ? { ...q, status: 'cancelled', message: 'Cancelled' } : q)));
+        return;
       }
-    });
-    setQueue((prev) => [...prev, ...additions]);
-  };
-
-  const handleUploadAll = async () => {
-    const pendingItems = queue.filter((q) => q.status === 'pending' || q.status === 'error');
-    if (pendingItems.length === 0) return;
-
-    setIsUploading(true);
-    let anyFailed = false;
-
-    for (const entry of pendingItems) {
-      if (entry.file.size > MAX_UPLOAD_BYTES) {
-        anyFailed = true;
-        continue;
-      }
-      setQueue((prev) =>
-        prev.map((q) => (q.id === entry.id ? { ...q, status: 'uploading', error: undefined } : q))
-      );
-      try {
-        const base64Data = await readFileAsBase64(entry.file);
-        const result = await onUploadFile({
-          fileName: entry.file.name,
+      const res = await uploadVaultFileWithProgress(
+        `${apiBase}/upload`,
+        {
           name: entry.file.name,
+          fileName: entry.file.name,
           description: description.trim(),
           folder,
           mimeType: entry.file.type || 'application/octet-stream',
           base64Data,
-          clientRequestId: entry.requestId
-        });
-        if (result.ok) {
-          setQueue((prev) => prev.map((q) => (q.id === entry.id ? { ...q, status: 'done' } : q)));
+          duplicateMode
+        },
+        {
+          token: vaultToken,
+          privateToken,
+          signal: controller.signal,
+          onProgress: (percent) => {
+            setQueue((prev) => prev.map((q) => (q.id === entry.id ? { ...q, progress: percent } : q)));
+          }
+        }
+      );
+
+      if (controller.signal.aborted) {
+        setQueue((prev) => prev.map((q) => (q.id === entry.id ? { ...q, status: 'cancelled', message: 'Cancelled' } : q)));
+        return;
+      }
+      if (res.ok && res.data?.item) {
+        if (res.data.skipped) {
+          setQueue((prev) =>
+            prev.map((q) => (q.id === entry.id ? { ...q, status: 'skipped', progress: 100, message: 'Skipped duplicate' } : q))
+          );
         } else {
-          anyFailed = true;
+          onItemUploaded(res.data.item);
           setQueue((prev) =>
             prev.map((q) =>
               q.id === entry.id
-                ? { ...q, status: 'error', error: extractVaultErrorMessage(result.error, 'Upload failed') }
+                ? { ...q, status: 'done', progress: 100, message: res.data.replaced ? 'Replaced & encrypted' : 'Encrypted' }
                 : q
             )
           );
         }
-      } catch {
-        anyFailed = true;
+      } else {
         setQueue((prev) =>
-          prev.map((q) => (q.id === entry.id ? { ...q, status: 'error', error: 'Could not read or send file' } : q))
+          prev.map((q) =>
+            q.id === entry.id
+              ? { ...q, status: 'error', message: extractVaultErrorMessage(res.errorMessage, 'Upload failed') }
+              : q
+          )
         );
       }
-    }
-
-    setIsUploading(false);
-    if (!anyFailed) {
-      setTimeout(() => onClose(), 350);
+    } catch {
+      setQueue((prev) =>
+        prev.map((q) => (q.id === entry.id ? { ...q, status: 'error', message: 'Could not read or send file.' } : q))
+      );
+    } finally {
+      controllersRef.current.delete(entry.id);
     }
   };
 
-  const folderNames = Array.from(new Set([defaultFolder, ...folders.map((f) => f.name), folder].filter(Boolean)));
-  const uploadableCount = queue.filter((q) => q.status === 'pending' || (q.status === 'error' && q.file.size <= MAX_UPLOAD_BYTES)).length;
+  const startUploads = async () => {
+    const pending = queue.filter((q) => q.status === 'queued' || q.status === 'error' || q.status === 'cancelled');
+    if (pending.length === 0) return;
+    setIsRunning(true);
+    for (const entry of pending) {
+      await uploadSingle(entry);
+    }
+    setIsRunning(false);
+  };
+
+  const cancelItem = (id: string) => {
+    controllersRef.current.get(id)?.abort();
+    setQueue((prev) => prev.map((q) => (q.id === id && q.status === 'queued' ? { ...q, status: 'cancelled' } : q)));
+  };
+
+  const pendingCount = queue.filter((q) => q.status === 'queued' || q.status === 'error' || q.status === 'cancelled').length;
+
+  useEffect(() => {
+    const controllers = controllersRef.current;
+    return () => {
+      controllers.forEach((ctrl) => ctrl.abort());
+    };
+  }, []);
 
   return (
-    <ModalShell
-      title={isPrivate ? 'Upload to Private Folder' : 'Upload Files'}
-      subtitle="Supports documents, images, PDFs, archives, and text files up to 50 MB each"
-      onClose={onClose}
-      maxWidth="max-w-xl"
-      footer={
-        <>
-          <button
-            type="button"
-            onClick={onClose}
-            disabled={isUploading}
-            className="h-10 px-4 rounded-lg border border-white/10 bg-white/5 hover:bg-white/10 text-xs font-medium text-slate-300 cursor-pointer"
-          >
-            Close
-          </button>
-          <button
-            type="button"
-            onClick={() => void handleUploadAll()}
-            disabled={isUploading || uploadableCount === 0}
-            className={`h-10 px-5 rounded-lg text-white text-xs font-semibold flex items-center gap-2 cursor-pointer disabled:opacity-50 ${
-              isPrivate ? 'bg-rose-600 hover:bg-rose-500' : 'bg-[#FF5500] hover:bg-[#e84d00]'
-            }`}
-          >
-            {isUploading ? <Loader2 size={14} className="animate-spin" /> : <Upload size={14} />}
-            <span>
-              {isUploading
-                ? 'Uploading...'
-                : uploadableCount > 0
-                  ? `Upload ${uploadableCount} File${uploadableCount > 1 ? 's' : ''}`
-                  : 'Select Files'}
-            </span>
-          </button>
-        </>
-      }
-    >
-      <div className="space-y-4">
+    <ModalFrame currentTheme={currentTheme} isSecret={isSecret} maxWidth="max-w-xl" onClose={onClose}>
+      <div className={`px-5 py-4 border-b flex items-center justify-between gap-3 shrink-0 ${p.border}`}>
+        <div className="flex items-center gap-2.5">
+          <Upload size={18} className={p.accentText} />
+          <h3 className={`text-base font-semibold ${p.heading}`}>
+            {isSecret ? 'Upload to Secret Vault' : 'Upload Encrypted Files'}
+          </h3>
+        </div>
+        <button
+          type="button"
+          onClick={onClose}
+          aria-label="Close upload dialog"
+          className={`w-10 h-10 rounded-xl flex items-center justify-center cursor-pointer ${p.muted} ${p.hoverBg}`}
+        >
+          <X size={18} />
+        </button>
+      </div>
+
+      <div className="p-5 overflow-y-auto space-y-4 flex-1">
+        {alertText && (
+          <div className={`px-3.5 py-2.5 rounded-xl border text-xs flex items-start gap-2 ${p.warningBox}`}>
+            <AlertCircle size={15} className="shrink-0 mt-0.5" />
+            <span>{alertText}</span>
+          </div>
+        )}
+
         <div
-          onDragOver={(e) => {
-            e.preventDefault();
-            setIsDragging(true);
-          }}
+          onDragOver={(e) => { e.preventDefault(); setIsDragging(true); }}
           onDragLeave={() => setIsDragging(false)}
           onDrop={(e) => {
             e.preventDefault();
             setIsDragging(false);
-            addFiles(e.dataTransfer.files);
+            if (e.dataTransfer.files?.length) enqueueFiles(e.dataTransfer.files);
           }}
           onClick={() => fileInputRef.current?.click()}
-          className={`border border-dashed rounded-xl p-7 text-center transition-colors cursor-pointer ${
-            isDragging
-              ? 'border-[#FF5500] bg-[#FF5500]/10'
-              : 'border-white/15 bg-[#080a0f] hover:border-white/30'
+          className={`rounded-2xl border-2 border-dashed p-7 text-center transition-colors cursor-pointer ${
+            isDragging ? p.dropzoneActive : p.dropzoneIdle
           }`}
         >
           <input
@@ -804,106 +953,173 @@ export const FileUploadModal: React.FC<FileUploadModalProps> = ({
             multiple
             className="hidden"
             onChange={(e) => {
-              addFiles(e.target.files);
+              if (e.target.files?.length) enqueueFiles(e.target.files);
               e.target.value = '';
             }}
           />
-          <Upload size={24} className="mx-auto text-slate-400 mb-2" />
-          <p className="text-sm font-medium text-white">Drop files here or click to browse</p>
-          <p className="text-xs text-slate-500 mt-1">Maximum 50 MB per file</p>
+          <Upload size={24} className={`mx-auto mb-2.5 ${p.accentText}`} />
+          <div className={`text-sm font-medium ${p.heading}`}>Drop files here or click to browse</div>
+          <div className={`text-xs mt-1 ${p.muted}`}>
+            AES-256-GCM encrypted before storage · Max {maxUploadMb} MB per file
+          </div>
         </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <div>
-            <label className="block text-xs font-medium text-slate-300 mb-1.5">Destination Folder</label>
+            <label className={`block text-xs font-medium mb-1.5 ${p.text}`}>Destination Folder</label>
             <select
               value={folder}
               onChange={(e) => setFolder(e.target.value)}
-              disabled={isUploading}
-              className="w-full h-10 bg-[#080a0f] border border-white/15 rounded-lg px-3 text-sm text-white outline-none"
+              disabled={isRunning}
+              className={`w-full h-10 rounded-xl border px-3 text-sm outline-none ${p.input}`}
             >
-              {folderNames.map((fName) => (
-                <option key={fName} value={fName} className="bg-[#0f111a]">
-                  {fName}
+              {orderedFolders.map((f) => (
+                <option key={f.id} value={f.name} className={p.selectOption}>
+                  {'— '.repeat(f.depth)}{f.name}
                 </option>
               ))}
             </select>
           </div>
           <div>
-            <label className="block text-xs font-medium text-slate-300 mb-1.5">Note (optional)</label>
-            <input
-              type="text"
-              value={description}
-              onChange={(e) => setDescription(e.target.value)}
-              disabled={isUploading}
-              placeholder="Optional description"
-              className="w-full h-10 bg-[#080a0f] border border-white/15 rounded-lg px-3 text-sm text-white placeholder-slate-500 outline-none"
-            />
+            <label className={`block text-xs font-medium mb-1.5 ${p.text}`}>If Filename Exists</label>
+            <select
+              value={duplicateMode}
+              onChange={(e) => setDuplicateMode(e.target.value as DuplicateMode)}
+              disabled={isRunning}
+              className={`w-full h-10 rounded-xl border px-3 text-sm outline-none ${p.input}`}
+            >
+              <option value="rename" className={p.selectOption}>Keep both (auto-rename)</option>
+              <option value="replace" className={p.selectOption}>Replace existing file</option>
+              <option value="skip" className={p.selectOption}>Skip duplicate</option>
+            </select>
           </div>
         </div>
 
+        <div>
+          <label className={`block text-xs font-medium mb-1.5 ${p.text}`}>Description (optional)</label>
+          <input
+            type="text"
+            value={description}
+            onChange={(e) => setDescription(e.target.value)}
+            placeholder="Applied to uploaded files"
+            className={`w-full h-10 rounded-xl border px-3.5 text-sm outline-none ${p.input}`}
+          />
+        </div>
+
         {queue.length > 0 && (
-          <div className="divide-y divide-white/10 rounded-lg border border-white/10 bg-[#080a0f] max-h-52 overflow-y-auto">
+          <div className="space-y-2 max-h-56 overflow-y-auto pr-1">
             {queue.map((entry) => (
-              <div key={entry.id} className="px-3.5 py-2.5 flex items-center justify-between gap-3">
-                <div className="min-w-0">
-                  <p className="text-xs font-medium text-slate-200 truncate">{entry.file.name}</p>
-                  <p className="text-[11px] text-slate-500 tabular-nums">
-                    {formatBytes(entry.file.size)}
-                    {entry.error ? <span className="text-rose-400"> · {entry.error}</span> : null}
-                  </p>
+              <div key={entry.id} className={`p-3 rounded-xl border space-y-2 ${p.panelAlt}`}>
+                <div className="flex items-center justify-between gap-2">
+                  <div className="min-w-0">
+                    <div className={`text-xs font-medium truncate ${p.heading}`}>{entry.file.name}</div>
+                    <div className={`text-[11px] tabular-nums ${p.muted}`}>
+                      {formatBytes(entry.file.size)}
+                      {entry.message ? ` · ${entry.message}` : ''}
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    {entry.status === 'done' && <Check size={15} className="text-emerald-500" />}
+                    {entry.status === 'skipped' && <Ban size={14} className={p.muted} />}
+                    {entry.status === 'uploading' && (
+                      <button
+                        type="button"
+                        onClick={() => cancelItem(entry.id)}
+                        className={`text-[11px] px-2 py-1 rounded-lg border cursor-pointer ${p.dangerTextBtn}`}
+                      >
+                        Cancel
+                      </button>
+                    )}
+                    {(entry.status === 'error' || entry.status === 'cancelled') && !isRunning && (
+                      <button
+                        type="button"
+                        onClick={() => void uploadSingle(entry)}
+                        className={`text-[11px] px-2 py-1 rounded-lg cursor-pointer ${p.secondaryBtn}`}
+                      >
+                        Retry
+                      </button>
+                    )}
+                    {entry.status !== 'uploading' && !isRunning && (
+                      <button
+                        type="button"
+                        onClick={() => setQueue((prev) => prev.filter((q) => q.id !== entry.id))}
+                        aria-label="Remove from queue"
+                        className={`p-1 cursor-pointer ${p.muted} hover:text-rose-500`}
+                      >
+                        <X size={13} />
+                      </button>
+                    )}
+                  </div>
                 </div>
-                <div className="flex items-center gap-2 shrink-0">
-                  {entry.status === 'uploading' && <Loader2 size={14} className="animate-spin text-[#FF5500]" />}
-                  {entry.status === 'done' && <Check size={14} className="text-emerald-400" />}
-                  {entry.status === 'error' && <AlertCircle size={14} className="text-rose-400" />}
-                  {!isUploading && entry.status !== 'done' && (
-                    <button
-                      type="button"
-                      onClick={() => setQueue((prev) => prev.filter((q) => q.id !== entry.id))}
-                      className="text-slate-500 hover:text-white p-1 cursor-pointer"
-                      aria-label="Remove file"
-                    >
-                      <X size={14} />
-                    </button>
-                  )}
-                </div>
+                {(entry.status === 'uploading' || entry.status === 'done') && (
+                  <div className={`h-1.5 rounded-full overflow-hidden ${p.subtleSurface}`}>
+                    <div
+                      className={`h-full transition-all duration-200 ${entry.status === 'done' ? 'bg-emerald-500' : p.accentProgress}`}
+                      style={{ width: `${entry.progress}%` }}
+                    />
+                  </div>
+                )}
               </div>
             ))}
           </div>
         )}
       </div>
-    </ModalShell>
+
+      <div className={`px-5 py-3.5 border-t flex items-center justify-between gap-2 shrink-0 ${p.modalFooterBg}`}>
+        <span className={`text-xs tabular-nums ${p.muted}`}>
+          {queue.length === 0 ? 'No files selected' : `${queue.length} file(s) in queue`}
+        </span>
+        <div className="flex items-center gap-2">
+          <button type="button" onClick={onClose} className={`h-10 px-4 rounded-xl text-sm font-medium cursor-pointer ${p.secondaryBtn}`}>
+            {queue.some((q) => q.status === 'done') && pendingCount === 0 ? 'Done' : 'Close'}
+          </button>
+          {pendingCount > 0 && (
+            <button
+              type="button"
+              onClick={() => void startUploads()}
+              disabled={isRunning}
+              className={`h-10 px-5 rounded-xl text-sm font-semibold inline-flex items-center gap-2 cursor-pointer disabled:opacity-50 ${p.primaryBtn}`}
+            >
+              {isRunning && <Loader2 size={15} className="animate-spin" />}
+              <span>{isRunning ? 'Encrypting & Uploading...' : `Upload ${pendingCount} File${pendingCount > 1 ? 's' : ''}`}</span>
+            </button>
+          )}
+        </div>
+      </div>
+    </ModalFrame>
   );
 };
 
-// =========================================================================
-// 4. RENAME / MOVE ITEM MODAL
-// =========================================================================
-interface RenameMoveModalProps {
+// ---------------------------------------------------------------------------
+// 5. RENAME / MOVE ITEM MODAL
+// ---------------------------------------------------------------------------
+
+export interface RenameMoveModalProps {
   item: VaultItem;
   folders: VaultFolder[];
-  defaultFolder: string;
+  isSecret?: boolean;
+  currentTheme?: string;
+  onSave: (payload: { id: string; name: string; folder: string; description: string }) => Promise<{ ok: boolean; error?: string }>;
   onClose: () => void;
-  onSubmit: (payload: { name: string; folder: string; description: string }) => Promise<{ ok: boolean; error?: string }>;
 }
 
 export const RenameMoveModal: React.FC<RenameMoveModalProps> = ({
   item,
   folders,
-  defaultFolder,
-  onClose,
-  onSubmit
+  isSecret = false,
+  currentTheme = 'normal',
+  onSave,
+  onClose
 }) => {
+  const p = getVaultPalette(currentTheme, isSecret);
+  const orderedFolders = buildFolderTree(folders);
   const [name, setName] = useState(item.name);
-  const [folder, setFolder] = useState(item.folder || defaultFolder);
+  const [folder, setFolder] = useState(item.folder || orderedFolders[0]?.name || '');
   const [description, setDescription] = useState(item.description || '');
-  const [isSaving, setIsSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [isSaving, setIsSaving] = useState(false);
 
-  const folderNames = Array.from(new Set([defaultFolder, ...folders.map((f) => f.name), folder].filter(Boolean)));
-
-  const handleSave = async (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!name.trim()) {
       setError('Item name is required.');
@@ -912,104 +1128,99 @@ export const RenameMoveModal: React.FC<RenameMoveModalProps> = ({
     setIsSaving(true);
     setError(null);
     try {
-      const res = await onSubmit({ name: name.trim(), folder, description: description.trim() });
-      if (!res.ok) {
-        setError(extractVaultErrorMessage(res.error, 'Could not update item.'));
-        return;
-      }
-      onClose();
+      const res = await onSave({ id: item.id, name: name.trim(), folder, description: description.trim() });
+      if (!res.ok) setError(res.error || 'Could not update item.');
+      else onClose();
     } finally {
       setIsSaving(false);
     }
   };
 
   return (
-    <ModalShell title="Rename or Move Item" onClose={onClose} maxWidth="max-w-md">
-      <form onSubmit={handleSave} className="space-y-4">
-        {error && (
-          <div className="p-3 rounded-lg bg-rose-500/10 border border-rose-500/30 text-rose-300 text-xs flex items-center gap-2">
-            <AlertCircle size={14} className="shrink-0" />
-            <span>{error}</span>
-          </div>
-        )}
+    <ModalFrame currentTheme={currentTheme} isSecret={isSecret} maxWidth="max-w-md" onClose={onClose}>
+      <div className={`px-5 py-4 border-b flex items-center justify-between ${p.border}`}>
+        <h3 className={`text-base font-semibold ${p.heading}`}>Rename or Move Item</h3>
+        <button type="button" onClick={onClose} aria-label="Close" className={`w-9 h-9 rounded-lg flex items-center justify-center cursor-pointer ${p.muted} ${p.hoverBg}`}>
+          <X size={17} />
+        </button>
+      </div>
+      <form onSubmit={handleSubmit} className="p-5 space-y-4">
+        {error && <div className={`px-3.5 py-2.5 rounded-xl border text-xs ${p.dangerBox}`}>{error}</div>}
         <div>
-          <label className="block text-xs font-medium text-slate-300 mb-1.5">Name</label>
-          <input
-            type="text"
-            value={name}
-            onChange={(e) => setName(e.target.value)}
-            className="w-full h-10 bg-[#080a0f] border border-white/15 focus:border-[#FF5500] rounded-lg px-3 text-sm text-white outline-none"
-          />
+          <label className={`block text-xs font-medium mb-1.5 ${p.text}`}>Name</label>
+          <input type="text" value={name} onChange={(e) => setName(e.target.value)} required className={`w-full h-11 rounded-xl border px-3.5 text-sm outline-none ${p.input}`} />
         </div>
         <div>
-          <label className="block text-xs font-medium text-slate-300 mb-1.5">Folder</label>
-          <select
-            value={folder}
-            onChange={(e) => setFolder(e.target.value)}
-            className="w-full h-10 bg-[#080a0f] border border-white/15 focus:border-[#FF5500] rounded-lg px-3 text-sm text-white outline-none"
-          >
-            {folderNames.map((fName) => (
-              <option key={fName} value={fName} className="bg-[#0f111a]">
-                {fName}
+          <label className={`block text-xs font-medium mb-1.5 ${p.text}`}>Folder</label>
+          <select value={folder} onChange={(e) => setFolder(e.target.value)} className={`w-full h-11 rounded-xl border px-3 text-sm outline-none ${p.input}`}>
+            {orderedFolders.map((f) => (
+              <option key={f.id} value={f.name} className={p.selectOption}>
+                {'— '.repeat(f.depth)}{f.name}
               </option>
             ))}
           </select>
         </div>
         <div>
-          <label className="block text-xs font-medium text-slate-300 mb-1.5">Description</label>
-          <input
-            type="text"
-            value={description}
-            onChange={(e) => setDescription(e.target.value)}
-            placeholder="Optional summary"
-            className="w-full h-10 bg-[#080a0f] border border-white/15 focus:border-[#FF5500] rounded-lg px-3 text-sm text-white placeholder-slate-500 outline-none"
-          />
+          <label className={`block text-xs font-medium mb-1.5 ${p.text}`}>Description</label>
+          <input type="text" value={description} onChange={(e) => setDescription(e.target.value)} placeholder="Optional summary" className={`w-full h-10 rounded-xl border px-3.5 text-sm outline-none ${p.input}`} />
         </div>
         <div className="flex items-center justify-end gap-2 pt-2">
-          <button
-            type="button"
-            onClick={onClose}
-            className="h-10 px-4 rounded-lg border border-white/10 bg-white/5 hover:bg-white/10 text-xs font-medium text-slate-300 cursor-pointer"
-          >
-            Cancel
-          </button>
-          <button
-            type="submit"
-            disabled={isSaving}
-            className="h-10 px-5 rounded-lg bg-[#FF5500] hover:bg-[#e84d00] text-white text-xs font-semibold flex items-center gap-2 cursor-pointer disabled:opacity-50"
-          >
-            {isSaving && <Loader2 size={14} className="animate-spin" />}
+          <button type="button" onClick={onClose} className={`h-10 px-4 rounded-xl text-sm font-medium cursor-pointer ${p.secondaryBtn}`}>Cancel</button>
+          <button type="submit" disabled={isSaving} className={`h-10 px-5 rounded-xl text-sm font-semibold inline-flex items-center gap-2 cursor-pointer disabled:opacity-50 ${p.primaryBtn}`}>
+            {isSaving && <Loader2 size={15} className="animate-spin" />}
             <span>Save</span>
           </button>
         </div>
       </form>
-    </ModalShell>
+    </ModalFrame>
   );
 };
 
-// =========================================================================
-// 5. CREATE / RENAME FOLDER MODAL
-// =========================================================================
-const FOLDER_COLORS = ['#FF5500', '#38BDF8', '#10B981', '#F59E0B', '#A855F7', '#F43F5E', '#64748B'];
+// ---------------------------------------------------------------------------
+// 6. FOLDER CREATE / EDIT MODAL
+// ---------------------------------------------------------------------------
 
-interface FolderFormModalProps {
-  existingFolder?: VaultFolder | null;
-  isPrivate: boolean;
+export interface FolderFormModalProps {
+  initialFolder?: VaultFolder | null;
+  defaultParentId?: string | null;
+  folders: VaultFolder[];
+  isSecret?: boolean;
+  currentTheme?: string;
+  onSave: (payload: { id?: string; name: string; parentId: string | null; color: string }) => Promise<{ ok: boolean; error?: string }>;
   onClose: () => void;
-  onSubmit: (payload: { name: string; color: string; clientRequestId: string }) => Promise<{ ok: boolean; error?: string }>;
 }
 
 export const FolderFormModal: React.FC<FolderFormModalProps> = ({
-  existingFolder,
-  isPrivate,
-  onClose,
-  onSubmit
+  initialFolder,
+  defaultParentId = null,
+  folders,
+  isSecret = false,
+  currentTheme = 'normal',
+  onSave,
+  onClose
 }) => {
-  const [name, setName] = useState(existingFolder?.name || '');
-  const [color, setColor] = useState(existingFolder?.color || (isPrivate ? '#F43F5E' : '#FF5500'));
-  const [isSaving, setIsSaving] = useState(false);
+  const p = getVaultPalette(currentTheme, isSecret);
+  const [name, setName] = useState(initialFolder?.name || '');
+  const [parentId, setParentId] = useState<string>(initialFolder?.parentId ?? defaultParentId ?? '');
+  const [color, setColor] = useState(initialFolder?.color || (isSecret ? '#7C3AED' : '#E90005'));
   const [error, setError] = useState<string | null>(null);
-  const reqIdRef = useRef<string>(createClientRequestId('fld'));
+  const [isSaving, setIsSaving] = useState(false);
+
+  const blockedIds = new Set<string>();
+  if (initialFolder) {
+    blockedIds.add(initialFolder.id);
+    let added = true;
+    while (added) {
+      added = false;
+      for (const f of folders) {
+        if (f.parentId && blockedIds.has(f.parentId) && !blockedIds.has(f.id)) {
+          blockedIds.add(f.id);
+          added = true;
+        }
+      }
+    }
+  }
+  const eligibleParents = buildFolderTree(folders).filter((f) => !blockedIds.has(f.id));
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -1020,299 +1231,188 @@ export const FolderFormModal: React.FC<FolderFormModalProps> = ({
     setIsSaving(true);
     setError(null);
     try {
-      const res = await onSubmit({ name: name.trim(), color, clientRequestId: reqIdRef.current });
-      if (!res.ok) {
-        setError(extractVaultErrorMessage(res.error, 'Could not save folder.'));
-        return;
-      }
-      onClose();
+      const res = await onSave({ id: initialFolder?.id, name: name.trim(), parentId: parentId || null, color });
+      if (!res.ok) setError(res.error || 'Could not save folder.');
+      else onClose();
     } finally {
       setIsSaving(false);
     }
   };
 
   return (
-    <ModalShell
-      title={existingFolder ? 'Rename Folder' : isPrivate ? 'New Private Folder' : 'New Folder'}
-      onClose={onClose}
-      maxWidth="max-w-md"
-    >
-      <form onSubmit={handleSubmit} className="space-y-4">
-        {error && (
-          <div className="p-3 rounded-lg bg-rose-500/10 border border-rose-500/30 text-rose-300 text-xs flex items-center gap-2">
-            <AlertCircle size={14} className="shrink-0" />
-            <span>{error}</span>
-          </div>
-        )}
+    <ModalFrame currentTheme={currentTheme} isSecret={isSecret} maxWidth="max-w-md" onClose={onClose}>
+      <div className={`px-5 py-4 border-b flex items-center justify-between ${p.border}`}>
+        <h3 className={`text-base font-semibold ${p.heading}`}>
+          {initialFolder ? 'Edit Folder' : isSecret ? 'Create Secret Folder' : 'Create Folder'}
+        </h3>
+        <button type="button" onClick={onClose} aria-label="Close" className={`w-9 h-9 rounded-lg flex items-center justify-center cursor-pointer ${p.muted} ${p.hoverBg}`}>
+          <X size={17} />
+        </button>
+      </div>
+      <form onSubmit={handleSubmit} className="p-5 space-y-4">
+        {error && <div className={`px-3.5 py-2.5 rounded-xl border text-xs ${p.dangerBox}`}>{error}</div>}
         <div>
-          <label className="block text-xs font-medium text-slate-300 mb-1.5">Folder Name</label>
-          <input
-            type="text"
-            value={name}
-            onChange={(e) => {
-              setName(e.target.value);
-              setError(null);
-            }}
-            placeholder="e.g., Client Backups"
-            className="w-full h-10 bg-[#080a0f] border border-white/15 focus:border-[#FF5500] rounded-lg px-3 text-sm text-white placeholder-slate-500 outline-none"
-          />
+          <label className={`block text-xs font-medium mb-1.5 ${p.text}`}>Folder Name</label>
+          <input type="text" value={name} onChange={(e) => setName(e.target.value)} placeholder="e.g. Production Backups" required className={`w-full h-11 rounded-xl border px-3.5 text-sm outline-none ${p.input}`} />
         </div>
         <div>
-          <label className="block text-xs font-medium text-slate-300 mb-2">Folder Accent</label>
+          <label className={`block text-xs font-medium mb-1.5 ${p.text}`}>Parent Folder</label>
+          <select value={parentId} onChange={(e) => setParentId(e.target.value)} className={`w-full h-11 rounded-xl border px-3 text-sm outline-none ${p.input}`}>
+            <option value="" className={p.selectOption}>Top-level folder</option>
+            {eligibleParents.map((f) => (
+              <option key={f.id} value={f.id} className={p.selectOption}>
+                {'— '.repeat(f.depth)}{f.name}
+              </option>
+            ))}
+          </select>
+        </div>
+        <div>
+          <label className={`block text-xs font-medium mb-2 ${p.text}`}>Accent Color</label>
           <div className="flex items-center gap-2.5">
-            {FOLDER_COLORS.map((hex) => (
+            {FOLDER_SWATCHES.map((swatch) => (
               <button
-                key={hex}
+                key={swatch.value}
                 type="button"
-                onClick={() => setColor(hex)}
-                aria-label={`Select color ${hex}`}
-                style={{ backgroundColor: hex }}
-                className={`w-7 h-7 rounded-md cursor-pointer transition-transform ${
-                  color === hex ? 'ring-2 ring-white ring-offset-2 ring-offset-[#0f111a] scale-105' : 'opacity-75 hover:opacity-100'
+                aria-label={swatch.label}
+                onClick={() => setColor(swatch.value)}
+                className={`w-8 h-8 rounded-full transition-transform cursor-pointer ${
+                  color === swatch.value ? `ring-2 ring-current ring-offset-2 ${p.ringOffset} ${p.heading} scale-110` : 'opacity-80 hover:opacity-100'
                 }`}
+                style={{ backgroundColor: swatch.value }}
               />
             ))}
           </div>
         </div>
         <div className="flex items-center justify-end gap-2 pt-2">
-          <button
-            type="button"
-            onClick={onClose}
-            className="h-10 px-4 rounded-lg border border-white/10 bg-white/5 hover:bg-white/10 text-xs font-medium text-slate-300 cursor-pointer"
-          >
-            Cancel
-          </button>
-          <button
-            type="submit"
-            disabled={isSaving}
-            className="h-10 px-5 rounded-lg bg-[#FF5500] hover:bg-[#e84d00] text-white text-xs font-semibold flex items-center gap-2 cursor-pointer disabled:opacity-50"
-          >
-            {isSaving && <Loader2 size={14} className="animate-spin" />}
-            <span>{existingFolder ? 'Save Folder' : 'Create Folder'}</span>
+          <button type="button" onClick={onClose} className={`h-10 px-4 rounded-xl text-sm font-medium cursor-pointer ${p.secondaryBtn}`}>Cancel</button>
+          <button type="submit" disabled={isSaving} className={`h-10 px-5 rounded-xl text-sm font-semibold inline-flex items-center gap-2 cursor-pointer disabled:opacity-50 ${p.primaryBtn}`}>
+            {isSaving && <Loader2 size={15} className="animate-spin" />}
+            <span>{initialFolder ? 'Save Folder' : 'Create Folder'}</span>
           </button>
         </div>
       </form>
-    </ModalShell>
+    </ModalFrame>
   );
 };
 
-// =========================================================================
-// 6. CHANGE PASSWORD MODAL (MAIN VAULT OR PRIVATE FOLDER)
-// =========================================================================
-interface PasswordSettingsModalProps {
+// ---------------------------------------------------------------------------
+// 7. PASSWORD CHANGE MODAL
+// ---------------------------------------------------------------------------
+
+export interface PasswordSettingsModalProps {
   mode: 'vault' | 'private';
+  currentTheme?: string;
+  onChangePassword: (currentPassword: string, newPassword: string) => Promise<{ ok: boolean; error?: string }>;
   onClose: () => void;
-  onChangePassword: (currentPassword: string, newPassword: string) => Promise<{ ok: boolean; error?: string; message?: string }>;
 }
 
 export const PasswordSettingsModal: React.FC<PasswordSettingsModalProps> = ({
   mode,
-  onClose,
-  onChangePassword
+  currentTheme = 'normal',
+  onChangePassword,
+  onClose
 }) => {
-  const [currentPw, setCurrentPw] = useState('');
-  const [newPw, setNewPw] = useState('');
-  const [confirmPw, setConfirmPw] = useState('');
+  const isSecret = mode === 'private';
+  const p = getVaultPalette(currentTheme, isSecret);
+  const [currentPassword, setCurrentPassword] = useState('');
+  const [newPassword, setNewPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
   const [showPw, setShowPw] = useState(false);
-  const [isSaving, setIsSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [successMsg, setSuccessMsg] = useState<string | null>(null);
-
-  const isPrivate = mode === 'private';
+  const [isSaving, setIsSaving] = useState(false);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    const cleanedCurrent = sanitizePasswordInput(currentPw);
-    const cleanedNew = sanitizePasswordInput(newPw);
-    const cleanedConfirm = sanitizePasswordInput(confirmPw);
-
-    if (!cleanedCurrent) {
-      setError('Current password is required.');
-      return;
-    }
-    if (cleanedNew.length < 8) {
-      setError('New password must be at least 8 characters long.');
-      return;
-    }
-    if (cleanedNew !== cleanedConfirm) {
-      setError('New passwords do not match.');
-      return;
-    }
-
+    const cur = sanitizePasswordInput(currentPassword);
+    const next = sanitizePasswordInput(newPassword);
+    const confirm = sanitizePasswordInput(confirmPassword);
+    if (!cur) { setError('Enter your current password.'); return; }
+    if (next.length < 8) { setError('New password must be at least 8 characters long.'); return; }
+    if (next !== confirm) { setError('New passwords do not match.'); return; }
     setIsSaving(true);
     setError(null);
     try {
-      const res = await onChangePassword(cleanedCurrent, cleanedNew);
-      if (!res.ok) {
-        setError(extractVaultErrorMessage(res.error, 'Could not update password.'));
-        return;
-      }
-      setSuccessMsg(extractVaultErrorMessage(res.message, 'Password updated securely.'));
-      setTimeout(() => onClose(), 900);
+      const res = await onChangePassword(cur, next);
+      if (!res.ok) setError(res.error || 'Could not update password.');
+      else onClose();
     } finally {
       setIsSaving(false);
     }
   };
 
   return (
-    <ModalShell
-      title={isPrivate ? 'Change Private Folder Password' : 'Change Vault Password'}
-      subtitle="All active sessions will lock after the password is updated."
-      onClose={onClose}
-      maxWidth="max-w-md"
-    >
-      <form onSubmit={handleSubmit} className="space-y-3.5">
-        {error && (
-          <div className="p-3 rounded-lg bg-rose-500/10 border border-rose-500/30 text-rose-300 text-xs flex items-center gap-2">
-            <AlertCircle size={14} className="shrink-0" />
-            <span>{error}</span>
-          </div>
-        )}
-        {successMsg && (
-          <div className="p-3 rounded-lg bg-emerald-500/10 border border-emerald-500/30 text-emerald-300 text-xs flex items-center gap-2">
-            <Check size={14} className="shrink-0" />
-            <span>{successMsg}</span>
-          </div>
-        )}
+    <ModalFrame currentTheme={currentTheme} isSecret={isSecret} maxWidth="max-w-md" onClose={onClose}>
+      <div className={`px-5 py-4 border-b flex items-center justify-between ${p.border}`}>
+        <div className="flex items-center gap-2.5">
+          <Lock size={17} className={p.accentText} />
+          <h3 className={`text-base font-semibold ${p.heading}`}>
+            {isSecret ? 'Change Secret Vault Password' : 'Change Main Vault Password'}
+          </h3>
+        </div>
+        <button type="button" onClick={onClose} aria-label="Close" className={`w-9 h-9 rounded-lg flex items-center justify-center cursor-pointer ${p.muted} ${p.hoverBg}`}>
+          <X size={17} />
+        </button>
+      </div>
+      <form onSubmit={handleSubmit} className="p-5 space-y-4">
+        <p className={`text-xs leading-relaxed ${p.muted}`}>
+          {isSecret
+            ? 'Secret Vault credentials must stay different from your Main Vault password. Active Secret Vault sessions will lock after saving.'
+            : 'All active Vault sessions will lock after updating your password so you can sign in with the new credential.'}
+        </p>
+        {error && <div className={`px-3.5 py-2.5 rounded-xl border text-xs ${p.dangerBox}`}>{error}</div>}
         <div>
-          <label className="block text-xs font-medium text-slate-300 mb-1.5">Current Password</label>
+          <label className={`block text-xs font-medium mb-1.5 ${p.text}`}>Current Password</label>
           <div className="relative">
             <input
               type={showPw ? 'text' : 'password'}
-              value={currentPw}
-              onChange={(e) => {
-                setCurrentPw(e.target.value);
-                setError(null);
-              }}
+              value={currentPassword}
+              onChange={(e) => setCurrentPassword(e.target.value)}
               autoComplete="current-password"
-              className="w-full h-10 bg-[#080a0f] border border-white/15 focus:border-[#FF5500] rounded-lg pl-3 pr-10 text-sm text-white outline-none"
+              required
+              className={`w-full h-11 rounded-xl border pl-3.5 pr-11 text-sm outline-none ${p.input}`}
             />
             <button
               type="button"
               onClick={() => setShowPw((v) => !v)}
-              className="absolute right-1.5 top-1/2 -translate-y-1/2 w-8 h-8 flex items-center justify-center text-slate-400 hover:text-white cursor-pointer"
               aria-label={showPw ? 'Hide passwords' : 'Show passwords'}
+              className={`absolute right-1 top-1/2 -translate-y-1/2 w-9 h-9 flex items-center justify-center cursor-pointer ${p.muted}`}
             >
-              {showPw ? <EyeOff size={15} /> : <Eye size={15} />}
+              {showPw ? <EyeOff size={16} /> : <Eye size={16} />}
             </button>
           </div>
         </div>
         <div>
-          <label className="block text-xs font-medium text-slate-300 mb-1.5">New Password (min 8 characters)</label>
+          <label className={`block text-xs font-medium mb-1.5 ${p.text}`}>New Password</label>
           <input
             type={showPw ? 'text' : 'password'}
-            value={newPw}
-            onChange={(e) => {
-              setNewPw(e.target.value);
-              setError(null);
-            }}
+            value={newPassword}
+            onChange={(e) => setNewPassword(e.target.value)}
+            placeholder="Minimum 8 characters"
             autoComplete="new-password"
-            className="w-full h-10 bg-[#080a0f] border border-white/15 focus:border-[#FF5500] rounded-lg px-3 text-sm text-white outline-none"
+            required
+            className={`w-full h-11 rounded-xl border px-3.5 text-sm outline-none ${p.input}`}
           />
         </div>
         <div>
-          <label className="block text-xs font-medium text-slate-300 mb-1.5">Confirm New Password</label>
+          <label className={`block text-xs font-medium mb-1.5 ${p.text}`}>Confirm New Password</label>
           <input
             type={showPw ? 'text' : 'password'}
-            value={confirmPw}
-            onChange={(e) => {
-              setConfirmPw(e.target.value);
-              setError(null);
-            }}
+            value={confirmPassword}
+            onChange={(e) => setConfirmPassword(e.target.value)}
+            placeholder="Re-enter new password"
             autoComplete="new-password"
-            className="w-full h-10 bg-[#080a0f] border border-white/15 focus:border-[#FF5500] rounded-lg px-3 text-sm text-white outline-none"
+            required
+            className={`w-full h-11 rounded-xl border px-3.5 text-sm outline-none ${p.input}`}
           />
         </div>
         <div className="flex items-center justify-end gap-2 pt-2">
-          <button
-            type="button"
-            onClick={onClose}
-            className="h-10 px-4 rounded-lg border border-white/10 bg-white/5 hover:bg-white/10 text-xs font-medium text-slate-300 cursor-pointer"
-          >
-            Cancel
-          </button>
-          <button
-            type="submit"
-            disabled={isSaving}
-            className={`h-10 px-5 rounded-lg text-white text-xs font-semibold flex items-center gap-2 cursor-pointer disabled:opacity-50 ${
-              isPrivate ? 'bg-rose-600 hover:bg-rose-500' : 'bg-[#FF5500] hover:bg-[#e84d00]'
-            }`}
-          >
-            {isSaving ? <Loader2 size={14} className="animate-spin" /> : isPrivate ? <Shield size={14} /> : <KeyRound size={14} />}
+          <button type="button" onClick={onClose} className={`h-10 px-4 rounded-xl text-sm font-medium cursor-pointer ${p.secondaryBtn}`}>Cancel</button>
+          <button type="submit" disabled={isSaving} className={`h-10 px-5 rounded-xl text-sm font-semibold inline-flex items-center gap-2 cursor-pointer disabled:opacity-50 ${p.primaryBtn}`}>
+            {isSaving && <Loader2 size={15} className="animate-spin" />}
             <span>Update Password</span>
           </button>
         </div>
       </form>
-    </ModalShell>
+    </ModalFrame>
   );
 };
-
-// =========================================================================
-// 7. CONFIRM DELETE MODAL
-// =========================================================================
-interface ConfirmDeleteModalProps {
-  title: string;
-  description: string;
-  onClose: () => void;
-  onConfirm: () => Promise<{ ok: boolean; error?: string }>;
-}
-
-export const ConfirmDeleteModal: React.FC<ConfirmDeleteModalProps> = ({
-  title,
-  description,
-  onClose,
-  onConfirm
-}) => {
-  const [isDeleting, setIsDeleting] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-
-  const handleConfirm = async () => {
-    setIsDeleting(true);
-    setError(null);
-    try {
-      const res = await onConfirm();
-      if (!res.ok) {
-        setError(extractVaultErrorMessage(res.error, 'Could not complete deletion.'));
-        return;
-      }
-      onClose();
-    } finally {
-      setIsDeleting(false);
-    }
-  };
-
-  return (
-    <ModalShell title={title} onClose={onClose} maxWidth="max-w-md">
-      <div className="space-y-4">
-        {error && (
-          <div className="p-3 rounded-lg bg-rose-500/10 border border-rose-500/30 text-rose-300 text-xs flex items-center gap-2">
-            <AlertCircle size={14} className="shrink-0" />
-            <span>{error}</span>
-          </div>
-        )}
-        <p className="text-sm text-slate-300 leading-relaxed">{description}</p>
-        <div className="flex items-center justify-end gap-2 pt-2">
-          <button
-            type="button"
-            onClick={onClose}
-            disabled={isDeleting}
-            className="h-10 px-4 rounded-lg border border-white/10 bg-white/5 hover:bg-white/10 text-xs font-medium text-slate-300 cursor-pointer"
-          >
-            Cancel
-          </button>
-          <button
-            type="button"
-            onClick={() => void handleConfirm()}
-            disabled={isDeleting}
-            className="h-10 px-5 rounded-lg bg-rose-600 hover:bg-rose-500 text-white text-xs font-semibold flex items-center gap-2 cursor-pointer disabled:opacity-50"
-          >
-            {isDeleting ? <Loader2 size={14} className="animate-spin" /> : <Trash2 size={14} />}
-            <span>Delete</span>
-          </button>
-        </div>
-      </div>
-    </ModalShell>
-  );
-};
-
-export { Lock };

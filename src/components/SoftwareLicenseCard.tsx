@@ -148,7 +148,7 @@ export const SoftwareLicenseCard = React.memo<SoftwareLicenseCardProps>(
                 target="_blank"
                 rel="noopener noreferrer"
                 onClick={(e) => e.stopPropagation()}
-                className="bg-[#FF5500] hover:bg-[#FF4400] text-white p-1 sm:p-1.5 rounded-lg flex items-center justify-center transition-all duration-200 cursor-pointer shadow-md shadow-[#FF5500]/10 hover:scale-105 active:scale-95"
+                className="bg-brand hover:bg-brand-hover text-white p-1 sm:p-1.5 rounded-lg flex items-center justify-center transition-all duration-200 cursor-pointer shadow-md shadow-brand/10 hover:scale-105 active:scale-95"
                 title="Buy Online"
               >
                 <ExternalLink size={11} className="stroke-[2.5]" />

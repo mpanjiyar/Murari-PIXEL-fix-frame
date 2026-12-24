@@ -611,7 +611,7 @@ export const StatusTracker: React.FC<StatusTrackerProps> = ({
       case 'diagnostics':
         return 'bg-amber-500/15 text-amber-500 border-amber-500/30';
       case 'in_progress':
-        return 'bg-[#FF5500]/15 text-[#FF5500] border-[#FF5500]/30';
+        return 'bg-brand/15 text-brand border-brand/30';
       case 'testing_review':
         return 'bg-indigo-500/15 text-indigo-400 border-indigo-500/30';
       case 'ready_completed':
@@ -645,13 +645,13 @@ export const StatusTracker: React.FC<StatusTrackerProps> = ({
       <div className="relative overflow-hidden rounded-3xl p-6 sm:p-8 border mb-8 transition-all duration-300 shadow-xl bg-gradient-to-br from-zinc-950 via-zinc-900 to-black border-white/10">
         
         {/* Subtle Ambient Radial Glow */}
-        <div className="absolute -top-24 -right-24 w-72 h-72 bg-[#FF5500]/15 rounded-full blur-3xl pointer-events-none" />
+        <div className="absolute -top-24 -right-24 w-72 h-72 bg-brand/15 rounded-full blur-3xl pointer-events-none" />
         <div className="absolute -bottom-24 -left-24 w-72 h-72 bg-indigo-500/10 rounded-full blur-3xl pointer-events-none" />
 
         <div className="relative z-10 flex flex-col md:flex-row md:items-center justify-between gap-6">
           <div className="space-y-2">
-            <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full text-[10px] font-black uppercase tracking-widest font-mono bg-[#FF5500]/10 text-[#FF5500] border border-[#FF5500]/25">
-              <span className="w-2 h-2 rounded-full bg-[#FF5500] animate-pulse" />
+            <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full text-[10px] font-black uppercase tracking-widest font-mono bg-brand/10 text-brand border border-brand/25">
+              <span className="w-2 h-2 rounded-full bg-brand animate-pulse" />
               <span>TechVanta &amp; Pixel Frame • Live Service Dispatch</span>
             </div>
             <h2 className="text-2xl sm:text-3xl md:text-4xl font-black text-white tracking-tight uppercase">
@@ -666,7 +666,7 @@ export const StatusTracker: React.FC<StatusTrackerProps> = ({
             <button
               type="button"
               onClick={() => setShowCreateModal(true)}
-              className="px-3.5 py-2.5 rounded-xl bg-gradient-to-r from-[#FF5500] to-[#FF6A1A] hover:from-[#FF4400] hover:to-[#FF5500] text-white text-xs font-black uppercase tracking-wider flex items-center gap-2 transition-all cursor-pointer shadow-lg shadow-[#FF5500]/25 hover:scale-105 active:scale-95"
+              className="px-3.5 py-2.5 rounded-xl bg-gradient-to-r from-brand to-[#FF6A1A] hover:from-brand-hover hover:to-brand text-white text-xs font-black uppercase tracking-wider flex items-center gap-2 transition-all cursor-pointer shadow-lg shadow-brand/25 hover:scale-105 active:scale-95"
             >
               <Plus size={14} />
               <span>Simulate New Ticket</span>
@@ -701,12 +701,12 @@ export const StatusTracker: React.FC<StatusTrackerProps> = ({
                 value={searchInput}
                 onChange={(e) => setSearchInput(e.target.value)}
                 placeholder="Enter Ticket # (e.g. PF-IT-8492, PF-PHOTO-3184, MP-BEEP-7193)..."
-                className="w-full pl-11 pr-4 py-3.5 rounded-xl bg-black/60 border border-white/15 focus:border-[#FF5500] focus:ring-2 focus:ring-[#FF5500]/20 text-white font-mono text-sm placeholder:text-slate-500 outline-none transition-all"
+                className="w-full pl-11 pr-4 py-3.5 rounded-xl bg-black/60 border border-white/15 focus:border-brand focus:ring-2 focus:ring-brand/20 text-white font-mono text-sm placeholder:text-slate-500 outline-none transition-all"
               />
             </div>
             <button
               type="submit"
-              className="px-6 py-3.5 rounded-xl bg-[#FF5500] hover:bg-[#FF4400] text-white font-extrabold uppercase text-xs tracking-wider flex items-center justify-center gap-2 transition-all cursor-pointer shadow-lg shadow-[#FF5500]/30 hover:scale-102 active:scale-98"
+              className="px-6 py-3.5 rounded-xl bg-brand hover:bg-brand-hover text-white font-extrabold uppercase text-xs tracking-wider flex items-center justify-center gap-2 transition-all cursor-pointer shadow-lg shadow-brand/30 hover:scale-102 active:scale-98"
             >
               <Search size={15} />
               <span>Track Progress</span>
@@ -728,11 +728,11 @@ export const StatusTracker: React.FC<StatusTrackerProps> = ({
                   onClick={() => handleSelectDemoChip(t.ticketNumber)}
                   className={`px-2.5 py-1 rounded-lg text-[10px] font-mono font-bold uppercase tracking-wider flex items-center gap-1.5 border transition-all cursor-pointer ${
                     isActive
-                      ? 'bg-[#FF5500] text-white border-transparent shadow-md shadow-[#FF5500]/30'
+                      ? 'bg-brand text-white border-transparent shadow-md shadow-brand/30'
                       : 'bg-white/5 hover:bg-white/10 text-slate-300 hover:text-white border-white/10 hover:border-white/20'
                   }`}
                 >
-                  {isIt ? <Laptop size={11} className={isActive ? 'text-white' : 'text-[#FF5500]'} /> : <Camera size={11} className={isActive ? 'text-white' : 'text-indigo-400'} />}
+                  {isIt ? <Laptop size={11} className={isActive ? 'text-white' : 'text-brand'} /> : <Camera size={11} className={isActive ? 'text-white' : 'text-indigo-400'} />}
                   <span>{t.ticketNumber}</span>
                   <span className={`text-[9px] px-1 rounded ${isActive ? 'bg-black/30 text-white' : 'bg-white/10 text-slate-400'}`}>
                     {t.progressPercent}%
@@ -759,7 +759,7 @@ export const StatusTracker: React.FC<StatusTrackerProps> = ({
                 <div className="flex flex-wrap items-center gap-2.5">
                   <div className={`px-2.5 py-1 rounded-lg text-[10px] font-mono font-extrabold uppercase tracking-wider border ${
                     activeTicket.category === 'it_repair'
-                      ? 'bg-orange-500/10 text-[#FF5500] border-orange-500/25'
+                      ? 'bg-orange-500/10 text-brand border-orange-500/25'
                       : 'bg-indigo-500/10 text-indigo-400 border-indigo-500/25'
                   }`}>
                     {activeTicket.category === 'it_repair' ? '💻 Doorstep IT Computer Repair' : '📸 Pixel Frame 4K Photography'}
@@ -816,7 +816,7 @@ export const StatusTracker: React.FC<StatusTrackerProps> = ({
                   <span className="text-[10px] font-mono uppercase tracking-wider text-slate-400 block">
                     Estimated Handover
                   </span>
-                  <div className="inline-flex items-center gap-1.5 text-xs font-black text-[#FF5500] font-mono bg-[#FF5500]/10 px-2.5 py-1 rounded-lg border border-[#FF5500]/20">
+                  <div className="inline-flex items-center gap-1.5 text-xs font-black text-brand font-mono bg-brand/10 px-2.5 py-1 rounded-lg border border-brand/20">
                     <Clock size={12} />
                     <span>{activeTicket.estimatedCompletion}</span>
                   </div>
@@ -830,7 +830,7 @@ export const StatusTracker: React.FC<StatusTrackerProps> = ({
                     className="px-3.5 py-2.5 rounded-xl bg-zinc-800 hover:bg-zinc-700 text-white text-[11px] font-black uppercase tracking-wider flex items-center gap-1.5 transition-all cursor-pointer border border-white/10 hover:border-white/20 active:scale-95"
                     title="Simulate the next milestone stage in real-time"
                   >
-                    <Activity size={13} className={`text-[#FF5500] ${isSimulatingAdvance ? 'animate-spin' : ''}`} />
+                    <Activity size={13} className={`text-brand ${isSimulatingAdvance ? 'animate-spin' : ''}`} />
                     <span>Advance Stage ({activeTicket.progressPercent}%)</span>
                   </button>
                 </div>
@@ -843,7 +843,7 @@ export const StatusTracker: React.FC<StatusTrackerProps> = ({
                 <span className={isLight ? 'text-slate-700' : 'text-slate-300'}>
                   Overall Diagnostic &amp; Repair Completion
                 </span>
-                <span className="text-[#FF5500] font-black text-sm">
+                <span className="text-brand font-black text-sm">
                   {activeTicket.progressPercent}%
                 </span>
               </div>
@@ -852,7 +852,7 @@ export const StatusTracker: React.FC<StatusTrackerProps> = ({
                   initial={{ width: 0 }}
                   animate={{ width: `${activeTicket.progressPercent}%` }}
                   transition={{ duration: 0.6, ease: 'easeOut' }}
-                  className="h-full rounded-full bg-gradient-to-r from-amber-500 via-[#FF5500] to-emerald-500 relative"
+                  className="h-full rounded-full bg-gradient-to-r from-amber-500 via-brand to-emerald-500 relative"
                 >
                   <div className="absolute inset-0 bg-white/20 animate-pulse pointer-events-none" />
                 </motion.div>
@@ -884,7 +884,7 @@ export const StatusTracker: React.FC<StatusTrackerProps> = ({
                         isCompleted
                           ? 'bg-emerald-500 text-white shadow-md shadow-emerald-500/20'
                           : isCurrent
-                            ? 'bg-[#FF5500] text-white ring-4 ring-[#FF5500]/25 animate-pulse'
+                            ? 'bg-brand text-white ring-4 ring-brand/25 animate-pulse'
                             : 'bg-slate-200 dark:bg-zinc-800 text-slate-400 border border-slate-300 dark:border-white/10'
                       }`}>
                         {isCompleted ? (
@@ -898,7 +898,7 @@ export const StatusTracker: React.FC<StatusTrackerProps> = ({
 
                       <div className={`p-4 rounded-2xl border transition-all ${
                         isCurrent
-                          ? 'border-[#FF5500]/40 bg-[#FF5500]/5 shadow-sm'
+                          ? 'border-brand/40 bg-brand/5 shadow-sm'
                           : isCompleted
                             ? isLight ? 'bg-slate-50 border-slate-200' : 'bg-white/5 border-white/5'
                             : isLight ? 'bg-slate-50/50 border-slate-200/50 opacity-60' : 'bg-black/20 border-white/5 opacity-50'
@@ -906,7 +906,7 @@ export const StatusTracker: React.FC<StatusTrackerProps> = ({
                         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-1 mb-1">
                           <div className="flex items-center gap-2">
                             <span className={`text-sm font-black ${
-                              isCurrent ? 'text-[#FF5500]' : isCompleted ? (isLight ? 'text-slate-900' : 'text-white') : 'text-slate-400'
+                              isCurrent ? 'text-brand' : isCompleted ? (isLight ? 'text-slate-900' : 'text-white') : 'text-slate-400'
                             }`}>
                               {step.title}
                             </span>
@@ -915,7 +915,7 @@ export const StatusTracker: React.FC<StatusTrackerProps> = ({
                                 isCompleted
                                   ? 'bg-emerald-500/10 text-emerald-500 border-emerald-500/20'
                                   : isCurrent
-                                    ? 'bg-[#FF5500]/15 text-[#FF5500] border-[#FF5500]/30'
+                                    ? 'bg-brand/15 text-brand border-brand/30'
                                     : 'bg-slate-500/10 text-slate-400 border-slate-500/20'
                               }`}>
                                 {step.badge}
@@ -943,7 +943,7 @@ export const StatusTracker: React.FC<StatusTrackerProps> = ({
               <div className="mt-8 pt-6 border-t border-dashed border-slate-200 dark:border-white/10 space-y-3">
                 <div className="flex items-center justify-between">
                   <h5 className="text-xs font-black uppercase tracking-wider font-mono text-slate-400 flex items-center gap-1.5">
-                    <Zap size={13} className="text-[#FF5500]" />
+                    <Zap size={13} className="text-brand" />
                     <span>Diagnostic Telemetry &amp; Gear Specifications</span>
                   </h5>
                   <span className="text-[10px] font-mono text-slate-400">
@@ -957,14 +957,14 @@ export const StatusTracker: React.FC<StatusTrackerProps> = ({
                       key={idx}
                       className={`p-3 rounded-xl border text-left ${
                         item.highlight
-                          ? 'border-[#FF5500]/30 bg-[#FF5500]/5 text-[#FF5500]'
+                          ? 'border-brand/30 bg-brand/5 text-brand'
                           : isLight ? 'bg-slate-50 border-slate-200 text-slate-800' : 'bg-black/30 border-white/5 text-slate-300'
                       }`}
                     >
                       <span className="text-[9px] uppercase tracking-wider text-slate-400 block font-sans font-bold">
                         {item.label}
                       </span>
-                      <strong className={`font-black text-xs block mt-0.5 ${item.highlight ? 'text-[#FF5500]' : isLight ? 'text-slate-900' : 'text-white'}`}>
+                      <strong className={`font-black text-xs block mt-0.5 ${item.highlight ? 'text-brand' : isLight ? 'text-slate-900' : 'text-white'}`}>
                         {item.value}
                       </strong>
                     </div>
@@ -976,7 +976,7 @@ export const StatusTracker: React.FC<StatusTrackerProps> = ({
             {/* ENGINEER & DIRECT CONTACT ASSIGNMENT */}
             <div className="mt-6 pt-6 border-t border-slate-200 dark:border-white/10 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
               <div className="flex items-center gap-3">
-                <div className="w-10 h-10 rounded-full bg-gradient-to-tr from-[#FF5500] to-amber-500 text-white flex items-center justify-center font-black text-sm shrink-0 shadow-md">
+                <div className="w-10 h-10 rounded-full bg-gradient-to-tr from-brand to-amber-500 text-white flex items-center justify-center font-black text-sm shrink-0 shadow-md">
                   MP
                 </div>
                 <div>
@@ -1034,7 +1034,7 @@ export const StatusTracker: React.FC<StatusTrackerProps> = ({
             <button
               type="button"
               onClick={() => handleSelectDemoChip('PF-IT-8492')}
-              className="px-3 py-1.5 rounded-xl bg-[#FF5500] text-white text-xs font-bold uppercase cursor-pointer"
+              className="px-3 py-1.5 rounded-xl bg-brand text-white text-xs font-bold uppercase cursor-pointer"
             >
               Test PF-IT-8492
             </button>
@@ -1098,7 +1098,7 @@ export const StatusTracker: React.FC<StatusTrackerProps> = ({
                       onClick={() => setNewCategory('it_repair')}
                       className={`p-3 rounded-xl border text-xs font-bold uppercase flex items-center justify-center gap-2 cursor-pointer transition-all ${
                         newCategory === 'it_repair'
-                          ? 'bg-[#FF5500] text-white border-transparent'
+                          ? 'bg-brand text-white border-transparent'
                           : 'bg-white/5 border-white/10 text-slate-400'
                       }`}
                     >
@@ -1131,7 +1131,7 @@ export const StatusTracker: React.FC<StatusTrackerProps> = ({
                     value={newClientName}
                     onChange={(e) => setNewClientName(e.target.value)}
                     placeholder="e.g. Suman Choudhury"
-                    className="w-full p-3 rounded-xl border bg-black/40 border-white/10 text-white text-xs outline-none focus:border-[#FF5500]"
+                    className="w-full p-3 rounded-xl border bg-black/40 border-white/10 text-white text-xs outline-none focus:border-brand"
                   />
                 </div>
 
@@ -1145,7 +1145,7 @@ export const StatusTracker: React.FC<StatusTrackerProps> = ({
                     value={newClientPhone}
                     onChange={(e) => setNewClientPhone(e.target.value)}
                     placeholder="+91 86388 75231"
-                    className="w-full p-3 rounded-xl border bg-black/40 border-white/10 text-white text-xs outline-none focus:border-[#FF5500]"
+                    className="w-full p-3 rounded-xl border bg-black/40 border-white/10 text-white text-xs outline-none focus:border-brand"
                   />
                 </div>
 
@@ -1160,7 +1160,7 @@ export const StatusTracker: React.FC<StatusTrackerProps> = ({
                     value={newServiceTitle}
                     onChange={(e) => setNewServiceTitle(e.target.value)}
                     placeholder={newCategory === 'it_repair' ? 'e.g. SSD 512GB Upgrade & Windows 11' : 'e.g. 1-Day Pre-Wedding Cinematics & Drone'}
-                    className="w-full p-3 rounded-xl border bg-black/40 border-white/10 text-white text-xs outline-none focus:border-[#FF5500]"
+                    className="w-full p-3 rounded-xl border bg-black/40 border-white/10 text-white text-xs outline-none focus:border-brand"
                   />
                 </div>
 
@@ -1174,7 +1174,7 @@ export const StatusTracker: React.FC<StatusTrackerProps> = ({
                     value={newDeviceDetails}
                     onChange={(e) => setNewDeviceDetails(e.target.value)}
                     placeholder={newCategory === 'it_repair' ? 'e.g. HP Pavilion 14 (Core i5)' : 'e.g. Diphu Destination Shoot'}
-                    className="w-full p-3 rounded-xl border bg-black/40 border-white/10 text-white text-xs outline-none focus:border-[#FF5500]"
+                    className="w-full p-3 rounded-xl border bg-black/40 border-white/10 text-white text-xs outline-none focus:border-brand"
                   />
                 </div>
 
@@ -1188,7 +1188,7 @@ export const StatusTracker: React.FC<StatusTrackerProps> = ({
                   </button>
                   <button
                     type="submit"
-                    className="px-5 py-2.5 rounded-xl bg-[#FF5500] hover:bg-[#FF4400] text-white text-xs font-black uppercase tracking-wider flex items-center gap-1.5 shadow-lg shadow-[#FF5500]/25 cursor-pointer"
+                    className="px-5 py-2.5 rounded-xl bg-brand hover:bg-brand-hover text-white text-xs font-black uppercase tracking-wider flex items-center gap-1.5 shadow-lg shadow-brand/25 cursor-pointer"
                   >
                     <Plus size={14} />
                     <span>Create &amp; Track Ticket</span>

@@ -394,7 +394,7 @@ export const MegaPackBundleDirectory: React.FC<MegaPackBundleDirectoryProps> = (
       <div className="rounded-3xl bg-gradient-to-br from-zinc-900 to-black border border-white/10 p-6 sm:p-8 space-y-6 text-left">
         <div className="border-b border-white/10 pb-4 flex flex-wrap items-center justify-between gap-3">
           <div>
-            <span className="text-[10px] font-mono uppercase tracking-widest text-[#FF5500] font-bold block">
+            <span className="text-[10px] font-mono uppercase tracking-widest text-brand font-bold block">
               PAGE 9 • CREATOR COMMUNITY
             </span>
             <h4 className="text-lg sm:text-xl font-bold text-white">

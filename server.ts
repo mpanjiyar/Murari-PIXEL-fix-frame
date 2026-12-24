@@ -139,7 +139,7 @@ app.use((req, res, next) => {
 
   res.header(
     "Access-Control-Allow-Headers",
-    "Origin, X-Requested-With, Content-Type, Accept, Authorization, x-admin-key, x-private-folder-token"
+    "Origin, X-Requested-With, Content-Type, Accept, Authorization, x-admin-key, x-private-folder-token, x-secret-vault-token, x-client-request-id"
   );
   res.header("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS");
   if (req.method === "OPTIONS") {

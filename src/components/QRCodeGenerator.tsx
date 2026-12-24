@@ -721,10 +721,10 @@ export const QRCodeGenerator: React.FC<QRCodeGeneratorProps> = ({
         onClick={() => setIsOpen(true)}
         className={`absolute top-4 right-4 md:top-6 md:right-6 z-25 p-3 rounded-full transition-all duration-300 border flex items-center justify-center cursor-pointer shadow-lg hover:scale-110 active:scale-95 group ${
           isLight
-            ? 'bg-white border-slate-200 text-slate-700 hover:text-[#FF5500] hover:border-[#FF5500]/40'
+            ? 'bg-white border-slate-200 text-slate-700 hover:text-brand hover:border-brand/40'
             : isMono
             ? 'bg-zinc-900 border-zinc-800 text-zinc-300 hover:text-white'
-            : 'bg-black/40 backdrop-blur-sm border-white/10 text-slate-300 hover:text-[#FF5500] hover:border-[#FF5500]/30 hover:bg-[#FF5500]/5 hover:shadow-2xl hover:shadow-[#FF5500]/15'
+            : 'bg-black/40 backdrop-blur-sm border-white/10 text-slate-300 hover:text-brand hover:border-brand/30 hover:bg-brand/5 hover:shadow-2xl hover:shadow-brand/15'
         }`}
         title="Open Pixel Frame QR Studio"
         id="pixel-frame-qr-generator-trigger"
@@ -764,13 +764,13 @@ export const QRCodeGenerator: React.FC<QRCodeGeneratorProps> = ({
             >
               {/* Corner accent glow for luxury/tech aesthetic matching Pixel Frame */}
               {!isLight && !isMono && (
-                <div className="absolute top-0 right-0 w-64 h-64 bg-gradient-to-bl from-[#FF5500]/10 via-transparent to-transparent rounded-full blur-3xl pointer-events-none z-0 animate-pulse" style={{ animationDuration: '6s' }} />
+                <div className="absolute top-0 right-0 w-64 h-64 bg-gradient-to-bl from-brand/10 via-transparent to-transparent rounded-full blur-3xl pointer-events-none z-0 animate-pulse" style={{ animationDuration: '6s' }} />
               )}
 
               {/* Header block */}
               <div className="flex items-center justify-between mb-6 pb-4 border-b border-white/5 relative z-10">
                 <div className="flex items-center gap-3">
-                  <div className="p-2.5 rounded-xl bg-[#FF5500]/15 border border-[#FF5500]/25 text-[#FF5500] shadow-sm">
+                  <div className="p-2.5 rounded-xl bg-brand/15 border border-brand/25 text-brand shadow-sm">
                     <QrCode size={20} className="animate-pulse" />
                   </div>
                   <div>
@@ -824,7 +824,7 @@ export const QRCodeGenerator: React.FC<QRCodeGeneratorProps> = ({
                           }}
                           className={`px-3 py-1.5 rounded-lg text-[10px] font-bold uppercase tracking-wider flex items-center gap-1.5 transition-all cursor-pointer ${
                             activeType === tab.id
-                              ? 'bg-[#FF5500] text-white shadow-md'
+                              ? 'bg-brand text-white shadow-md'
                               : isLight
                               ? 'hover:bg-slate-100 text-slate-600'
                               : 'hover:bg-white/5 text-slate-400 hover:text-white'
@@ -883,8 +883,8 @@ export const QRCodeGenerator: React.FC<QRCodeGeneratorProps> = ({
                               placeholder="e.g. https://mpanjiyar100.wixsite.com/pixel-frame"
                               className={`w-full p-3 rounded-xl border outline-none text-xs font-mono transition-all ${
                                 isLight
-                                  ? 'bg-white border-slate-200 text-slate-950 focus:border-[#FF5500]'
-                                  : 'bg-black/40 border-white/5 text-slate-100 focus:border-[#FF5500]'
+                                  ? 'bg-white border-slate-200 text-slate-950 focus:border-brand'
+                                  : 'bg-black/40 border-white/5 text-slate-100 focus:border-brand'
                               }`}
                             />
                             <button
@@ -909,8 +909,8 @@ export const QRCodeGenerator: React.FC<QRCodeGeneratorProps> = ({
                           rows={3}
                           className={`w-full p-3 rounded-xl border outline-none text-xs font-mono resize-none transition-all ${
                             isLight
-                              ? 'bg-white border-slate-200 text-slate-950 focus:border-[#FF5500]'
-                              : 'bg-black/40 border-white/5 text-slate-100 focus:border-[#FF5500]'
+                              ? 'bg-white border-slate-200 text-slate-950 focus:border-brand'
+                              : 'bg-black/40 border-white/5 text-slate-100 focus:border-brand'
                           }`}
                         />
                       </div>
@@ -962,7 +962,7 @@ export const QRCodeGenerator: React.FC<QRCodeGeneratorProps> = ({
                             id="wifi-hidden"
                             checked={wifiHidden}
                             onChange={(e) => setWifiHidden(e.target.checked)}
-                            className="rounded accent-[#FF5500]"
+                            className="rounded accent-brand"
                           />
                           <label htmlFor="wifi-hidden" className="text-[11px] font-bold text-slate-400 uppercase tracking-wide cursor-pointer">
                             Hidden network
@@ -1138,7 +1138,7 @@ export const QRCodeGenerator: React.FC<QRCodeGeneratorProps> = ({
                   {/* 2. Visual Theme & Stylings Selection */}
                   <div className="space-y-4">
                     <div className="flex items-center gap-1">
-                      <Palette size={12} className="text-[#FF5500]" />
+                      <Palette size={12} className="text-brand" />
                       <label className={`text-[9px] uppercase font-mono font-black tracking-widest ${isLight ? 'text-slate-500' : 'text-slate-400'}`}>
                         2. Aesthetic QR Customizations
                       </label>
@@ -1204,7 +1204,7 @@ export const QRCodeGenerator: React.FC<QRCodeGeneratorProps> = ({
                                 onClick={() => setDotStyle(style)}
                                 className={`p-2 rounded-lg text-[9px] uppercase font-extrabold tracking-wide transition-all border cursor-pointer ${
                                   dotStyle === style
-                                    ? 'bg-[#FF5500]/15 border-[#FF5500] text-[#FF5500]'
+                                    ? 'bg-brand/15 border-brand text-brand'
                                     : isLight
                                     ? 'bg-white border-slate-200 hover:border-slate-300 text-slate-600'
                                     : 'bg-white/[0.02] border-white/5 hover:bg-white/[0.08] text-slate-300'
@@ -1226,7 +1226,7 @@ export const QRCodeGenerator: React.FC<QRCodeGeneratorProps> = ({
                                 onClick={() => setEyeStyle(style)}
                                 className={`p-2 rounded-lg text-[9px] uppercase font-extrabold tracking-wide transition-all border cursor-pointer ${
                                   eyeStyle === style
-                                    ? 'bg-[#FF5500]/15 border-[#FF5500] text-[#FF5500]'
+                                    ? 'bg-brand/15 border-brand text-brand'
                                     : isLight
                                     ? 'bg-white border-slate-200 hover:border-slate-300 text-slate-600'
                                     : 'bg-white/[0.02] border-white/5 hover:bg-white/[0.08] text-slate-300'
@@ -1263,7 +1263,7 @@ export const QRCodeGenerator: React.FC<QRCodeGeneratorProps> = ({
                                 onClick={() => setLogoOption(option)}
                                 className={`p-2 rounded-lg text-[9px] uppercase font-extrabold tracking-wide transition-all border cursor-pointer ${
                                   logoOption === option
-                                    ? 'bg-[#FF5500]/15 border-[#FF5500] text-[#FF5500]'
+                                    ? 'bg-brand/15 border-brand text-brand'
                                     : isLight
                                     ? 'bg-white border-slate-200 hover:border-slate-300 text-slate-600'
                                     : 'bg-white/[0.02] border-white/5 hover:bg-white/[0.08] text-slate-300'
@@ -1306,7 +1306,7 @@ export const QRCodeGenerator: React.FC<QRCodeGeneratorProps> = ({
                             <div className="flex items-center gap-2">
                               <button
                                 onClick={() => fileInputRef.current?.click()}
-                                className="px-3 py-1.5 rounded-lg bg-[#FF5500] hover:bg-[#E04B00] text-white text-[9px] font-black uppercase flex items-center gap-1 cursor-pointer"
+                                className="px-3 py-1.5 rounded-lg bg-brand hover:bg-brand-hover text-white text-[9px] font-black uppercase flex items-center gap-1 cursor-pointer"
                               >
                                 <Upload size={10} /> <span>Upload file</span>
                               </button>
@@ -1338,7 +1338,7 @@ export const QRCodeGenerator: React.FC<QRCodeGeneratorProps> = ({
                               step={1}
                               value={marginSize}
                               onChange={(e) => setMarginSize(Number(e.target.value))}
-                              className="w-full h-1 bg-slate-800 rounded-lg appearance-none cursor-pointer accent-[#FF5500]"
+                              className="w-full h-1 bg-slate-800 rounded-lg appearance-none cursor-pointer accent-brand"
                             />
                           </div>
 
@@ -1389,7 +1389,7 @@ export const QRCodeGenerator: React.FC<QRCodeGeneratorProps> = ({
 
                     {/* Stage Heading */}
                     <div className="text-center mb-5">
-                      <span className="text-[8px] font-mono uppercase bg-[#FF5500]/10 text-[#FF5500] border border-[#FF5500]/20 px-2 py-0.5 rounded-full font-black tracking-widest">
+                      <span className="text-[8px] font-mono uppercase bg-brand/10 text-brand border border-brand/20 px-2 py-0.5 rounded-full font-black tracking-widest">
                         LIVE HIGH-RES MOCKUP
                       </span>
                     </div>
@@ -1439,7 +1439,7 @@ export const QRCodeGenerator: React.FC<QRCodeGeneratorProps> = ({
                     <button
                       onClick={handleDownloadPNG}
                       disabled={!qrPngUrl}
-                      className="w-full bg-[#FF5500] hover:bg-[#E04B00] text-white text-[11px] uppercase font-black py-3.5 rounded-2xl flex items-center justify-center gap-2 cursor-pointer shadow-lg shadow-[#FF5500]/10 hover:shadow-[#FF5500]/25 hover:-translate-y-0.5 transition-all active:translate-y-0 disabled:opacity-50 disabled:pointer-events-none"
+                      className="w-full bg-brand hover:bg-brand-hover text-white text-[11px] uppercase font-black py-3.5 rounded-2xl flex items-center justify-center gap-2 cursor-pointer shadow-lg shadow-brand/10 hover:shadow-brand/25 hover:-translate-y-0.5 transition-all active:translate-y-0 disabled:opacity-50 disabled:pointer-events-none"
                     >
                       <Download size={14} />
                       <span>Download High-Res PNG</span>

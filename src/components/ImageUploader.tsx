@@ -134,10 +134,10 @@ export function ImageUploader({ value, onChange, currentTheme, label = "Upload I
         onClick={triggerFileInput}
         className={`relative border border-dashed rounded-xl p-3 flex flex-col items-center justify-center gap-2 cursor-pointer transition-all min-h-[95px] overflow-hidden ${
           isDragActive
-            ? 'border-[#FF5500] bg-[#FF5500]/5'
+            ? 'border-brand bg-brand/5'
             : currentTheme === 'light'
-            ? 'border-slate-300 hover:border-[#FF5500] hover:bg-slate-50 bg-white'
-            : 'border-white/10 hover:border-[#FF5500] hover:bg-white/5 bg-black/20'
+            ? 'border-slate-300 hover:border-brand hover:bg-slate-50 bg-white'
+            : 'border-white/10 hover:border-brand hover:bg-white/5 bg-black/20'
         }`}
       >
         <input
@@ -168,7 +168,7 @@ export function ImageUploader({ value, onChange, currentTheme, label = "Upload I
               <button
                 type="button"
                 onClick={triggerFileInput}
-                className="text-[9px] text-[#FF5500] font-black uppercase tracking-wider mt-1 hover:underline cursor-pointer"
+                className="text-[9px] text-brand font-black uppercase tracking-wider mt-1 hover:underline cursor-pointer"
               >
                 Click to Replace Image File
               </button>
@@ -176,10 +176,10 @@ export function ImageUploader({ value, onChange, currentTheme, label = "Upload I
           </div>
         ) : (
           <div className="flex flex-col items-center text-center gap-1">
-            <Upload size={18} className={isDragActive ? 'text-[#FF5500] animate-bounce' : 'text-slate-400'} />
+            <Upload size={18} className={isDragActive ? 'text-brand animate-bounce' : 'text-slate-400'} />
             <div>
               <p className={`text-[10px] font-bold ${currentTheme === 'light' ? 'text-slate-700' : 'text-slate-300'}`}>
-                Drag & Drop or <span className="text-[#FF5500] underline">Browse</span>
+                Drag & Drop or <span className="text-brand underline">Browse</span>
               </p>
               <p className="text-[8px] text-zinc-500 mt-0.5">Supports PNG, JPG, WEBP • Max 4MB</p>
             </div>
@@ -187,8 +187,8 @@ export function ImageUploader({ value, onChange, currentTheme, label = "Upload I
         )}
 
         {isDragActive && (
-          <div className="absolute inset-0 bg-[#FF5500]/5 backdrop-blur-[1px] flex items-center justify-center">
-            <span className="text-[10px] font-bold text-[#FF5500] uppercase tracking-wider animate-pulse">Drop photo to import</span>
+          <div className="absolute inset-0 bg-brand/5 backdrop-blur-[1px] flex items-center justify-center">
+            <span className="text-[10px] font-bold text-brand uppercase tracking-wider animate-pulse">Drop photo to import</span>
           </div>
         )}
       </div>

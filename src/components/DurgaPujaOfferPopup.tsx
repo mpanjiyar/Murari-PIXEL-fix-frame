@@ -196,7 +196,7 @@ export const DurgaPujaOfferPopup: React.FC<DurgaPujaOfferPopupProps> = ({
   const themeGradients: Record<FestivalThemeType, string> = {
     durga: 'from-red-600 via-amber-500 to-orange-500',
     diwali: 'from-amber-400 via-yellow-500 to-red-500',
-    orange: 'from-[#FF5500] via-orange-500 to-amber-500',
+    orange: 'from-brand via-orange-500 to-amber-500',
     emerald: 'from-emerald-500 via-teal-400 to-cyan-500',
     purple: 'from-purple-600 via-fuchsia-500 to-pink-500',
     gold: 'from-amber-300 via-yellow-500 to-amber-700',
@@ -572,7 +572,7 @@ export const DurgaPujaOfferPopup: React.FC<DurgaPujaOfferPopupProps> = ({
                 e.stopPropagation();
                 setIsAdminModalOpen(true);
               }}
-              className="flex h-10 w-10 items-center justify-center rounded-full shrink-0 bg-zinc-950 hover:bg-[#FF5500] text-amber-300 hover:text-white border border-amber-500/50 shadow-lg cursor-pointer transition-transform duration-200 hover:scale-105 active:scale-95 focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-400"
+              className="flex h-10 w-10 items-center justify-center rounded-full shrink-0 bg-zinc-950 hover:bg-brand text-amber-300 hover:text-white border border-amber-500/50 shadow-lg cursor-pointer transition-transform duration-200 hover:scale-105 active:scale-95 focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-400"
               title="Admin Customizer: Edit Puja Offer settings"
               aria-label="Admin edit Puja Offer section"
             >

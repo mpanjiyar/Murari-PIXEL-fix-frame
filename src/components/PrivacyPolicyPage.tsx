@@ -69,14 +69,14 @@ export const PrivacyPolicyPage: React.FC<PrivacyPolicyPageProps> = ({
   const isMono = currentTheme === 'mono';
 
   // Dynamic Theme Palette
-  const accentColor = isMono ? 'text-zinc-200' : 'text-[#FF5500]';
-  const accentBg = isMono ? 'bg-zinc-800 text-white' : 'bg-[#FF5500] text-white';
-  const accentBorder = isMono ? 'border-zinc-700' : 'border-[#FF5500]/30';
+  const accentColor = isMono ? 'text-zinc-200' : 'text-brand';
+  const accentBg = isMono ? 'bg-zinc-800 text-white' : 'bg-brand text-white';
+  const accentBorder = isMono ? 'border-zinc-700' : 'border-brand/30';
   const accentLightBg = isMono
     ? 'bg-zinc-800/40 text-zinc-300'
     : isLight
-      ? 'bg-[#FF5500]/10 text-[#FF5500]'
-      : 'bg-[#FF5500]/15 text-[#FF5500]';
+      ? 'bg-brand/10 text-brand'
+      : 'bg-brand/15 text-brand';
 
   const cardBg = isLight
     ? 'bg-white border-slate-200/80 shadow-xs'
@@ -275,7 +275,7 @@ export const PrivacyPolicyPage: React.FC<PrivacyPolicyPageProps> = ({
       {/* Top Reading Progress Bar */}
       <div className="fixed top-0 left-0 w-full h-[3px] bg-slate-200/20 dark:bg-white/5 z-[100] pointer-events-none">
         <div
-          className={`h-full transition-all duration-150 ${isMono ? 'bg-zinc-300' : 'bg-[#FF5500]'}`}
+          className={`h-full transition-all duration-150 ${isMono ? 'bg-zinc-300' : 'bg-brand'}`}
           style={{ width: `${scrollProgress}%` }}
         />
       </div>
@@ -324,10 +324,10 @@ export const PrivacyPolicyPage: React.FC<PrivacyPolicyPageProps> = ({
         className={`p-6 sm:p-10 rounded-3xl border relative overflow-hidden mb-8 ${cardBg}`}
       >
         {/* Subtle background ambient graphic */}
-        <div className="absolute top-0 right-0 -mt-8 -mr-8 w-64 h-64 bg-[#FF5500]/5 rounded-full blur-3xl pointer-events-none" />
+        <div className="absolute top-0 right-0 -mt-8 -mr-8 w-64 h-64 bg-brand/5 rounded-full blur-3xl pointer-events-none" />
 
         <div className="relative z-10 max-w-3xl space-y-4">
-          <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full text-[11px] font-mono font-bold uppercase tracking-wider bg-[#FF5500]/10 text-[#FF5500] border border-[#FF5500]/20">
+          <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full text-[11px] font-mono font-bold uppercase tracking-wider bg-brand/10 text-brand border border-brand/20">
             <Lock size={12} />
             <span>Customer Data Sovereignty &amp; Trust</span>
           </div>
@@ -352,7 +352,7 @@ export const PrivacyPolicyPage: React.FC<PrivacyPolicyPageProps> = ({
             </div>
             <div className="space-y-0.5">
               <span className="text-[10px] text-slate-400 uppercase font-bold block">Media Takedown</span>
-              <span className="font-bold text-[#FF5500]">Within 24 Hours</span>
+              <span className="font-bold text-brand">Within 24 Hours</span>
             </div>
             <div className="space-y-0.5">
               <span className="text-[10px] text-slate-400 uppercase font-bold block">Read Duration</span>
@@ -449,8 +449,8 @@ export const PrivacyPolicyPage: React.FC<PrivacyPolicyPageProps> = ({
                   placeholder="Filter clauses (e.g. drive, consent, gdpr)..."
                   className={`w-full pl-8 pr-3 py-2 rounded-xl text-xs font-mono outline-none border transition-all ${
                     isLight
-                      ? 'bg-slate-50 border-slate-200 focus:border-[#FF5500] text-slate-900 placeholder:text-slate-400'
-                      : 'bg-black/30 border-white/10 focus:border-[#FF5500] text-white placeholder:text-slate-500'
+                      ? 'bg-slate-50 border-slate-200 focus:border-brand text-slate-900 placeholder:text-slate-400'
+                      : 'bg-black/30 border-white/10 focus:border-brand text-white placeholder:text-slate-500'
                   }`}
                 />
                 {searchQuery && (
@@ -558,11 +558,11 @@ export const PrivacyPolicyPage: React.FC<PrivacyPolicyPageProps> = ({
           >
             <div className="flex flex-wrap items-center justify-between gap-3 mb-5 pb-4 border-b border-slate-200/70 dark:border-white/5">
               <div className="flex items-center gap-3">
-                <div className="w-10 h-10 rounded-2xl flex items-center justify-center bg-[#FF5500]/10 text-[#FF5500]">
+                <div className="w-10 h-10 rounded-2xl flex items-center justify-center bg-brand/10 text-brand">
                   <Layers size={20} />
                 </div>
                 <div>
-                  <span className="text-[10px] font-mono uppercase tracking-widest text-[#FF5500] font-bold block">
+                  <span className="text-[10px] font-mono uppercase tracking-widest text-brand font-bold block">
                     Section 01
                   </span>
                   <h2 className={`text-lg sm:text-xl font-bold ${headingText}`}>
@@ -595,7 +595,7 @@ export const PrivacyPolicyPage: React.FC<PrivacyPolicyPageProps> = ({
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
                 <div className={`p-4 rounded-2xl border ${innerCardBg} space-y-1.5`}>
                   <div className="flex items-center gap-2">
-                    <span className="w-2 h-2 rounded-full bg-[#FF5500]" />
+                    <span className="w-2 h-2 rounded-full bg-brand" />
                     <span className={`font-bold text-xs ${headingText}`}>TechVanta Engineering</span>
                   </div>
                   <p className="text-xs leading-normal">
@@ -670,7 +670,7 @@ export const PrivacyPolicyPage: React.FC<PrivacyPolicyPageProps> = ({
                 <div className={`p-4 rounded-2xl border ${innerCardBg} space-y-2`}>
                   <div className="flex items-center justify-between">
                     <span className={`font-bold text-xs ${headingText}`}>1. Direct User Intake</span>
-                    <span className="text-[9px] font-mono px-2 py-0.5 rounded bg-[#FF5500]/10 text-[#FF5500] font-bold">Booking Form</span>
+                    <span className="text-[9px] font-mono px-2 py-0.5 rounded bg-brand/10 text-brand font-bold">Booking Form</span>
                   </div>
                   <ul className="space-y-1.5 text-xs list-disc list-inside">
                     <li><strong>Contact Coordinates:</strong> Client name, telephone number, WhatsApp contact, and email address.</li>
@@ -806,7 +806,7 @@ export const PrivacyPolicyPage: React.FC<PrivacyPolicyPageProps> = ({
                 <div className={`p-4 rounded-2xl border ${innerCardBg} space-y-2`}>
                   <span className={`font-bold text-xs block ${headingText}`}>Portfolio Showcase &amp; 24-Hour Removal Protocol</span>
                   <p className="text-xs">
-                    Showcase images featured in our public portfolio are displayed with client goodwill. If any client or event participant wishes to have their image removed or anonymized from our public gallery, simply submit a request and we guarantee removal within <strong className="text-[#FF5500]">24 hours</strong>.
+                    Showcase images featured in our public portfolio are displayed with client goodwill. If any client or event participant wishes to have their image removed or anonymized from our public gallery, simply submit a request and we guarantee removal within <strong className="text-brand">24 hours</strong>.
                   </p>
                 </div>
 
@@ -1144,11 +1144,11 @@ export const PrivacyPolicyPage: React.FC<PrivacyPolicyPageProps> = ({
           >
             <div className="flex flex-wrap items-center justify-between gap-3 mb-2 pb-4 border-b border-slate-200/70 dark:border-white/5">
               <div className="flex items-center gap-3">
-                <div className="w-10 h-10 rounded-2xl flex items-center justify-center bg-[#FF5500]/10 text-[#FF5500]">
+                <div className="w-10 h-10 rounded-2xl flex items-center justify-center bg-brand/10 text-brand">
                   <Mail size={20} />
                 </div>
                 <div>
-                  <span className="text-[10px] font-mono uppercase tracking-widest text-[#FF5500] font-bold block">
+                  <span className="text-[10px] font-mono uppercase tracking-widest text-brand font-bold block">
                     Section 10
                   </span>
                   <h2 className={`text-lg sm:text-xl font-bold ${headingText}`}>
@@ -1191,13 +1191,13 @@ export const PrivacyPolicyPage: React.FC<PrivacyPolicyPageProps> = ({
                   <span className="text-slate-400 block uppercase font-bold text-[10px]">Direct Redressal Channels:</span>
                   <div className="space-y-2">
                     <div className="flex items-center gap-2">
-                      <Phone size={14} className="text-[#FF5500]" />
-                      <a href={`tel:${contactPhoneIt}`} className="font-bold text-[#FF5500] hover:underline">
+                      <Phone size={14} className="text-brand" />
+                      <a href={`tel:${contactPhoneIt}`} className="font-bold text-brand hover:underline">
                         +91-{contactPhoneIt}
                       </a>
                     </div>
                     <div className="flex items-center gap-2">
-                      <Mail size={14} className="text-[#FF5500]" />
+                      <Mail size={14} className="text-brand" />
                       <span className={headingText}>mpanjiyar100@gmail.com</span>
                     </div>
                   </div>

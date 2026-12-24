@@ -61,7 +61,7 @@ export class GlobalErrorBoundary extends Component<Props, State> {
       return (
         <div className="min-h-screen w-full bg-[#090a10] text-white flex items-center justify-center p-4 font-sans select-none">
           <div className="max-w-md w-full bg-zinc-900 border border-white/10 rounded-3xl p-6 sm:p-8 space-y-6 shadow-2xl text-center relative overflow-hidden">
-            <div className="absolute top-0 left-0 right-0 h-1.5 bg-gradient-to-r from-red-600 via-[#FF5500] to-amber-500" />
+            <div className="absolute top-0 left-0 right-0 h-1.5 bg-gradient-to-r from-red-600 via-brand to-amber-500" />
 
             <div className="w-16 h-16 rounded-2xl bg-red-500/10 border border-red-500/20 text-red-500 flex items-center justify-center mx-auto shadow-inner">
               <AlertOctagon size={32} />
@@ -96,7 +96,7 @@ export class GlobalErrorBoundary extends Component<Props, State> {
               <button
                 type="button"
                 onClick={this.handleReload}
-                className="flex-1 py-3 px-4 rounded-xl font-mono text-xs font-bold uppercase bg-[#FF5500] hover:bg-orange-500 text-white flex items-center justify-center gap-2 cursor-pointer shadow-lg shadow-[#FF5500]/25 transition-transform active:scale-95"
+                className="flex-1 py-3 px-4 rounded-xl font-mono text-xs font-bold uppercase bg-brand hover:bg-orange-500 text-white flex items-center justify-center gap-2 cursor-pointer shadow-lg shadow-brand/25 transition-transform active:scale-95"
               >
                 <RefreshCw size={14} />
                 <span>Reload Page</span>

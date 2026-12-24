@@ -115,7 +115,7 @@ export const PixelFixFaq: React.FC<PixelFixFaqProps> = ({
       ? 'divide-zinc-800 border-zinc-800'
       : 'divide-white/10 border-white/10';
 
-  const accentText = isMono ? 'text-white' : 'text-[#FF5500]';
+  const accentText = isMono ? 'text-white' : 'text-brand';
   const mutedText = isLight ? 'text-slate-600' : isMono ? 'text-zinc-400' : 'text-slate-400';
   const bodyText = isLight ? 'text-slate-700' : isMono ? 'text-zinc-300' : 'text-slate-300';
   const headingText = isLight ? 'text-slate-900' : 'text-white';
@@ -165,14 +165,14 @@ export const PixelFixFaq: React.FC<PixelFixFaqProps> = ({
                 aria-selected={isSelected}
                 onClick={() => handleCategoryChange(category)}
                 className={`px-3 py-2 text-xs font-semibold rounded-lg transition-colors duration-150 whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 ${
-                  isMono ? 'focus-visible:ring-white' : 'focus-visible:ring-[#FF5500]'
+                  isMono ? 'focus-visible:ring-white' : 'focus-visible:ring-brand'
                 } ${
                   isSelected
                     ? isLight
                       ? 'bg-white text-slate-900 shadow-xs'
                       : isMono
                         ? 'bg-zinc-100 text-black'
-                        : 'bg-[#FF5500] text-white'
+                        : 'bg-brand text-white'
                     : isLight
                       ? 'text-slate-600 hover:text-slate-900'
                       : isMono
@@ -205,7 +205,7 @@ export const PixelFixFaq: React.FC<PixelFixFaqProps> = ({
                   aria-controls={panelId}
                   onClick={() => toggleItem(item.id)}
                   className={`w-full py-4 md:py-5 text-left flex items-start justify-between gap-4 transition-colors duration-150 cursor-pointer group focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset rounded-lg ${
-                    isMono ? 'focus-visible:ring-white' : 'focus-visible:ring-[#FF5500]'
+                    isMono ? 'focus-visible:ring-white' : 'focus-visible:ring-brand'
                   }`}
                 >
                   <div className="flex items-baseline gap-3.5 min-w-0">
@@ -240,7 +240,7 @@ export const PixelFixFaq: React.FC<PixelFixFaqProps> = ({
                       isOpen
                         ? isMono
                           ? 'rotate-180 bg-zinc-100 text-black'
-                          : 'rotate-180 bg-[#FF5500]/12 text-[#FF5500]'
+                          : 'rotate-180 bg-brand/12 text-brand'
                         : isLight
                           ? 'bg-slate-100 text-slate-600 group-hover:text-slate-900'
                           : isMono
@@ -298,7 +298,7 @@ export const PixelFixFaq: React.FC<PixelFixFaqProps> = ({
               className={`px-4 py-2.5 rounded-xl text-xs font-bold inline-flex items-center justify-center gap-2 transition-colors duration-150 whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 ${
                 isMono
                   ? 'bg-zinc-100 hover:bg-zinc-300 text-black focus-visible:ring-white'
-                  : 'bg-[#FF5500] hover:bg-[#E04B00] text-white focus-visible:ring-[#FF5500]'
+                  : 'bg-brand hover:bg-brand-hover text-white focus-visible:ring-brand'
               }`}
             >
               <MessageSquare size={14} />
@@ -309,10 +309,10 @@ export const PixelFixFaq: React.FC<PixelFixFaqProps> = ({
             href={`tel:${contactPhone}`}
             className={`px-4 py-2.5 rounded-xl text-xs font-bold inline-flex items-center justify-center gap-2 border transition-colors duration-150 whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 ${
               isLight
-                ? 'bg-slate-50 hover:bg-slate-100 border-slate-300 text-slate-800 focus-visible:ring-[#FF5500]'
+                ? 'bg-slate-50 hover:bg-slate-100 border-slate-300 text-slate-800 focus-visible:ring-brand'
                 : isMono
                   ? 'bg-black hover:bg-zinc-900 border-zinc-700 text-zinc-100 focus-visible:ring-white'
-                  : 'bg-white/5 hover:bg-white/10 border-white/15 text-white focus-visible:ring-[#FF5500]'
+                  : 'bg-white/5 hover:bg-white/10 border-white/15 text-white focus-visible:ring-brand'
             }`}
           >
             <Phone size={14} />

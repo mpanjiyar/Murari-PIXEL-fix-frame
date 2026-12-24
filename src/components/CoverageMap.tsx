@@ -280,7 +280,7 @@ function FloatingMapActions({
           onClick={() => onSelectStyle('streets')}
           className={`px-2 sm:px-2.5 py-1 rounded-lg text-[10px] font-mono font-bold transition-all cursor-pointer ${
             mapStyle === 'streets'
-              ? 'bg-[#FF5500] text-white shadow-xs'
+              ? 'bg-brand text-white shadow-xs'
               : 'text-zinc-400 hover:text-white'
           }`}
           title="Street View"
@@ -293,7 +293,7 @@ function FloatingMapActions({
           onClick={() => onSelectStyle('dark')}
           className={`px-2 sm:px-2.5 py-1 rounded-lg text-[10px] font-mono font-bold transition-all cursor-pointer ${
             mapStyle === 'dark'
-              ? 'bg-[#FF5500] text-white shadow-xs'
+              ? 'bg-brand text-white shadow-xs'
               : 'text-zinc-400 hover:text-white'
           }`}
           title="Dark View"
@@ -306,7 +306,7 @@ function FloatingMapActions({
           onClick={() => onSelectStyle('satellite')}
           className={`px-2 sm:px-2.5 py-1 rounded-lg text-[10px] font-mono font-bold transition-all cursor-pointer ${
             mapStyle === 'satellite'
-              ? 'bg-[#FF5500] text-white shadow-xs'
+              ? 'bg-brand text-white shadow-xs'
               : 'text-zinc-400 hover:text-white'
           }`}
           title="Satellite Imagery"
@@ -344,7 +344,7 @@ function FloatingMapActions({
         className="p-1 sm:px-2.5 sm:py-1 rounded-xl bg-black/85 backdrop-blur-md border border-white/20 text-zinc-300 hover:text-white text-[10px] font-mono font-bold flex items-center gap-1.5 shadow-lg cursor-pointer transition-colors"
         title="Reset to Central Dispur HQ"
       >
-        <Crosshair size={13} className="text-[#FF5500]" />
+        <Crosshair size={13} className="text-brand" />
         <span className="hidden sm:inline">Recenter</span>
       </button>
 
@@ -489,7 +489,7 @@ export default function CoverageMap({
             href="https://www.google.com/maps/search/?api=1&query=26.1445,91.7362"
             target="_blank"
             rel="noopener noreferrer"
-            className="text-[#FF5500] hover:underline font-bold flex items-center gap-1 self-start sm:self-auto cursor-pointer"
+            className="text-brand hover:underline font-bold flex items-center gap-1 self-start sm:self-auto cursor-pointer"
           >
             <span>Open in Google Maps</span>
             <ArrowRight size={12} />
@@ -505,8 +505,8 @@ export default function CoverageMap({
             onChange={(e) => setSearchQuery(e.target.value)}
             className={`w-full text-xs py-2.5 pl-9 pr-9 rounded-xl border outline-none font-mono transition-all ${
               isLight
-                ? 'bg-white border-slate-300 text-slate-900 focus:border-[#FF5500] shadow-xs'
-                : 'bg-zinc-950 border-white/15 text-white focus:border-[#FF5500]'
+                ? 'bg-white border-slate-300 text-slate-900 focus:border-brand shadow-xs'
+                : 'bg-zinc-950 border-white/15 text-white focus:border-brand'
             }`}
           />
           {searchQuery && (
@@ -540,7 +540,7 @@ export default function CoverageMap({
                 onClick={() => handleQuickJump(loc)}
                 className={`px-2.5 py-1 rounded-lg text-[10.5px] font-mono font-bold whitespace-nowrap transition-colors cursor-pointer border shrink-0 ${
                   isCurrent
-                    ? 'bg-[#FF5500] text-white border-[#FF5500] shadow-xs'
+                    ? 'bg-brand text-white border-brand shadow-xs'
                     : isLight
                     ? 'bg-slate-100 hover:bg-slate-200 text-slate-700 border-slate-200'
                     : 'bg-zinc-900/90 hover:bg-zinc-800 text-zinc-300 border-white/10'
@@ -611,7 +611,7 @@ export default function CoverageMap({
               <button
                 type="button"
                 onClick={() => onSelectLocality(checkedResult.name)}
-                className="px-2.5 py-1 rounded-lg bg-[#FF5500] hover:bg-orange-500 text-white text-[11px] font-bold flex items-center gap-1 cursor-pointer transition-colors"
+                className="px-2.5 py-1 rounded-lg bg-brand hover:bg-orange-500 text-white text-[11px] font-bold flex items-center gap-1 cursor-pointer transition-colors"
               >
                 <span>Select for Booking</span>
                 <ArrowRight size={12} />
@@ -722,7 +722,7 @@ export default function CoverageMap({
                   <Popup autoPan={true} autoPanPadding={[20, 20]}>
                     <div className="p-1 text-xs font-sans text-slate-900 space-y-2 min-w-[210px] max-w-[250px]">
                       <div className="flex items-center justify-between border-b pb-1.5 gap-2">
-                        <strong className="font-black text-sm text-[#FF5500] truncate">
+                        <strong className="font-black text-sm text-brand truncate">
                           {node.name}
                         </strong>
                         <span className="text-[9px] font-mono px-1.5 py-0.5 rounded bg-slate-100 font-bold shrink-0">
@@ -750,7 +750,7 @@ export default function CoverageMap({
                           <button
                             type="button"
                             onClick={() => onSelectLocality(node.name)}
-                            className="w-full py-1.5 px-2 bg-[#FF5500] hover:bg-orange-600 text-white rounded-lg text-[10.5px] font-bold text-center cursor-pointer transition-colors"
+                            className="w-full py-1.5 px-2 bg-brand hover:bg-orange-600 text-white rounded-lg text-[10.5px] font-bold text-center cursor-pointer transition-colors"
                           >
                             Select for Doorstep Booking
                           </button>
@@ -784,7 +784,7 @@ export default function CoverageMap({
       >
         <div className="flex flex-wrap items-center gap-3 sm:gap-4 text-[11px] sm:text-xs">
           <div className="flex items-center gap-1.5">
-            <span className="w-2.5 h-2.5 rounded-full bg-[#FF5500] shrink-0" />
+            <span className="w-2.5 h-2.5 rounded-full bg-brand shrink-0" />
             <span className="font-bold">12 KM Core:</span>
             <span className="text-zinc-400">Zero Travel Surcharge</span>
           </div>

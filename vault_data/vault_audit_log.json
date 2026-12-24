@@ -1,0 +1,22 @@
+[
+  {
+    "id": "evt_1798121306871_e76b04",
+    "timestamp": "2026-12-24T14:08:26.871Z",
+    "event": "auth_success",
+    "scope": "secret",
+    "status": "success",
+    "message": "Secret Vault unlocked.",
+    "ipMasked": "2405:201:••••",
+    "device": "Windows · Chrome"
+  },
+  {
+    "id": "evt_1798121289998_bb9f9d",
+    "timestamp": "2026-12-24T14:08:09.998Z",
+    "event": "auth_success",
+    "scope": "main",
+    "status": "success",
+    "message": "Main Vault unlocked.",
+    "ipMasked": "2405:201:••••",
+    "device": "Windows · Chrome"
+  }
+]

@@ -55,7 +55,7 @@ export const BiosKeysBackground: React.FC<BiosKeysBackgroundProps> = ({ currentT
   return (
     <div className="absolute inset-0 overflow-hidden pointer-events-none z-0">
       {/* Dynamic Glow Accents in the corners */}
-      <div className="absolute top-1/4 left-1/10 w-96 h-96 bg-gradient-radial from-[#FF5500]/4 to-transparent blur-3xl rounded-full" />
+      <div className="absolute top-1/4 left-1/10 w-96 h-96 bg-gradient-radial from-brand/4 to-transparent blur-3xl rounded-full" />
       <div className="absolute bottom-1/4 right-1/10 w-[450px] h-[450px] bg-gradient-radial from-indigo-500/4 to-transparent blur-3xl rounded-full" />
       
       {/* Digital Grid Layout overlay */}
@@ -70,12 +70,12 @@ export const BiosKeysBackground: React.FC<BiosKeysBackgroundProps> = ({ currentT
       />
 
       {/* Cybernetic circuit line vectors connecting key clusters */}
-      <svg className="absolute inset-0 w-full h-full opacity-30 dark:opacity-20 stroke-current text-slate-350 dark:text-[#FF5500]/15 fill-none" strokeWidth="0.75">
+      <svg className="absolute inset-0 w-full h-full opacity-30 dark:opacity-20 stroke-current text-slate-350 dark:text-brand/15 fill-none" strokeWidth="0.75">
         {/* Horizontal & vertical bus lines */}
         <path d="M 10 100 L 900 100 M 150 40 L 150 700 M 700 80 L 700 850 M 50 500 L 950 500" strokeDasharray="4 8" />
-        <circle cx="150" cy="100" r="2.5" className="fill-[#FF5500]" />
+        <circle cx="150" cy="100" r="2.5" className="fill-brand" />
         <circle cx="700" cy="500" r="2.5" className="fill-indigo-500" />
-        <circle cx="850" cy="650" r="3" className="fill-[#FF5500] animate-pulse" />
+        <circle cx="850" cy="650" r="3" className="fill-brand animate-pulse" />
       </svg>
 
       {/* Floating Mechanical Keycaps */}
@@ -107,7 +107,7 @@ export const BiosKeysBackground: React.FC<BiosKeysBackgroundProps> = ({ currentT
               k.isBiosKey
                 ? isLight
                   ? 'bg-orange-50/15 border-orange-500/15 shadow-[0_2px_12px_-3px_rgba(255,85,0,0.15)] text-orange-600'
-                  : 'bg-zinc-950/20 border-[#FF5500]/10 shadow-[0_2px_15px_-4px_rgba(255,85,0,0.25)] text-[#FF5500]'
+                  : 'bg-zinc-950/20 border-brand/10 shadow-[0_2px_15px_-4px_rgba(255,85,0,0.25)] text-brand'
                 : isLight
                   ? 'bg-indigo-50/10 border-indigo-500/10 text-indigo-600'
                   : 'bg-zinc-950/15 border-zinc-800/20 text-zinc-400'
@@ -119,10 +119,10 @@ export const BiosKeysBackground: React.FC<BiosKeysBackgroundProps> = ({ currentT
             }}
           >
             {/* Inner cap ring representing key profile switch */}
-            <div className={`absolute inset-0.5 rounded-lg border-dashed border ${k.isBiosKey ? 'border-[#FF5500]/10' : 'border-current/5'} pointer-events-none`} />
+            <div className={`absolute inset-0.5 rounded-lg border-dashed border ${k.isBiosKey ? 'border-brand/10' : 'border-current/5'} pointer-events-none`} />
 
             {/* Glowing top line */}
-            <div className={`w-1/2 h-[1px] ${k.isBiosKey ? 'bg-gradient-to-r from-transparent via-[#FF5500]/40 to-transparent' : 'bg-gradient-to-r from-transparent via-current/20 to-transparent'}`} />
+            <div className={`w-1/2 h-[1px] ${k.isBiosKey ? 'bg-gradient-to-r from-transparent via-brand/40 to-transparent' : 'bg-gradient-to-r from-transparent via-current/20 to-transparent'}`} />
 
             {/* Label Key Name */}
             <span className="text-xs font-black tracking-tighter uppercase font-mono z-10 leading-none">
@@ -132,7 +132,7 @@ export const BiosKeysBackground: React.FC<BiosKeysBackgroundProps> = ({ currentT
             {/* Key Action/Diagnostic Label */}
             {k.subLabel && (
               <span className={`text-[6px] font-bold tracking-widest uppercase font-mono leading-none opacity-80 ${
-                k.isBiosKey ? 'text-[#FF5500]' : 'text-slate-400'
+                k.isBiosKey ? 'text-brand' : 'text-slate-400'
               }`}>
                 {k.subLabel}
               </span>
@@ -150,7 +150,7 @@ export const BiosKeysBackground: React.FC<BiosKeysBackgroundProps> = ({ currentT
       </div>
 
       <div className="absolute top-6 right-1/10 hidden lg:flex items-center gap-3 opacity-20 text-[9px] font-mono text-slate-500">
-        <ShieldAlert size={11} className="text-[#FF5500]" />
+        <ShieldAlert size={11} className="text-brand" />
         <span>SECURE_BOOT_BYPASS_ENGAGED</span>
         <span>•</span>
         <span>F_LOCK_OK</span>

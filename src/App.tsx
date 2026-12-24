@@ -91,7 +91,9 @@ import {
   Speaker,
   Activity,
   BellRing,
-  Waves
+  Waves,
+  Palette,
+  RotateCcw
 } from 'lucide-react';
 import { motion, AnimatePresence, Reorder } from 'motion/react';
 import { BIOS_BOOT_KEYS_DATABASE, BiosBootKeyInfo } from './biosData';
@@ -122,6 +124,7 @@ import { SoftwareLicenseCard } from './components/SoftwareLicenseCard';
 import { VirtualPartnerDealsGrid, PartnerDealItem } from './components/VirtualPartnerDealsGrid';
 import { getCategoryBadgeLabel } from './components/PartnerDealCard';
 import PFLogo from './components/PFLogo';
+import TechVantaLogo, { TechVantaLogoColorMode } from './components/TechVantaLogo';
 import CursorEffect from './components/CursorEffect';
 import WhatsAppIcon from './components/WhatsAppIcon';
 import { ImageUploader } from './components/ImageUploader';
@@ -401,23 +404,46 @@ interface ThemeStyle {
   divider: string;
 }
 
+const DEFAULT_BRAND_ACCENT = '#E90005';
+
+const BRAND_ACCENT_PRESETS: Array<{ name: string; hex: string; dotClass: string }> = [
+  { name: 'Original Red', hex: '#E90005', dotClass: 'bg-[#E90005]' },
+  { name: 'Cyber Orange', hex: '#FF5500', dotClass: 'bg-[#FF5500]' },
+  { name: 'Cobalt Blue', hex: '#2563EB', dotClass: 'bg-[#2563EB]' },
+  { name: 'Royal Indigo', hex: '#6366F1', dotClass: 'bg-[#6366F1]' },
+  { name: 'Emerald Pulse', hex: '#10B981', dotClass: 'bg-[#10B981]' },
+  { name: 'Royal Violet', hex: '#8B5CF6', dotClass: 'bg-[#8B5CF6]' },
+  { name: 'Amber Gold', hex: '#D97706', dotClass: 'bg-[#D97706]' },
+  { name: 'Cyan Matrix', hex: '#0891B2', dotClass: 'bg-[#0891B2]' },
+];
+
+const isValidHexColor = (val: string): boolean => /^#[0-9a-fA-F]{6}$/.test((val || '').trim());
+
+const darkenHexColor = (hex: string, amount = 0.14): string => {
+  const clean = isValidHexColor(hex) ? hex.trim().slice(1) : 'E90005';
+  const r = Math.max(0, Math.round(parseInt(clean.slice(0, 2), 16) * (1 - amount)));
+  const g = Math.max(0, Math.round(parseInt(clean.slice(2, 4), 16) * (1 - amount)));
+  const b = Math.max(0, Math.round(parseInt(clean.slice(4, 6), 16) * (1 - amount)));
+  return `#${r.toString(16).padStart(2, '0')}${g.toString(16).padStart(2, '0')}${b.toString(16).padStart(2, '0')}`;
+};
+
 const themeStyles: Record<'normal' | 'mono' | 'light', ThemeStyle> = {
   normal: {
     bg: 'bg-[#121212] bg-[radial-gradient(ellipse_at_top_right,_var(--tw-gradient-stops))] from-[#1E1E24] via-[#0E0E0F] to-[#0A0A0A] text-slate-100',
     headerBg: 'bg-[#161619]/95 border-white/5 text-white',
     card: 'bg-[#18181F] border-white/5 text-slate-100',
-    cardHover: 'hover:border-[#FF5500]/50 hover:shadow-[0_8px_30px_rgba(255,85,0,0.15)] transition-all duration-300',
+    cardHover: 'hover:border-brand/50 hover:shadow-[0_8px_30px_rgba(0,0,0,0.28)] transition-all duration-300',
     textMain: 'text-white',
     textMuted: 'text-slate-400',
     border: 'border-white/5',
-    accentBg: 'bg-[#FF5500]',
+    accentBg: 'bg-brand',
     accentText: 'text-white',
-    accentHover: 'hover:bg-[#FF4400]',
-    glow: 'shadow-[0_4px_25px_rgba(255,85,0,0.35)]',
-    badge: 'bg-[#FF5500]/10 text-[#FF5500] border-[#FF5500]/20',
-    input: 'bg-[#1C1C24] border-white/10 text-white focus:border-[#FF5500] focus:ring-[#FF5500]/20',
-    tagline: 'text-[#FF5500]',
-    heroTextGradient: 'text-transparent bg-clip-text bg-gradient-to-r from-white via-slate-200 to-[#FF5500]',
+    accentHover: 'hover:bg-brand-hover',
+    glow: 'shadow-lg shadow-brand/30',
+    badge: 'bg-brand/10 text-brand border-brand/20',
+    input: 'bg-[#1C1C24] border-white/10 text-white focus:border-brand focus:ring-brand/20',
+    tagline: 'text-brand',
+    heroTextGradient: 'text-transparent bg-clip-text bg-gradient-to-r from-white via-slate-200 to-brand',
     glass: 'bg-white/5 backdrop-blur-md border-white/10',
     divider: 'border-white/10'
   },
@@ -448,14 +474,14 @@ const themeStyles: Record<'normal' | 'mono' | 'light', ThemeStyle> = {
     textMain: 'text-slate-900 font-semibold',
     textMuted: 'text-slate-500',
     border: 'border-slate-200',
-    accentBg: 'bg-[#FF5500]',
+    accentBg: 'bg-brand',
     accentText: 'text-white',
-    accentHover: 'hover:bg-[#E04B00]',
-    glow: 'shadow-[0_8px_20px_rgba(255,85,0,0.2)]',
-    badge: 'bg-orange-50 text-[#FF5500] border-orange-100',
-    input: 'bg-slate-50 border-slate-200 text-slate-950 focus:bg-white focus:border-[#FF5500] focus:ring-orange-100',
-    tagline: 'text-[#FF5500]',
-    heroTextGradient: 'text-transparent bg-clip-text bg-gradient-to-r from-slate-900 to-[#FF5500]',
+    accentHover: 'hover:bg-brand-hover',
+    glow: 'shadow-lg shadow-brand/20',
+    badge: 'bg-brand/10 text-brand border-brand/20',
+    input: 'bg-slate-50 border-slate-200 text-slate-950 focus:bg-white focus:border-brand focus:ring-brand/20',
+    tagline: 'text-brand',
+    heroTextGradient: 'text-transparent bg-clip-text bg-gradient-to-r from-slate-900 to-brand',
     glass: 'bg-white/80 backdrop-blur-md border-slate-200',
     divider: 'border-slate-200'
   }
@@ -946,6 +972,12 @@ export default function App() {
   const [logoText, setLogoText] = useState<string>('MURARI PANJIYAR');
   const [logoSubtext, setLogoSubtext] = useState<string>('TechVanta & Pixel Frame');
   const [logoUrl, setLogoUrl] = useState<string>('');
+  const [techvantaLogoUrl, setTechVantaLogoUrl] = useState<string>('');
+  const [techvantaLogoColorMode, setTechVantaLogoColorMode] = useState<TechVantaLogoColorMode>('theme');
+  const [brandAccentColor, setBrandAccentColor] = useState<string>(() => {
+    const saved = localStorage.getItem('mp_brand_accent_color_v2') || '';
+    return isValidHexColor(saved) ? saved : DEFAULT_BRAND_ACCENT;
+  });
   const [faviconUrl, setFaviconUrl] = useState<string>('');
   const [bannerText, setBannerText] = useState<string>('🚨 Guwahati local area doorstep dispatcher • Booking & Live Quote Estimator Engine Active 📱');
   const [exploreButtonText, setExploreButtonText] = useState<string>('Explore Collections');
@@ -1510,6 +1542,14 @@ export default function App() {
         if (data.logoText) setLogoText(rebrandBrandText(data.logoText));
         if (data.logoSubtext) setLogoSubtext(rebrandBrandText(data.logoSubtext));
         if (data.logoUrl !== undefined) setLogoUrl(data.logoUrl);
+        if (data.techvantaLogoUrl !== undefined) setTechVantaLogoUrl(data.techvantaLogoUrl);
+        if (data.techvantaLogoColorMode === 'theme' || data.techvantaLogoColorMode === 'original') {
+          setTechVantaLogoColorMode(data.techvantaLogoColorMode);
+        }
+        if (typeof data.brandAccentColor === 'string' && isValidHexColor(data.brandAccentColor)) {
+          setBrandAccentColor(data.brandAccentColor);
+          localStorage.setItem('mp_brand_accent_color_v2', data.brandAccentColor);
+        }
         if (data.faviconUrl !== undefined) setFaviconUrl(data.faviconUrl);
         if (data.bannerText !== undefined) setBannerText(rebrandBrandText(data.bannerText));
         if (data.exploreButtonText) setExploreButtonText(rebrandBrandText(data.exploreButtonText));
@@ -1590,6 +1630,9 @@ export default function App() {
           logoText,
           logoSubtext,
           logoUrl,
+          techvantaLogoUrl,
+          techvantaLogoColorMode,
+          brandAccentColor,
           faviconUrl,
           bannerText,
           exploreButtonText,
@@ -2520,11 +2563,26 @@ export default function App() {
   const [adminSelectedOrderId, setAdminSelectedOrderId] = useState<string | null>(null);
   const [adminUnreadNotifs, setAdminUnreadNotifs] = useState<number>(0);
   const [draftLogoUrl, setDraftLogoUrl] = useState<string>('');
+  const [draftTechVantaLogoUrl, setDraftTechVantaLogoUrl] = useState<string>('');
+  const [draftTechVantaLogoColorMode, setDraftTechVantaLogoColorMode] = useState<TechVantaLogoColorMode>('theme');
+  const [draftBrandAccentColor, setDraftBrandAccentColor] = useState<string>(DEFAULT_BRAND_ACCENT);
   const [draftFaviconUrl, setDraftFaviconUrl] = useState<string>('');
 
   useEffect(() => {
     setDraftLogoUrl(logoUrl);
   }, [logoUrl]);
+
+  useEffect(() => {
+    setDraftTechVantaLogoUrl(techvantaLogoUrl);
+  }, [techvantaLogoUrl]);
+
+  useEffect(() => {
+    setDraftTechVantaLogoColorMode(techvantaLogoColorMode);
+  }, [techvantaLogoColorMode]);
+
+  useEffect(() => {
+    setDraftBrandAccentColor(brandAccentColor);
+  }, [brandAccentColor]);
 
   useEffect(() => {
     setDraftFaviconUrl(faviconUrl);
@@ -2600,25 +2658,31 @@ export default function App() {
     };
   }, [isAuthorized]);
 
-  const handleLogoFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleBrandLogoFileChange = async (
+    target: 'pixelframe' | 'techvanta',
+    e: React.ChangeEvent<HTMLInputElement>
+  ) => {
     const file = e.target.files?.[0];
+    // Reset input so re-uploading the same filename always triggers onChange
+    e.target.value = '';
     if (!file) return;
 
     const validTypes = ['image/png', 'image/jpeg', 'image/jpg', 'image/svg+xml', 'image/webp', 'image/gif'];
-    const fileExtension = file.name.split('.').pop()?.toLowerCase();
-    
-    if (!validTypes.includes(file.type) && !['svg', 'webp', 'gif'].includes(fileExtension || '')) {
-      triggerToast('Invalid format. Please select a PNG, JPG, JPEG, SVG, WebP, or GIF image.', 'error');
+    const fileExtension = file.name.split('.').pop()?.toLowerCase() || '';
+    const brandLabel = target === 'pixelframe' ? 'Pixel Frame' : 'TechVanta';
+
+    if (!validTypes.includes(file.type) && !['svg', 'webp', 'gif'].includes(fileExtension)) {
+      triggerToast(`Invalid format for ${brandLabel} logo. Select PNG, JPG, JPEG, SVG, WebP, or GIF.`, 'error');
       return;
     }
 
-    if (file.size > 1024 * 400) {
-      if (['svg', 'gif'].includes(fileExtension || '')) {
-        triggerToast('SVG and GIF files must be under 400KB to fit database boundaries.', 'error');
-        return;
-      }
-    } else if (file.size > 1024 * 1024 * 4) {
-      triggerToast('Logo files must be under 4MB.', 'error');
+    if (['svg', 'gif'].includes(fileExtension) && file.size > 1024 * 350) {
+      triggerToast(`${brandLabel} SVG/GIF logo must be under 350KB.`, 'error');
+      return;
+    }
+
+    if (file.size > 1024 * 1024 * 4) {
+      triggerToast(`${brandLabel} logo file must be under 4MB.`, 'error');
       return;
     }
 
@@ -2626,23 +2690,41 @@ export default function App() {
     reader.onload = async (event) => {
       const base64 = event.target?.result as string;
       try {
-        if (['svg', 'gif'].includes(fileExtension || '')) {
-          setDraftLogoUrl(base64);
-          triggerToast('New custom logo loaded. Click "Save Branding Changes" to apply.', 'info');
-        } else {
-          const compressed = await compressBase64Image(base64, 400, 0.7);
-          setDraftLogoUrl(compressed);
-          triggerToast('New custom logo optimized and loaded. Click "Save Branding Changes" to apply.', 'info');
+        const finalData = ['svg', 'gif'].includes(fileExtension)
+          ? base64
+          : await compressBase64Image(base64, 420, 0.78);
+
+        if (finalData.length > 420000) {
+          triggerToast(`${brandLabel} logo is too large after optimization. Please upload a smaller image.`, 'error');
+          return;
         }
+
+        if (target === 'pixelframe') {
+          setDraftLogoUrl(finalData);
+        } else {
+          setDraftTechVantaLogoUrl(finalData);
+          // Default JPG/opaque uploads to original color so they never mask into a solid rectangle
+          if (['jpg', 'jpeg'].includes(fileExtension)) {
+            setDraftTechVantaLogoColorMode('original');
+          }
+        }
+        triggerToast(`${brandLabel} logo loaded. Click "Save Branding Changes" to publish.`, 'info');
       } catch (err) {
-        triggerToast('Failed to process logo image.', 'error');
+        triggerToast(`Failed to process ${brandLabel} logo image.`, 'error');
       }
     };
     reader.readAsDataURL(file);
   };
 
+  const handleLogoFileChange = (e: React.ChangeEvent<HTMLInputElement>) =>
+    handleBrandLogoFileChange('pixelframe', e);
+
+  const handleTechVantaLogoFileChange = (e: React.ChangeEvent<HTMLInputElement>) =>
+    handleBrandLogoFileChange('techvanta', e);
+
   const handleFaviconFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
+    e.target.value = '';
     if (!file) return;
 
     const fileExtension = file.name.split('.').pop()?.toLowerCase() || '';
@@ -2678,19 +2760,30 @@ export default function App() {
   };
 
   const handleSaveBranding = async () => {
-    if (confirm('Are you sure you want to save these branding changes? This will instantly replace the website logo and favicon across all connected devices.')) {
-      setIsSavingIdentity(true);
-      try {
-        await updateSiteConfig({
-          logoUrl: draftLogoUrl,
-          faviconUrl: draftFaviconUrl
-        });
-        triggerToast('Website branding identity successfully updated and live synced!', 'success');
-      } catch (err) {
-        triggerToast('Error updating branding identity.', 'error');
-      } finally {
-        setIsSavingIdentity(false);
-      }
+    const normalizedAccent = isValidHexColor(draftBrandAccentColor)
+      ? draftBrandAccentColor.trim().toUpperCase()
+      : DEFAULT_BRAND_ACCENT;
+
+    setIsSavingIdentity(true);
+    try {
+      await updateSiteConfig({
+        logoUrl: draftLogoUrl.trim(),
+        techvantaLogoUrl: draftTechVantaLogoUrl.trim(),
+        techvantaLogoColorMode: draftTechVantaLogoColorMode,
+        brandAccentColor: normalizedAccent,
+        faviconUrl: draftFaviconUrl.trim()
+      });
+      setLogoUrl(draftLogoUrl.trim());
+      setTechVantaLogoUrl(draftTechVantaLogoUrl.trim());
+      setTechVantaLogoColorMode(draftTechVantaLogoColorMode);
+      setBrandAccentColor(normalizedAccent);
+      localStorage.setItem('mp_brand_accent_color_v2', normalizedAccent);
+      setFaviconUrl(draftFaviconUrl.trim());
+      triggerToast('Both logos, favicon, and theme color saved and live-synced!', 'success');
+    } catch (err) {
+      triggerToast('Error updating branding identity.', 'error');
+    } finally {
+      setIsSavingIdentity(false);
     }
   };
 
@@ -3083,6 +3176,18 @@ export default function App() {
       document.body.className = 'bg-[#121212] text-white transition-colors duration-300';
     }
   }, [currentTheme]);
+
+  // Dynamically sync global brand accent color CSS variables (live previewing draft in Admin Branding Desk)
+  useEffect(() => {
+    const activeHex =
+      activeTab === 'dashboard' && adminSubTab === 'branding' && isValidHexColor(draftBrandAccentColor)
+        ? draftBrandAccentColor.trim()
+        : isValidHexColor(brandAccentColor)
+          ? brandAccentColor.trim()
+          : DEFAULT_BRAND_ACCENT;
+    document.documentElement.style.setProperty('--brand-accent', activeHex);
+    document.documentElement.style.setProperty('--brand-accent-hover', darkenHexColor(activeHex, 0.14));
+  }, [brandAccentColor, draftBrandAccentColor, activeTab, adminSubTab]);
 
   // Deep-link routing based on URL Pathname and Hash
   useEffect(() => {
@@ -4713,10 +4818,10 @@ export default function App() {
   }
 
   return (
-    <div className={`min-h-screen w-full overflow-x-hidden ${s.bg} transition-colors duration-300 relative selection:bg-[#FF5500] selection:text-white pb-12`}>
+    <div className={`min-h-screen w-full overflow-x-hidden ${s.bg} transition-colors duration-300 relative selection:bg-brand selection:text-white pb-12`}>
       {/* Admin Quick Status Control Ribbon */}
       {isAuthorized && (
-        <div className="sticky top-0 z-50 bg-[#FF5500] text-white py-2 px-4 shadow-xl flex flex-col sm:flex-row items-center justify-between text-xs font-semibold gap-2">
+        <div className="sticky top-0 z-50 bg-brand text-white py-2 px-4 shadow-xl flex flex-col sm:flex-row items-center justify-between text-xs font-semibold gap-2">
           <div className="flex items-center gap-2">
             <span className="flex h-2.5 w-2.5 rounded-full bg-white animate-pulse shrink-0" />
             <p className="leading-normal text-left">
@@ -4769,46 +4874,100 @@ export default function App() {
 
       {/* FIXED METADATA META DATA STRIP (Aesthetic styling + SEO helper) */}
       <div className={`text-center py-2 text-[11px] uppercase tracking-[0.2em] px-4 font-bold border-b ${s.divider} ${
-        currentTheme === 'mono' ? 'bg-zinc-950 text-zinc-400' : 'bg-[#FF5500]/10 text-[#FF5500] animate-pulse'
+        currentTheme === 'mono' ? 'bg-zinc-950 text-zinc-400' : 'bg-brand/10 text-brand animate-pulse'
       }`}>
         <span>{bannerText}</span>
       </div>
 
-      {/* HEADER SECTION WITH ADVANCED THEME CONTROLLERS */}
+      {/* HEADER SECTION: SINGLE UNIFIED ROW (DUAL-BRAND LEFT · NAV RIGHT) */}
       <header className={`sticky ${isAuthorized ? 'top-[72px] sm:top-[36px]' : 'top-0'} z-40 backdrop-blur-md border-b ${s.headerBg} transition-all duration-300 shadow-xs`}>
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 md:h-20 flex items-center justify-between gap-4">
-          
-          {/* Brand Logo */}
-          <div className="flex items-center space-x-2 sm:space-x-3 cursor-pointer select-none" onClick={() => { setActiveTab('home'); setIsMobileMenuOpen(false); }}>
-            {logoUrl ? (
-              <img
-                src={logoUrl}
-                alt="Logo"
-                className="w-7 h-7 sm:w-8 sm:h-8 md:w-9 md:h-9 shrink-0 object-contain rounded-md transition-all duration-300 hover:scale-105"
-                referrerPolicy="no-referrer"
+        <div className="max-w-7xl mx-auto px-3 sm:px-5 lg:px-8 h-16 md:h-20 flex items-center justify-between gap-2 sm:gap-4">
+
+          {/* Left Side: Unified Dual-Brand Section (TechVanta Logo · Name · Pixel Frame Logo) */}
+          <div className="flex items-center gap-2 sm:gap-2.5 xl:gap-3 shrink-0">
+            {/* Official TechVanta Logo */}
+            <button
+              type="button"
+              onClick={() => {
+                setActiveTab('pixelfix');
+                setIsMobileMenuOpen(false);
+                window.scrollTo({ top: 0, behavior: 'smooth' });
+              }}
+              aria-label="TechVanta"
+              title="TechVanta"
+              className={`group flex items-center justify-center rounded-lg p-1 transition-all duration-300 cursor-pointer shrink-0 ${
+                currentTheme === 'light'
+                  ? 'hover:bg-slate-100/80'
+                  : 'hover:bg-white/5'
+              }`}
+            >
+              <TechVantaLogo
+                src={techvantaLogoUrl}
+                colorMode={techvantaLogoColorMode}
+                className={`h-[22px] sm:h-[25px] xl:h-[28px] group-hover:scale-105 ${
+                  currentTheme === 'mono' ? 'text-zinc-300' : 'text-brand'
+                }`}
               />
-            ) : (
-              <PFLogo className={currentTheme === 'mono' ? 'text-zinc-300' : 'text-[#FF5500]'} />
-            )}
-            <div className="min-w-0">
-              <span className={`font-semibold text-sm sm:text-base md:text-lg tracking-wide block uppercase leading-none whitespace-nowrap ${
+            </button>
+
+            {/* Brand Name & Subtext */}
+            <button
+              type="button"
+              onClick={() => {
+                setActiveTab('home');
+                setIsMobileMenuOpen(false);
+                window.scrollTo({ top: 0, behavior: 'smooth' });
+              }}
+              className="flex flex-col items-center justify-center text-center min-w-0 cursor-pointer select-none outline-none"
+              title={`${logoText} | ${logoSubtext}`}
+            >
+              <span className={`font-bold text-[11px] sm:text-xs xl:text-sm tracking-[0.06em] xl:tracking-[0.08em] uppercase leading-none whitespace-nowrap ${
                 currentTheme === 'light' ? 'text-slate-900' : 'text-white'
               }`}>
-                {logoText} <span className="text-[#FF5500] font-semibold select-none">.</span>
+                {logoText}
               </span>
-              <span className={`text-[8px] sm:text-[9px] uppercase tracking-[0.2em] font-bold block leading-none mt-1.5 whitespace-nowrap ${
-                currentTheme === 'mono' ? 'text-zinc-500' : 'text-[#FF5500]/80'
+              <span className={`text-[7.5px] sm:text-[8px] xl:text-[9px] uppercase tracking-[0.12em] xl:tracking-[0.15em] font-bold leading-none mt-1 whitespace-nowrap ${
+                currentTheme === 'mono' ? 'text-zinc-400' : 'text-brand'
               }`}>
                 {logoSubtext}
               </span>
-            </div>
+            </button>
+
+            {/* Pixel Frame Logo */}
+            <button
+              type="button"
+              onClick={() => {
+                setActiveTab('pixelframe');
+                setIsMobileMenuOpen(false);
+                window.scrollTo({ top: 0, behavior: 'smooth' });
+              }}
+              aria-label="Pixel Frame"
+              title="Pixel Frame"
+              className={`group flex items-center justify-center rounded-lg p-1 transition-all duration-300 cursor-pointer shrink-0 ${
+                currentTheme === 'light'
+                  ? 'hover:bg-slate-100/80'
+                  : 'hover:bg-white/5'
+              }`}
+            >
+              {logoUrl ? (
+                <img
+                  src={logoUrl}
+                  alt="Pixel Frame Logo"
+                  className="w-7 h-7 sm:w-8 sm:h-8 shrink-0 object-contain rounded-md transition-transform duration-300 group-hover:scale-105"
+                  referrerPolicy="no-referrer"
+                />
+              ) : (
+                <PFLogo className={`!w-7 !h-7 xl:!w-8 xl:!h-8 ${currentTheme === 'mono' ? 'text-zinc-300' : 'text-brand'}`} />
+              )}
+            </button>
           </div>
 
-          {/* Desktop Tabs Container */}
-          <div className="hidden md:flex items-center justify-center">
-            <div className={`flex flex-row gap-0.5 items-center p-1.5 rounded-full border ${
-              currentTheme === 'light' 
-                ? 'bg-slate-50/70 border-slate-200/50' 
+          {/* Right Side: Navigation Tabs & Controls (md+) + Mobile Menu Trigger (< md) */}
+          <div className="flex items-center justify-end gap-2 lg:gap-3 min-w-0">
+            {/* Desktop/Tablet Tabs Container */}
+            <div className={`hidden md:flex flex-row gap-0.5 items-center p-1 lg:p-1.5 rounded-full border shrink-0 ${
+              currentTheme === 'light'
+                ? 'bg-slate-50/70 border-slate-200/50'
                 : 'bg-black/25 border-white/5'
             } backdrop-blur-md`}>
               {[
@@ -4829,7 +4988,7 @@ export default function App() {
                   }}
                   onMouseEnter={() => setHoveredTab(tab.id)}
                   onMouseLeave={() => setHoveredTab(null)}
-                  className={`relative px-4 py-1.5 rounded-full text-[9.5px] uppercase tracking-[0.16em] font-black transition-all duration-300 outline-none cursor-pointer text-center select-none ${
+                  className={`relative px-2 lg:px-3 xl:px-3.5 py-1.5 rounded-full text-[8.5px] lg:text-[9px] xl:text-[9.5px] uppercase tracking-[0.06em] lg:tracking-[0.12em] xl:tracking-[0.14em] font-black transition-all duration-300 outline-none cursor-pointer text-center select-none whitespace-nowrap ${
                     activeTab === tab.id
                       ? 'text-white'
                       : currentTheme === 'light'
@@ -4846,7 +5005,7 @@ export default function App() {
                           ? 'bg-zinc-800 border border-white/10'
                           : currentTheme === 'light'
                             ? 'bg-slate-900'
-                            : 'bg-[#FF5500]'
+                            : 'bg-brand'
                       }`}
                       transition={{ type: "spring", stiffness: 380, damping: 28 }}
                     />
@@ -4864,57 +5023,52 @@ export default function App() {
                       transition={{ type: "spring", stiffness: 350, damping: 26 }}
                     />
                   )}
-                  
+
                   <span className="relative z-10">{tab.label}</span>
                 </motion.button>
               ))}
             </div>
-          </div>
 
-          {/* Desktop Theme Controls */}
-          <div className="hidden md:flex items-center gap-3">
-            <div className="flex items-center gap-1.5">
-              <span className="text-[10px] uppercase font-bold tracking-widest text-slate-500 hidden xl:inline">Theme:</span>
-              <div className={`flex items-center rounded-lg p-0.5 border ${
-                currentTheme === 'light' ? 'bg-slate-50 border-slate-200/60' : 'bg-black/20 border-white/5'
-              }`}>
-                <button
-                  onClick={() => setCurrentTheme('normal')}
-                  title="Sleek Cyber Orange (Default)"
-                  className={`p-1.5 rounded-md text-xs transition-all cursor-pointer ${
-                    currentTheme === 'normal' 
-                      ? 'bg-[#FF5500] text-white shadow-sm' 
-                      : 'text-slate-500 hover:text-[#FF5500]'
-                  }`}
-                >
-                  <Sparkles size={11} />
-                </button>
-                <button
-                  onClick={() => setCurrentTheme('mono')}
-                  title="Noir Monochrome"
-                  className={`p-1.5 rounded-md text-xs transition-all cursor-pointer ${
-                    currentTheme === 'mono' 
-                      ? 'bg-zinc-800 text-white'
-                      : 'text-slate-500 hover:text-slate-300 dark:hover:text-white'
-                  }`}
-                >
-                  <Hash size={11} />
-                </button>
-                <button
-                  onClick={() => setCurrentTheme('light')}
-                  title="Alabaster Elegant"
-                  className={`p-1.5 rounded-md text-xs transition-all cursor-pointer ${
-                    currentTheme === 'light' 
-                      ? 'bg-white text-slate-900 shadow-sm border border-slate-200' 
-                      : 'text-slate-500 hover:text-slate-900'
-                  }`}
-                >
-                  <SunIcon size={11} />
-                </button>
-              </div>
+            {/* Theme Controls (lg+) */}
+            <div className={`hidden lg:flex items-center rounded-lg p-0.5 border shrink-0 ${
+              currentTheme === 'light' ? 'bg-slate-50 border-slate-200/60' : 'bg-black/20 border-white/5'
+            }`}>
+              <button
+                onClick={() => setCurrentTheme('normal')}
+                title="Cyber Dark (Brand Accent)"
+                className={`p-1.5 rounded-md text-xs transition-all cursor-pointer ${
+                  currentTheme === 'normal'
+                    ? 'bg-brand text-white shadow-sm'
+                    : 'text-slate-500 hover:text-brand'
+                }`}
+              >
+                <Sparkles size={11} />
+              </button>
+              <button
+                onClick={() => setCurrentTheme('mono')}
+                title="Noir Monochrome"
+                className={`p-1.5 rounded-md text-xs transition-all cursor-pointer ${
+                  currentTheme === 'mono'
+                    ? 'bg-zinc-800 text-white'
+                    : 'text-slate-500 hover:text-slate-300 dark:hover:text-white'
+                }`}
+              >
+                <Hash size={11} />
+              </button>
+              <button
+                onClick={() => setCurrentTheme('light')}
+                title="Alabaster Elegant"
+                className={`p-1.5 rounded-md text-xs transition-all cursor-pointer ${
+                  currentTheme === 'light'
+                    ? 'bg-white text-slate-900 shadow-sm border border-slate-200'
+                    : 'text-slate-500 hover:text-slate-900'
+                }`}
+              >
+                <SunIcon size={11} />
+              </button>
             </div>
 
-            {/* Puja Offer Button */}
+            {/* Puja Offer Button (xl+) */}
             <motion.button
               whileHover={{ scale: 1.04 }}
               whileTap={{ scale: 0.96 }}
@@ -4922,24 +5076,21 @@ export default function App() {
                 setReelsModalInitialTab('checkout');
                 setIsReelsModalOpen(true);
               }}
-              className="hidden lg:inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-[10px] font-mono font-black uppercase tracking-wider bg-gradient-to-r from-amber-400 via-orange-400 to-amber-500 text-slate-950 shadow-md hover:shadow-amber-500/30 border border-amber-300/40 transition-all cursor-pointer"
+              className="hidden xl:inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-[10px] font-mono font-black uppercase tracking-wider bg-gradient-to-r from-amber-400 via-orange-400 to-amber-500 text-slate-950 shadow-md hover:shadow-amber-500/30 border border-amber-300/40 transition-all cursor-pointer whitespace-nowrap shrink-0"
             >
               <Sparkles size={11} className="stroke-[2.5]" />
               <span>PUJA OFFER · ₹199</span>
             </motion.button>
-          </div>
 
-          {/* Mobile hamburger menu trigger (visible below md) */}
-          <div className="flex items-center gap-2 md:hidden">
-            {/* Hamburger menu button */}
+            {/* Mobile hamburger menu trigger */}
             <motion.button
               whileTap={{ scale: 0.92 }}
               whileHover={{ scale: 1.05 }}
               onClick={() => setIsMobileMenuOpen(!isMobileMenuOpen)}
-              className={`p-2.5 rounded-lg border transition-all cursor-pointer ${
+              className={`md:hidden p-2 rounded-lg border transition-all cursor-pointer shrink-0 ${
                 currentTheme === 'light'
                   ? 'border-slate-200 hover:bg-slate-100 text-slate-700'
-                  : 'border-white/5 hover:bg-white/5 text-slate-300'
+                  : 'border-white/10 hover:bg-white/5 text-slate-300'
               }`}
               aria-label="Toggle Navigation Menu"
             >
@@ -4978,45 +5129,83 @@ export default function App() {
               }`}
             >
               {/* Drawer Header */}
-              <div className="flex items-center justify-between pb-6 border-b border-dashed border-slate-200/50 dark:border-white/5">
-                {/* Logo Brand Identity */}
-                <div className="flex items-center space-x-2 cursor-pointer" onClick={() => { setActiveTab('home'); setIsMobileMenuOpen(false); }}>
-                  {logoUrl ? (
-                    <img
-                      src={logoUrl}
-                      alt="Logo"
-                      className="w-7 h-7 shrink-0 object-contain rounded-md"
-                      referrerPolicy="no-referrer"
-                    />
-                  ) : (
-                    <PFLogo className={currentTheme === 'mono' ? 'text-zinc-300' : 'text-[#FF5500]'} />
-                  )}
-                  <div>
-                    <span className={`font-semibold text-xs uppercase leading-none block ${
-                      currentTheme === 'light' ? 'text-slate-900' : 'text-white'
-                    }`}>
-                      {logoText} <span className="text-[#FF5500] font-mono">.</span>
-                    </span>
-                    <span className={`text-[8px] uppercase tracking-wider font-bold block leading-none mt-1 ${
-                      currentTheme === 'mono' ? 'text-zinc-500' : 'text-[#FF5500]'
-                    }`}>
-                      {logoSubtext}
-                    </span>
-                  </div>
+              <div className="flex items-center justify-between gap-2 pb-6 border-b border-dashed border-slate-200/50 dark:border-white/5">
+                {/* Left: TechVanta Logo */}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setActiveTab('pixelfix');
+                    setIsMobileMenuOpen(false);
+                    window.scrollTo({ top: 0, behavior: 'smooth' });
+                  }}
+                  aria-label="TechVanta"
+                  title="TechVanta"
+                  className="p-1 rounded-md hover:bg-white/5 transition-colors cursor-pointer shrink-0"
+                >
+                  <TechVantaLogo
+                    src={techvantaLogoUrl}
+                    colorMode={techvantaLogoColorMode}
+                    className={`h-[19px] ${currentTheme === 'mono' ? 'text-zinc-300' : 'text-brand'}`}
+                  />
+                </button>
+
+                {/* Center: Brand Identity */}
+                <div
+                  className="text-center min-w-0 flex-1 cursor-pointer"
+                  onClick={() => {
+                    setActiveTab('home');
+                    setIsMobileMenuOpen(false);
+                    window.scrollTo({ top: 0, behavior: 'smooth' });
+                  }}
+                >
+                  <span className={`font-semibold text-[11px] uppercase leading-none block truncate ${
+                    currentTheme === 'light' ? 'text-slate-900' : 'text-white'
+                  }`}>
+                    {logoText}
+                  </span>
+                  <span className={`text-[7.5px] uppercase tracking-wider font-bold block leading-none mt-1 truncate ${
+                    currentTheme === 'mono' ? 'text-zinc-500' : 'text-brand'
+                  }`}>
+                    {logoSubtext}
+                  </span>
                 </div>
 
-                {/* Close Button */}
-                <button
-                  onClick={() => setIsMobileMenuOpen(false)}
-                  className={`p-2 rounded-lg border transition-all cursor-pointer ${
-                    currentTheme === 'light'
-                      ? 'border-slate-200 hover:bg-slate-100 text-slate-700'
-                      : 'border-white/5 hover:bg-white/5 text-slate-300'
-                  }`}
-                  aria-label="Close Navigation Menu"
-                >
-                  <X size={16} />
-                </button>
+                {/* Right: Pixel Frame Logo & Close Button */}
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setActiveTab('pixelframe');
+                      setIsMobileMenuOpen(false);
+                      window.scrollTo({ top: 0, behavior: 'smooth' });
+                    }}
+                    aria-label="Pixel Frame"
+                    title="Pixel Frame"
+                    className="p-1 rounded-md hover:bg-white/5 transition-colors cursor-pointer shrink-0"
+                  >
+                    {logoUrl ? (
+                      <img
+                        src={logoUrl}
+                        alt="Pixel Frame Logo"
+                        className="w-6 h-6 shrink-0 object-contain rounded-md"
+                        referrerPolicy="no-referrer"
+                      />
+                    ) : (
+                      <PFLogo className={`!w-6 !h-6 ${currentTheme === 'mono' ? 'text-zinc-300' : 'text-brand'}`} />
+                    )}
+                  </button>
+                  <button
+                    onClick={() => setIsMobileMenuOpen(false)}
+                    className={`p-2 rounded-lg border transition-all cursor-pointer shrink-0 ${
+                      currentTheme === 'light'
+                        ? 'border-slate-200 hover:bg-slate-100 text-slate-700'
+                        : 'border-white/5 hover:bg-white/5 text-slate-300'
+                    }`}
+                    aria-label="Close Navigation Menu"
+                  >
+                    <X size={16} />
+                  </button>
+                </div>
               </div>
 
               {/* Drawer Navigation Links */}
@@ -5064,7 +5253,7 @@ export default function App() {
                         activeTab === tab.id
                           ? currentTheme === 'mono'
                             ? 'text-white border-white font-extrabold'
-                            : 'text-[#FF5500] border-[#FF5500] font-extrabold'
+                            : 'text-brand border-brand font-extrabold'
                           : currentTheme === 'light'
                             ? 'text-slate-600 hover:text-slate-900 hover:bg-slate-50 border-transparent'
                             : 'text-slate-400 hover:text-white hover:bg-white/5 border-transparent'
@@ -5076,7 +5265,7 @@ export default function App() {
                           className={`absolute inset-0 -z-10 ${
                             currentTheme === 'mono'
                               ? 'bg-zinc-800/80'
-                              : 'bg-[#FF5500]/5'
+                              : 'bg-brand/5'
                           }`}
                           transition={{ type: "spring", stiffness: 380, damping: 28 }}
                         />
@@ -5086,7 +5275,7 @@ export default function App() {
                           activeTab === tab.id
                             ? currentTheme === 'mono'
                               ? 'text-white'
-                              : 'text-[#FF5500]'
+                              : 'text-brand'
                             : currentTheme === 'light'
                               ? 'text-slate-500'
                               : 'text-slate-400'
@@ -5095,7 +5284,7 @@ export default function App() {
                         </span>
                         <span>{tab.label}</span>
                       </span>
-                      <ArrowUpRight size={13} className={`relative z-10 ${activeTab === tab.id ? (currentTheme === 'mono' ? 'text-white' : 'text-[#FF5500]') : 'text-slate-500/70'}`} />
+                      <ArrowUpRight size={13} className={`relative z-10 ${activeTab === tab.id ? (currentTheme === 'mono' ? 'text-white' : 'text-brand') : 'text-slate-500/70'}`} />
                     </motion.button>
                   );
                 })}
@@ -5136,7 +5325,7 @@ export default function App() {
                       onClick={() => setCurrentTheme('normal')}
                       className={`py-1.5 rounded-md text-[10px] font-bold uppercase transition-all flex items-center justify-center gap-1 cursor-pointer ${
                         currentTheme === 'normal'
-                          ? 'bg-[#FF5500] text-white shadow-sm'
+                          ? 'bg-brand text-white shadow-sm'
                           : 'text-slate-500 hover:text-slate-300'
                       }`}
                     >
@@ -5178,14 +5367,14 @@ export default function App() {
                   }}
                   className={`w-full flex items-center justify-between px-3 py-2 rounded-xl text-xs font-mono font-bold transition-all cursor-pointer border ${
                     activeTab === 'privacy'
-                      ? 'bg-[#FF5500]/10 text-[#FF5500] border-[#FF5500]/30'
+                      ? 'bg-brand/10 text-brand border-brand/30'
                       : currentTheme === 'light'
                         ? 'bg-slate-50 hover:bg-slate-100 text-slate-700 border-slate-200'
                         : 'bg-black/20 hover:bg-white/5 text-slate-400 border-white/5'
                   }`}
                 >
                   <span className="flex items-center gap-2">
-                    <ShieldCheck size={14} className="text-[#FF5500]" />
+                    <ShieldCheck size={14} className="text-brand" />
                     <span>Privacy &amp; Data Policy</span>
                   </span>
                   <ArrowUpRight size={13} className="text-slate-400" />
@@ -5204,7 +5393,7 @@ export default function App() {
             : 'bg-gradient-to-r from-zinc-950 via-zinc-900/60 to-zinc-950 border-white/5 shadow-lg'
         }`}>
           {/* Subtle bottom decorative gradient accent line */}
-          <div className="absolute bottom-0 left-0 right-0 h-[1px] bg-gradient-to-r from-transparent via-[#FF5500]/30 to-transparent" />
+          <div className="absolute bottom-0 left-0 right-0 h-[1px] bg-gradient-to-r from-transparent via-brand/30 to-transparent" />
           
           <div className="max-w-7xl mx-auto px-4 lg:px-8 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 overflow-x-auto scrollbar-none">
             <div className={`flex items-center gap-2 px-3 py-1.5 rounded-lg text-[10px] font-black uppercase tracking-widest shrink-0 font-mono transition-all duration-200 ${
@@ -5212,9 +5401,9 @@ export default function App() {
                 ? 'bg-slate-100 text-slate-700 border border-slate-200/60' 
                 : 'bg-zinc-900 text-zinc-300 border border-white/5'
             }`}>
-              <span className="inline-block w-1.5 h-1.5 rounded-full bg-[#FF5500] animate-pulse" />
+              <span className="inline-block w-1.5 h-1.5 rounded-full bg-brand animate-pulse" />
               <span>Guwahati Diagnostics Toolbox</span>
-              <span className="text-[9px] opacity-60 font-medium px-1 bg-[#FF5500]/10 text-[#FF5500] rounded">100% Offline</span>
+              <span className="text-[9px] opacity-60 font-medium px-1 bg-brand/10 text-brand rounded">100% Offline</span>
             </div>
             <div className="flex items-center gap-2.5 shrink-0">
               <div className={`flex items-center gap-1.5 sm:gap-2 p-1.5 rounded-2xl border transition-all duration-300 ${
@@ -5239,14 +5428,14 @@ export default function App() {
                       }}
                       className={`group flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-[11px] font-black uppercase tracking-wider transition-all duration-250 border cursor-pointer ${
                         active 
-                          ? 'bg-gradient-to-r from-[#FF5500] to-[#FF6A1A] border-transparent text-white shadow-md shadow-[#FF5500]/20 scale-102' 
+                          ? 'bg-gradient-to-r from-brand to-[#FF6A1A] border-transparent text-white shadow-md shadow-brand/20 scale-102' 
                           : currentTheme === 'light'
-                            ? 'bg-white border-slate-200 text-slate-700 hover:text-[#FF5500] hover:border-[#FF5500]/30 hover:bg-slate-50 hover:shadow-xs'
+                            ? 'bg-white border-slate-200 text-slate-700 hover:text-brand hover:border-brand/30 hover:bg-slate-50 hover:shadow-xs'
                             : 'bg-zinc-900/80 border-white/5 text-zinc-300 hover:text-white hover:border-white/10 hover:bg-zinc-850'
                       }`}
                       title={`${tool.label} - ${tool.desc}`}
                     >
-                      <Icon size={12} className={`transition-transform duration-350 ${active ? 'text-white' : 'text-[#FF5500] group-hover:scale-125 group-hover:rotate-12 group-hover:animate-pulse'}`} />
+                      <Icon size={12} className={`transition-transform duration-350 ${active ? 'text-white' : 'text-brand group-hover:scale-125 group-hover:rotate-12 group-hover:animate-pulse'}`} />
                       <span>{tool.label}</span>
                     </button>
                   );
@@ -5269,7 +5458,7 @@ export default function App() {
                 title="iFixit PC & Laptop repair guide"
                 className={`group flex items-center justify-center p-2 rounded-xl border cursor-pointer transition-all duration-200 hover:scale-110 active:scale-95 shrink-0 ${
                   currentTheme === 'light'
-                    ? 'bg-white border-slate-200 text-slate-500 hover:text-[#FF5500] hover:border-[#FF5500]/30 shadow-xs hover:shadow-sm'
+                    ? 'bg-white border-slate-200 text-slate-500 hover:text-brand hover:border-brand/30 shadow-xs hover:shadow-sm'
                     : 'bg-zinc-900/80 border-white/5 text-zinc-400 hover:text-white hover:border-white/10'
                 }`}
               >
@@ -5295,14 +5484,14 @@ export default function App() {
             >
             {/* HERO STATEMENT WITH SPLIT CARD VIBE */}
             <section className="relative overflow-hidden py-8">
-              <div className="absolute top-0 right-0 w-96 h-96 bg-[#FF5500]/5 rounded-full blur-3xl pointer-events-none" />
+              <div className="absolute top-0 right-0 w-96 h-96 bg-brand/5 rounded-full blur-3xl pointer-events-none" />
               
               <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-center relative z-10">
                 <div className="lg:col-span-7 col-span-1 text-left space-y-6">
                   
                   <div className="flex flex-wrap items-center justify-between gap-3">
                     <div className="flex flex-wrap items-center gap-2">
-                      <div className="inline-flex items-center gap-1.5 bg-[#FF5500]/10 border border-[#FF5500]/25 rounded-full px-2.5 py-1 text-[10px] text-[#FF5500] font-extrabold tracking-widest uppercase font-mono">
+                      <div className="inline-flex items-center gap-1.5 bg-brand/10 border border-brand/25 rounded-full px-2.5 py-1 text-[10px] text-brand font-extrabold tracking-widest uppercase font-mono">
                         <Sparkles size={12} className="shrink-0 animate-pulse" />
                         <span>PORTFOLIO &amp; CREATIVE STUDIO</span>
                       </div>
@@ -5351,7 +5540,7 @@ export default function App() {
                       onClick={() => {
                         handleEstimateCostRedirect('pixelfix');
                       }}
-                      className="bg-[#FF5500] hover:bg-[#FF4400] text-white px-5 sm:px-6 py-3.5 rounded-xl font-extrabold text-xs sm:text-sm uppercase tracking-wider flex items-center justify-center gap-2 transition-all duration-200 hover:-translate-y-0.5 shadow-lg shadow-[#FF5500]/25 cursor-pointer active:scale-95"
+                      className="bg-brand hover:bg-brand-hover text-white px-5 sm:px-6 py-3.5 rounded-xl font-extrabold text-xs sm:text-sm uppercase tracking-wider flex items-center justify-center gap-2 transition-all duration-200 hover:-translate-y-0.5 shadow-lg shadow-brand/25 cursor-pointer active:scale-95"
                     >
                       <Laptop size={16} />
                       <span>Configure IT Support Quote</span>
@@ -5376,7 +5565,7 @@ export default function App() {
                   {/* Trust & Dispatch Speed Micro Badges */}
                   <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5 pt-2 text-[10px] sm:text-xs font-bold">
                     <div className="flex items-center gap-1.5 text-slate-400">
-                      <Zap size={13} className="text-[#FF5500] shrink-0" />
+                      <Zap size={13} className="text-brand shrink-0" />
                       <span>2-Hour Rapid On-Site Arrival</span>
                     </div>
                     <div className="flex items-center gap-1.5 text-slate-400">
@@ -5391,7 +5580,9 @@ export default function App() {
 
                   {/* Immediate Quick Call Dialing Indicators */}
                   <div className={`pt-6 border-t ${s.divider} grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs font-mono`}>
-                    <div className={`p-3 rounded-xl border text-left transition-all duration-200 hover:border-[#FF5500]/40 ${
+                    <div className={`p-3 rounded-xl border text-left transition-all duration-200 ${
+                      currentTheme === 'mono' ? 'hover:border-zinc-500' : 'hover:border-brand/40'
+                    } ${
                       currentTheme === 'light' ? 'bg-white border-slate-200 text-slate-800 shadow-sm' : 'bg-white/5 border-white/5'
                     }`}>
                       <div className="flex items-center justify-between">
@@ -5400,11 +5591,13 @@ export default function App() {
                           <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" /> Live
                         </span>
                       </div>
-                      <a href={`tel:${contactPhoneIt}`} className={`hover:text-[#FF5500] font-black text-xs sm:text-sm flex items-center justify-between gap-1 mt-1.5 ${
+                      <a href={`tel:${contactPhoneIt}`} className={`${currentTheme === 'mono' ? 'hover:text-zinc-300' : 'hover:text-brand'} font-black text-xs sm:text-sm flex items-center justify-between gap-1 mt-1.5 ${
                         currentTheme === 'light' ? 'text-slate-900' : 'text-white'
                       }`}>
                         <span>📞 +91 {contactPhoneIt}</span>
-                        <span className="text-[9px] font-sans font-extrabold uppercase px-2 py-0.5 rounded bg-[#FF5500]/10 text-[#FF5500]">Call</span>
+                        <span className={`text-[9px] font-sans font-extrabold uppercase px-2 py-0.5 rounded ${
+                          currentTheme === 'mono' ? 'bg-zinc-800 text-zinc-200' : 'bg-brand/10 text-brand'
+                        }`}>Call</span>
                       </a>
                     </div>
 
@@ -5417,7 +5610,7 @@ export default function App() {
                           <span className="w-1.5 h-1.5 rounded-full bg-indigo-400 animate-pulse" /> Ready
                         </span>
                       </div>
-                      <a href={`tel:${contactPhonePhotos}`} className={`hover:text-[#FF5500] font-black text-xs sm:text-sm flex items-center justify-between gap-1 mt-1.5 ${
+                      <a href={`tel:${contactPhonePhotos}`} className={`hover:text-brand font-black text-xs sm:text-sm flex items-center justify-between gap-1 mt-1.5 ${
                         currentTheme === 'light' ? 'text-slate-900' : 'text-white'
                       }`}>
                         <span>📸 +91 {contactPhonePhotos}</span>
@@ -5430,7 +5623,7 @@ export default function App() {
                     }`}>
                       <span className="text-[10px] text-zinc-500 uppercase block font-sans font-bold">Guwahati Dispatch Hub:</span>
                       <div className="flex items-center justify-between mt-1.5">
-                        <span className="text-[#FF5500] font-black tracking-wider text-xs block">Guwahati &amp; Northeast</span>
+                        <span className="text-brand font-black tracking-wider text-xs block">Guwahati &amp; Northeast</span>
                         <span className="text-[9px] text-slate-400 font-mono">24x7 HQ</span>
                       </div>
                     </div>
@@ -5441,7 +5634,7 @@ export default function App() {
                 {/* Quick Split View Feature Cards */}
                 <div className="lg:col-span-5 space-y-3">
                   <div className="flex items-center justify-between px-1">
-                    <div className="inline-flex items-center gap-1.5 bg-orange-500/10 border border-orange-500/20 rounded-full px-2.5 py-0.5 text-[9px] text-[#FF5500] font-extrabold tracking-widest uppercase font-mono">
+                    <div className="inline-flex items-center gap-1.5 bg-orange-500/10 border border-orange-500/20 rounded-full px-2.5 py-0.5 text-[9px] text-brand font-extrabold tracking-widest uppercase font-mono">
                       <Wrench size={10} className="shrink-0" />
                       <span>TECH &amp; VISUAL SERVICES</span>
                     </div>
@@ -5470,20 +5663,38 @@ export default function App() {
                     className={`p-5 sm:p-6 rounded-2xl border ${s.card} ${s.cardHover} text-left flex flex-col justify-between relative overflow-hidden group shadow-md transition-all duration-300`}
                   >
                     {/* Subtle animated background gradient glow */}
-                    <div className="absolute -top-12 -right-12 w-32 h-32 bg-[#FF5500]/10 rounded-full blur-2xl pointer-events-none group-hover:scale-150 transition-transform duration-500" />
+                    <div className={`absolute -top-12 -right-12 w-32 h-32 rounded-full blur-2xl pointer-events-none group-hover:scale-150 transition-transform duration-500 ${
+                      currentTheme === 'mono' ? 'bg-zinc-500/10' : 'bg-brand/10'
+                    }`} />
                     
                     <div className="space-y-3 relative z-10">
                       <div className="flex items-center justify-between">
-                        <div className="w-10 h-10 rounded-xl bg-orange-500/10 border border-orange-500/20 flex items-center justify-center text-[#FF5500]">
-                          <Cpu size={20} className="group-hover:rotate-12 transition-transform duration-300" />
+                        <div className={`px-2.5 h-10 rounded-xl border flex items-center justify-center transition-colors duration-300 ${
+                          currentTheme === 'mono'
+                            ? 'bg-zinc-800/70 border-zinc-700'
+                            : 'bg-brand/10 border-brand/20'
+                        }`}>
+                          <TechVantaLogo
+                            src={techvantaLogoUrl}
+                            colorMode={techvantaLogoColorMode}
+                            className={`h-[20px] group-hover:scale-105 ${
+                              currentTheme === 'mono' ? 'text-zinc-200' : 'text-brand'
+                            }`}
+                          />
                         </div>
-                        <span className="text-[9px] font-extrabold uppercase px-2.5 py-1 rounded-full bg-[#FF5500]/10 text-[#FF5500] border border-[#FF5500]/20 tracking-wider">
+                        <span className={`text-[9px] font-extrabold uppercase px-2.5 py-1 rounded-full border tracking-wider ${
+                          currentTheme === 'mono'
+                            ? 'bg-zinc-900 text-zinc-300 border-zinc-700'
+                            : 'bg-brand/10 text-brand border-brand/20'
+                        }`}>
                           Doorstep Support
                         </span>
                       </div>
 
                       <div>
-                        <h4 className="font-extrabold uppercase text-[11px] tracking-widest text-[#FF5500]">TechVanta IT Services</h4>
+                        <h4 className={`font-extrabold uppercase text-[11px] tracking-widest ${
+                          currentTheme === 'mono' ? 'text-zinc-400' : 'text-brand'
+                        }`}>TechVanta IT Services</h4>
                         <h3 className={`text-lg font-black mt-0.5 ${currentTheme === 'light' ? 'text-slate-900' : 'text-white'}`}>Laptop &amp; Desktop Engineering</h3>
                       </div>
 
@@ -5493,11 +5704,11 @@ export default function App() {
 
                       <ul className="space-y-1.5 pt-1 text-[11px]">
                         <li className="flex items-center gap-1.5 text-slate-400">
-                          <CheckCircle2 size={12} className="text-[#FF5500] shrink-0" />
+                          <CheckCircle2 size={12} className={`${currentTheme === 'mono' ? 'text-zinc-300' : 'text-brand'} shrink-0`} />
                           <span>Zero Diagnostic Fee if issue is unresolved</span>
                         </li>
                         <li className="flex items-center gap-1.5 text-slate-400">
-                          <CheckCircle2 size={12} className="text-[#FF5500] shrink-0" />
+                          <CheckCircle2 size={12} className={`${currentTheme === 'mono' ? 'text-zinc-300' : 'text-brand'} shrink-0`} />
                           <span>Express 2-hour doorstep dispatch available</span>
                         </li>
                       </ul>
@@ -5505,7 +5716,9 @@ export default function App() {
 
                     <button
                       onClick={() => setActiveTab('pixelfix')}
-                      className={`mt-5 text-xs font-black uppercase flex items-center gap-1.5 hover:text-[#FF5500] justify-start cursor-pointer transition-colors relative z-10 ${
+                      className={`mt-5 text-xs font-black uppercase flex items-center gap-1.5 ${
+                        currentTheme === 'mono' ? 'hover:text-zinc-300' : 'hover:text-brand'
+                      } justify-start cursor-pointer transition-colors relative z-10 ${
                         currentTheme === 'light' ? 'text-slate-900' : 'text-white'
                       }`}
                     >
@@ -5612,7 +5825,7 @@ export default function App() {
                           category: 'productivity'
                         }
                       })}
-                      className="px-4 py-2.5 bg-[#FF5500] hover:bg-[#FF4400] text-white rounded-xl font-bold uppercase tracking-wider text-[10px] shadow-lg flex items-center gap-1.5 transition-colors cursor-pointer border border-transparent whitespace-nowrap"
+                      className="px-4 py-2.5 bg-brand hover:bg-brand-hover text-white rounded-xl font-bold uppercase tracking-wider text-[10px] shadow-lg flex items-center gap-1.5 transition-colors cursor-pointer border border-transparent whitespace-nowrap"
                     >
                       <Plus size={12} />
                       <span>Add Software License</span>
@@ -5885,15 +6098,15 @@ export default function App() {
               id="interactive-calculator-widget"
               className={`p-6 md:p-8 rounded-3xl border ${s.card} relative overflow-hidden text-left transition-all duration-700 ${
                 calculatorFlash
-                  ? 'ring-4 ring-[#FF5500] shadow-[0_0_40px_rgba(255,85,0,0.6)] scale-[1.02]'
+                  ? 'ring-4 ring-brand shadow-[0_0_40px_rgba(255,85,0,0.6)] scale-[1.02]'
                   : ''
               }`}
             >
-              <div className="absolute inset-0 bg-gradient-to-br from-[#FF5500]/5 via-transparent to-transparent pointer-events-none" />
+              <div className="absolute inset-0 bg-gradient-to-br from-brand/5 via-transparent to-transparent pointer-events-none" />
               
               <div className="relative z-10 space-y-6">
                 <div>
-                  <div className="inline-flex items-center gap-1.5 bg-[#FF5500]/10 border border-[#FF5500]/20 rounded-full px-2.5 py-0.5 text-[9px] text-[#FF5500] font-extrabold tracking-widest uppercase font-mono mb-2">
+                  <div className="inline-flex items-center gap-1.5 bg-brand/10 border border-brand/20 rounded-full px-2.5 py-0.5 text-[9px] text-brand font-extrabold tracking-widest uppercase font-mono mb-2">
                     <Calculator size={11} className="shrink-0" />
                     <span>LIVE WHATSAPP PRICING CALCULATOR &amp; DEPOSIT ENGINE</span>
                   </div>
@@ -5915,7 +6128,7 @@ export default function App() {
                     onClick={() => setQuoteType('pixelfix')}
                     className={`px-4 py-2 text-xs uppercase font-extrabold flex items-center gap-2 border-b-2 mr-4 transition-all uppercase tracking-widest ${
                       quoteType === 'pixelfix'
-                        ? 'border-[#FF5500] text-[#FF5500]'
+                        ? 'border-brand text-brand'
                         : currentTheme === 'light'
                           ? 'border-transparent text-slate-500 hover:text-slate-850'
                           : 'border-transparent text-slate-400 hover:text-white'
@@ -5928,7 +6141,7 @@ export default function App() {
                     onClick={() => setQuoteType('pixelframe')}
                     className={`px-4 py-2 text-xs uppercase font-extrabold flex items-center gap-2 border-b-2 transition-all uppercase tracking-widest ${
                       quoteType === 'pixelframe'
-                        ? 'border-[#FF5500] text-[#FF5500]'
+                        ? 'border-brand text-brand'
                         : currentTheme === 'light'
                           ? 'border-transparent text-slate-500 hover:text-slate-850'
                           : 'border-transparent text-slate-400 hover:text-white'
@@ -5942,7 +6155,7 @@ export default function App() {
                 {/* Fast Preset Configuration Chips */}
                 <div className="flex flex-wrap items-center gap-2 pt-1 pb-2">
                   <span className="text-[10px] font-extrabold uppercase tracking-widest text-slate-400 font-mono flex items-center gap-1 mr-1">
-                    <Zap size={12} className="text-[#FF5500]" /> Popular Presets:
+                    <Zap size={12} className="text-brand" /> Popular Presets:
                   </span>
                   {quoteType === 'pixelfix' ? (
                     <>
@@ -5955,7 +6168,7 @@ export default function App() {
                           setItSsdUpgrade(false);
                           setItServiceSpeed('standard');
                         }}
-                        className="px-2.5 py-1 rounded-full text-[10px] font-bold bg-slate-100 dark:bg-white/5 border border-slate-200 dark:border-white/10 hover:border-[#FF5500] hover:text-[#FF5500] transition-colors cursor-pointer"
+                        className="px-2.5 py-1 rounded-full text-[10px] font-bold bg-slate-100 dark:bg-white/5 border border-slate-200 dark:border-white/10 hover:border-brand hover:text-brand transition-colors cursor-pointer"
                       >
                         ⚡ Basic Hardware Check
                       </button>
@@ -5968,7 +6181,7 @@ export default function App() {
                           setItSsdUpgrade(false);
                           setItServiceSpeed('express');
                         }}
-                        className="px-2.5 py-1 rounded-full text-[10px] font-bold bg-[#FF5500]/10 border border-[#FF5500]/30 text-[#FF5500] hover:bg-[#FF5500] hover:text-white transition-colors cursor-pointer"
+                        className="px-2.5 py-1 rounded-full text-[10px] font-bold bg-brand/10 border border-brand/30 text-brand hover:bg-brand hover:text-white transition-colors cursor-pointer"
                       >
                         🔥 OS + Office Doorstep Express
                       </button>
@@ -5981,7 +6194,7 @@ export default function App() {
                           setItSsdUpgrade(true);
                           setItServiceSpeed('express');
                         }}
-                        className="px-2.5 py-1 rounded-full text-[10px] font-bold bg-slate-100 dark:bg-white/5 border border-slate-200 dark:border-white/10 hover:border-[#FF5500] hover:text-[#FF5500] transition-colors cursor-pointer"
+                        className="px-2.5 py-1 rounded-full text-[10px] font-bold bg-slate-100 dark:bg-white/5 border border-slate-200 dark:border-white/10 hover:border-brand hover:text-brand transition-colors cursor-pointer"
                       >
                         🚀 Full SSD Speed Overhaul
                       </button>
@@ -5997,7 +6210,7 @@ export default function App() {
                           setPhotoNeedDrone(false);
                           setPhotoNeedAlbum(false);
                         }}
-                        className="px-2.5 py-1 rounded-full text-[10px] font-bold bg-slate-100 dark:bg-white/5 border border-slate-200 dark:border-white/10 hover:border-[#FF5500] hover:text-[#FF5500] transition-colors cursor-pointer"
+                        className="px-2.5 py-1 rounded-full text-[10px] font-bold bg-slate-100 dark:bg-white/5 border border-slate-200 dark:border-white/10 hover:border-brand hover:text-brand transition-colors cursor-pointer"
                       >
                         📸 Pre-Wedding Shoot Package
                       </button>
@@ -6010,7 +6223,7 @@ export default function App() {
                           setPhotoNeedDrone(true);
                           setPhotoNeedAlbum(true);
                         }}
-                        className="px-2.5 py-1 rounded-full text-[10px] font-bold bg-[#FF5500]/10 border border-[#FF5500]/30 text-[#FF5500] hover:bg-[#FF5500] hover:text-white transition-colors cursor-pointer"
+                        className="px-2.5 py-1 rounded-full text-[10px] font-bold bg-brand/10 border border-brand/30 text-brand hover:bg-brand hover:text-white transition-colors cursor-pointer"
                       >
                         💍 Complete 2-Day Wedding + 4K Drone
                       </button>
@@ -6037,7 +6250,7 @@ export default function App() {
                                 onClick={() => setItDeviceCount(typeof num === 'number' ? num : 5)}
                                 className={`px-4 py-2 text-xs font-bold rounded-lg border transition-all ${
                                   (itDeviceCount === num || (num === '5+' && itDeviceCount >= 5))
-                                    ? 'bg-[#FF5500] text-white border-[#FF5500]'
+                                    ? 'bg-brand text-white border-brand'
                                     : currentTheme === 'light'
                                       ? 'bg-slate-100 text-slate-700 border-slate-200 hover:border-slate-400'
                                       : 'bg-black/20 text-slate-300 border-white/5 hover:border-white/25'
@@ -6060,7 +6273,7 @@ export default function App() {
                               onClick={() => setItNeedOS(!itNeedOS)}
                               className={`p-3 rounded-xl border text-left flex items-start justify-between transition-all ${
                                 itNeedOS 
-                                  ? 'bg-[#FF5500]/10 border-[#FF5500] text-[#FF5500] font-bold' 
+                                  ? 'bg-brand/10 border-brand text-brand font-bold' 
                                   : currentTheme === 'light'
                                     ? 'bg-slate-50 border-slate-200 text-slate-600'
                                     : 'bg-black/20 border-white/5 text-slate-400'
@@ -6070,14 +6283,14 @@ export default function App() {
                                 <span className={`text-xs font-bold block ${currentTheme === 'light' && !itNeedOS ? 'text-slate-800' : ''}`}>Windows 10/11 Setup</span>
                                 <span className="text-[10px] text-zinc-500 block">Doorstep Setup Assist</span>
                               </div>
-                              <CheckCircle2 size={16} className={itNeedOS ? 'text-[#FF5500]' : 'text-slate-600'} />
+                              <CheckCircle2 size={16} className={itNeedOS ? 'text-brand' : 'text-slate-600'} />
                             </button>
 
                             <button
                               onClick={() => setItNeedOffice(!itNeedOffice)}
                               className={`p-3 rounded-xl border text-left flex items-start justify-between transition-all ${
                                 itNeedOffice 
-                                  ? 'bg-[#FF5500]/10 border-[#FF5500] text-[#FF5500] font-bold' 
+                                  ? 'bg-brand/10 border-brand text-brand font-bold' 
                                   : currentTheme === 'light'
                                     ? 'bg-slate-50 border-slate-200 text-slate-600'
                                     : 'bg-black/20 border-white/5 text-slate-400'
@@ -6087,14 +6300,14 @@ export default function App() {
                                 <span className={`text-xs font-bold block ${currentTheme === 'light' && !itNeedOffice ? 'text-slate-800' : ''}`}>MS Office Setup help</span>
                                 <span className="text-[10px] text-zinc-500 block">Genuine Licensing config</span>
                               </div>
-                              <CheckCircle2 size={16} className={itNeedOffice ? 'text-[#FF5500]' : 'text-slate-600'} />
+                              <CheckCircle2 size={16} className={itNeedOffice ? 'text-brand' : 'text-slate-600'} />
                             </button>
 
                             <button
                               onClick={() => setItSsdUpgrade(!itSsdUpgrade)}
                               className={`p-3 rounded-xl border text-left flex items-start justify-between transition-all ${
                                 itSsdUpgrade 
-                                  ? 'bg-[#FF5500]/10 border-[#FF5500] text-[#FF5500] font-bold' 
+                                  ? 'bg-brand/10 border-brand text-brand font-bold' 
                                   : currentTheme === 'light'
                                     ? 'bg-slate-50 border-slate-200 text-slate-600'
                                     : 'bg-black/20 border-white/5 text-slate-400'
@@ -6104,7 +6317,7 @@ export default function App() {
                                 <span className={`text-xs font-bold block ${currentTheme === 'light' && !itSsdUpgrade ? 'text-slate-800' : ''}`}>SSD Hardware Upgrade</span>
                                 <span className="text-[10px] text-zinc-500 block">Manual install labor</span>
                               </div>
-                              <CheckCircle2 size={16} className={itSsdUpgrade ? 'text-[#FF5500]' : 'text-slate-600'} />
+                              <CheckCircle2 size={16} className={itSsdUpgrade ? 'text-brand' : 'text-slate-600'} />
                             </button>
                           </div>
                         </div>
@@ -6119,7 +6332,7 @@ export default function App() {
                               onClick={() => setItServiceSpeed('standard')}
                               className={`px-4 py-2 text-xs rounded-lg border font-bold transition-all ${
                                 itServiceSpeed === 'standard'
-                                  ? 'bg-[#FF5500]/20 text-[#FF5500] border-[#FF5500]'
+                                  ? 'bg-brand/20 text-brand border-brand'
                                   : currentTheme === 'light'
                                     ? 'bg-slate-50 border-slate-200 text-slate-600 hover:border-slate-300'
                                     : 'bg-black/20 border-white/5 text-slate-400'
@@ -6161,7 +6374,7 @@ export default function App() {
                                 onClick={() => setPhotoType(p.id as any)}
                                 className={`p-2.5 rounded-lg border text-xs font-bold text-center transition-all ${
                                   photoType === p.id
-                                    ? 'bg-[#FF5500] text-white border-[#FF5500]'
+                                    ? 'bg-brand text-white border-brand'
                                     : currentTheme === 'light'
                                       ? 'bg-slate-100/80 text-slate-700 border-slate-200 hover:border-slate-400 shadow-sm'
                                       : 'bg-black/20 border-white/5 text-slate-400 hover:border-white/10'
@@ -6185,7 +6398,7 @@ export default function App() {
                                 onClick={() => setPhotoDays(num)}
                                 className={`px-4 py-2 text-xs font-bold rounded-lg border transition-all ${
                                   photoDays === num
-                                    ? 'bg-[#FF5500] text-white border-[#FF5500]'
+                                    ? 'bg-brand text-white border-brand'
                                     : currentTheme === 'light'
                                       ? 'bg-slate-100 text-slate-700 border-slate-200 hover:border-slate-400'
                                       : 'bg-black/20 text-slate-300 border-white/5 hover:border-white/20'
@@ -6207,7 +6420,7 @@ export default function App() {
                               onClick={() => setPhotoNeedPreWedding(!photoNeedPreWedding)}
                               className={`p-3 rounded-xl border text-left flex items-start justify-between transition-all ${
                                 photoNeedPreWedding 
-                                  ? 'bg-[#FF5500]/10 border-[#FF5500] text-[#FF5500] font-bold' 
+                                  ? 'bg-brand/10 border-brand text-brand font-bold' 
                                   : currentTheme === 'light'
                                     ? 'bg-slate-50 border-slate-200 text-slate-600'
                                     : 'bg-black/20 border-white/5 text-slate-400'
@@ -6217,14 +6430,14 @@ export default function App() {
                                 <span className={`text-xs font-bold block ${currentTheme === 'light' && !photoNeedPreWedding ? 'text-slate-800' : ''}`}>Pre-Wedding Shoot</span>
                                 <span className="text-[10px] text-zinc-500 block">Cinematic couple frames</span>
                               </div>
-                              <CheckCircle2 size={16} className={photoNeedPreWedding ? 'text-[#FF5500]' : 'text-slate-600'} />
+                              <CheckCircle2 size={16} className={photoNeedPreWedding ? 'text-brand' : 'text-slate-600'} />
                             </button>
 
                             <button
                               onClick={() => setPhotoNeedDrone(!photoNeedDrone)}
                               className={`p-3 rounded-xl border text-left flex items-start justify-between transition-all ${
                                 photoNeedDrone 
-                                  ? 'bg-[#FF5500]/10 border-[#FF5500] text-[#FF5500] font-bold' 
+                                  ? 'bg-brand/10 border-brand text-brand font-bold' 
                                   : currentTheme === 'light'
                                     ? 'bg-slate-50 border-slate-200 text-slate-600'
                                     : 'bg-black/20 border-white/5 text-slate-400'
@@ -6234,14 +6447,14 @@ export default function App() {
                                 <span className={`text-xs font-bold block ${currentTheme === 'light' && !photoNeedDrone ? 'text-slate-800' : ''}`}>Drone Cinematography</span>
                                 <span className="text-[10px] text-zinc-500 block">Aerial 4K landscape capture</span>
                               </div>
-                              <CheckCircle2 size={16} className={photoNeedDrone ? 'text-[#FF5500]' : 'text-slate-600'} />
+                              <CheckCircle2 size={16} className={photoNeedDrone ? 'text-brand' : 'text-slate-600'} />
                             </button>
 
                             <button
                               onClick={() => setPhotoNeedAlbum(!photoNeedAlbum)}
                               className={`p-3 rounded-xl border text-left flex items-start justify-between transition-all ${
                                 photoNeedAlbum 
-                                  ? 'bg-[#FF5500]/10 border-[#FF5500] text-[#FF5500] font-bold' 
+                                  ? 'bg-brand/10 border-brand text-brand font-bold' 
                                   : currentTheme === 'light'
                                     ? 'bg-slate-50 border-slate-200 text-slate-600'
                                     : 'bg-black/20 border-white/5 text-slate-400'
@@ -6251,7 +6464,7 @@ export default function App() {
                                 <span className={`text-xs font-bold block ${currentTheme === 'light' && !photoNeedAlbum ? 'text-slate-800' : ''}`}>Coffee-table photobook</span>
                                 <span className="text-[10px] text-zinc-500 block">30-page customized print</span>
                               </div>
-                              <CheckCircle2 size={16} className={photoNeedAlbum ? 'text-[#FF5500]' : 'text-slate-600'} />
+                              <CheckCircle2 size={16} className={photoNeedAlbum ? 'text-brand' : 'text-slate-600'} />
                             </button>
                           </div>
                         </div>
@@ -6300,7 +6513,7 @@ export default function App() {
                     currentTheme === 'light' ? 'bg-slate-100/70 border-slate-200' : 'bg-black/40 border-white/5'
                   }`}>
                     <div className="space-y-4">
-                      <h4 className="text-xs uppercase tracking-widest text-[#FF5500] font-mono font-bold">Estimated Cost Summary</h4>
+                      <h4 className="text-xs uppercase tracking-widest text-brand font-mono font-bold">Estimated Cost Summary</h4>
                       
                       <div className={`py-6 border-y ${s.divider} text-center`}>
                         <span className="text-slate-500 text-xs block">Estimated Price Proposal</span>
@@ -6325,19 +6538,19 @@ export default function App() {
                             {itNeedOS && (
                               <li className="flex justify-between">
                                 <span>+ Doorstep Windows Setup:</span>
-                                <span className="text-[#FF5500] font-bold">₹{350 * itDeviceCount}</span>
+                                <span className="text-brand font-bold">₹{350 * itDeviceCount}</span>
                               </li>
                             )}
                             {itNeedOffice && (
                               <li className="flex justify-between">
                                 <span>+ Genuine Productivity help:</span>
-                                <span className="text-[#FF5500] font-bold">₹{250 * itDeviceCount}</span>
+                                <span className="text-brand font-bold">₹{250 * itDeviceCount}</span>
                               </li>
                             )}
                             {itSsdUpgrade && (
                               <li className="flex justify-between">
                                 <span>+ Solid State Drive labor:</span>
-                                <span className="text-[#FF5500] font-bold">₹{450 * itDeviceCount}</span>
+                                <span className="text-brand font-bold">₹{450 * itDeviceCount}</span>
                               </li>
                             )}
                             <li className="flex justify-between">
@@ -6358,19 +6571,19 @@ export default function App() {
                             {photoNeedPreWedding && (
                               <li className="flex justify-between">
                                 <span>+ Cinematic Couple session:</span>
-                                <span className="text-[#FF5500] font-bold">₹5000</span>
+                                <span className="text-brand font-bold">₹5000</span>
                               </li>
                             )}
                             {photoNeedDrone && (
                               <li className="flex justify-between">
                                 <span>+ 4K Aerial Drone capture:</span>
-                                <span className="text-[#FF5500] font-bold">₹4000</span>
+                                <span className="text-brand font-bold">₹4000</span>
                               </li>
                             )}
                             {photoNeedAlbum && (
                               <li className="flex justify-between">
                                 <span>+ Printed Coffee Album:</span>
-                                <span className="text-[#FF5500] font-bold">₹3500</span>
+                                <span className="text-brand font-bold">₹3500</span>
                               </li>
                             )}
                           </>
@@ -6479,8 +6692,8 @@ export default function App() {
                   }
 
                   // Platform specific colors matching the user's specific aesthetics
-                  let primaryColorClass = 'text-[#FF5500]';
-                  let hoverColorClass = 'group-hover:text-[#FF5500]';
+                  let primaryColorClass = 'text-brand';
+                  let hoverColorClass = 'group-hover:text-brand';
                   let bgColorClass = 'bg-orange-500/10';
                   
                   if (link.platform === 'instagram') {
@@ -6651,7 +6864,7 @@ export default function App() {
             {/* HIGH CONVERSION SEO SERVICE AREAS SECTION */}
             <section className={`p-6 md:p-8 rounded-3xl border ${s.card} space-y-4 text-left`}>
               <div className="space-y-4">
-                <div className="inline-flex items-center gap-1.5 bg-[#FF5500]/10 border border-[#FF5500]/20 rounded-full px-2.5 py-0.5 text-[9px] text-[#FF5500] font-extrabold uppercase font-mono tracking-widest">
+                <div className="inline-flex items-center gap-1.5 bg-brand/10 border border-brand/20 rounded-full px-2.5 py-0.5 text-[9px] text-brand font-extrabold uppercase font-mono tracking-widest">
                   <MapPin size={11} className="shrink-0" />
                   <span>REGIONAL SERVICE NETWORKS</span>
                 </div>
@@ -6667,7 +6880,7 @@ export default function App() {
                     currentTheme === 'light' ? 'bg-slate-50 border-slate-200' : 'bg-black/30 border-white/5'
                   }`}>
                     <div className="flex items-center gap-2">
-                      <div className="w-6 h-6 rounded-lg bg-[#FF5500]/10 flex items-center justify-center text-[#FF5500] shrink-0">
+                      <div className="w-6 h-6 rounded-lg bg-brand/10 flex items-center justify-center text-brand shrink-0">
                         <Laptop size={14} />
                       </div>
                       <strong className={`font-bold block text-sm ${currentTheme === 'light' ? 'text-slate-900' : 'text-white'}`}>Doorstep Tech Support Area</strong>
@@ -6717,7 +6930,7 @@ export default function App() {
             <div className="relative z-10 space-y-12">
             {/* Header branding taglines */}
             <div className="text-center space-y-4 max-w-3xl mx-auto pt-10 sm:pt-0">
-              <span className="inline-block bg-[#FF5500]/10 text-[#FF5500] text-xs font-bold uppercase tracking-widest px-4 py-1 rounded-full border border-[#FF5500]/20 font-mono">
+              <span className={`inline-block text-xs font-bold uppercase tracking-widest px-4 py-1 rounded-full border font-mono ${s.badge}`}>
                 TECHVANTA — AT-DOORSTEP IT Support
               </span>
               <ScrollRevealText
@@ -6754,7 +6967,7 @@ export default function App() {
             {/* Service Packages Section */}
             <div className="space-y-6">
               <ScrollReveal variant="fade-up" delay={0.1} className="text-left space-y-2 max-w-2xl">
-                <div className="inline-flex items-center gap-1.5 bg-[#FF5500]/10 border border-[#FF5500]/20 rounded-full px-3 py-0.5 text-[9px] text-[#FF5500] font-extrabold tracking-widest uppercase font-mono">
+                <div className={`inline-flex items-center gap-1.5 border rounded-full px-3 py-0.5 text-[9px] font-extrabold tracking-widest uppercase font-mono ${s.badge}`}>
                   <SlidersHorizontal size={10} className="animate-pulse" />
                   <span>TRANSPARENT VALUE-DRIVEN RATES</span>
                 </div>
@@ -6776,11 +6989,15 @@ export default function App() {
                     key={index}
                     variant="slide-in-up"
                     delay={index * 0.1}
-                    className={`p-6 rounded-3xl border ${s.card} flex flex-col justify-between hover:border-[#FF5500]/70 cursor-pointer group transition-all duration-300 hover:scale-[1.01]`}
+                    className={`p-6 rounded-3xl border ${s.card} flex flex-col justify-between ${
+                      currentTheme === 'mono' ? 'hover:border-zinc-400' : 'hover:border-brand/70'
+                    } cursor-pointer group transition-all duration-300 hover:scale-[1.01]`}
                     onClick={() => setActiveDetailService({ ...srv, type: 'it' })}
                   >
                     <div>
-                      <div className="w-12 h-12 bg-orange-500/10 rounded-xl flex items-center justify-center text-[#FF5500] mb-4">
+                      <div className={`w-12 h-12 rounded-xl flex items-center justify-center mb-4 ${
+                        currentTheme === 'mono' ? 'bg-zinc-900 text-zinc-200 border border-zinc-700' : 'bg-brand/10 text-brand'
+                      }`}>
                         {index === 0 ? <Laptop size={22} /> : index === 1 ? <Cpu size={22} /> : <CheckCircle size={22} />}
                       </div>
                       <div className="flex items-center justify-between gap-2 mb-2">
@@ -6806,7 +7023,7 @@ export default function App() {
                       <p className={`text-xs mt-2 leading-relaxed ${currentTheme === 'light' ? 'text-slate-650' : 'text-slate-400'}`}>{srv.description}</p>
                       
                       <div className="mt-3">
-                        <span className="text-[10px] font-extrabold uppercase tracking-wider text-[#FF5500] inline-flex items-center gap-1 group-hover:underline">
+                        <span className={`text-[10px] font-extrabold uppercase tracking-wider ${currentTheme === 'mono' ? 'text-zinc-300' : 'text-brand'} inline-flex items-center gap-1 group-hover:underline`}>
                           View Details & Specs <ArrowUpRight size={10} className="transition-transform group-hover:translate-x-0.5 group-hover:-translate-y-0.5" />
                         </span>
                       </div>
@@ -6816,7 +7033,7 @@ export default function App() {
                           const ItemIcon = getPackageItemIcon(f, 'it', fIdx);
                           return (
                             <li key={fIdx} className={`flex gap-2.5 items-start text-xs ${currentTheme === 'light' ? 'text-slate-700' : 'text-slate-300'}`}>
-                              <ItemIcon size={14} className="text-[#FF5500] shrink-0 mt-0.5" />
+                              <ItemIcon size={14} className={`${currentTheme === 'mono' ? 'text-zinc-300' : 'text-brand'} shrink-0 mt-0.5`} />
                               <span className="leading-snug">{f}</span>
                             </li>
                           );
@@ -6827,7 +7044,7 @@ export default function App() {
                     <div className={`pt-6 border-t mt-6 flex items-center justify-between ${s.divider}`}>
                       <div>
                         <span className="text-[10px] text-slate-500 block">Baseline starting rate</span>
-                        <span className="text-base font-extrabold text-[#FF5500]">{srv.price}</span>
+                        <span className={`text-base font-extrabold ${currentTheme === 'mono' ? 'text-white' : 'text-brand'}`}>{srv.price}</span>
                       </div>
 
                       <button
@@ -6871,14 +7088,18 @@ export default function App() {
                     title={tool.title}
                     className={`group px-4 py-2.5 rounded-xl border transition-all duration-200 hover:scale-105 active:scale-95 cursor-pointer flex items-center gap-2 text-xs font-black uppercase tracking-wider ${
                       isActive
-                        ? 'bg-[#FF5500] border-transparent text-white shadow-lg shadow-[#FF5500]/20'
+                        ? currentTheme === 'mono'
+                          ? 'bg-zinc-100 border-transparent text-black shadow-lg'
+                          : 'bg-brand border-transparent text-white shadow-lg shadow-brand/20'
                         : currentTheme === 'light'
-                          ? 'bg-white border-slate-200 text-slate-700 hover:text-[#FF5500] hover:border-[#FF5500]/30 hover:bg-slate-50'
-                          : 'bg-zinc-900 border-white/5 text-zinc-300 hover:text-white hover:border-white/10'
+                          ? 'bg-white border-slate-200 text-slate-700 hover:text-brand hover:border-brand/30 hover:bg-slate-50'
+                          : currentTheme === 'mono'
+                            ? 'bg-zinc-900 border-zinc-800 text-zinc-300 hover:text-white hover:border-zinc-500'
+                            : 'bg-zinc-900 border-white/5 text-zinc-300 hover:text-white hover:border-white/10'
                     }`}
                     aria-label={tool.title}
                   >
-                    <ToolIcon size={14} className={`transition-transform duration-350 ${isActive ? 'text-white' : 'text-[#FF5500] group-hover:scale-125 group-hover:rotate-12 group-hover:animate-pulse'}`} />
+                    <ToolIcon size={14} className={`transition-transform duration-350 ${isActive ? (currentTheme === 'mono' ? 'text-black' : 'text-white') : (currentTheme === 'mono' ? 'text-zinc-300' : 'text-brand')} group-hover:scale-125 group-hover:rotate-12 group-hover:animate-pulse`} />
                     <span>{tool.title}</span>
                   </button>
                 );
@@ -6914,7 +7135,7 @@ export default function App() {
             <div className="space-y-6 pt-4">
               <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
                 <ScrollReveal variant="fade-up" delay={0.1} className="text-left">
-                  <span className="text-[#FF5500] text-[10px] uppercase tracking-[0.2em] font-bold block mb-1">CUSTOMER ACCLAIM</span>
+                  <span className={`${currentTheme === 'mono' ? 'text-zinc-400' : 'text-brand'} text-[10px] uppercase tracking-[0.2em] font-bold block mb-1`}>CUSTOMER ACCLAIM</span>
                   <h2 className={`text-2xl font-black ${currentTheme === 'light' ? 'text-slate-900' : 'text-white'}`}>
                     Assam Doorstep IT Client Reviews
                   </h2>
@@ -6929,7 +7150,7 @@ export default function App() {
                       type: 'pixelfix_review',
                       data: { id: 'pfr_' + Date.now(), name: 'New Assam Client', role: 'Zoo Road, Guwahati', comment: 'Review comment goes here...', rating: 5, avatar: 'https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?auto=format&fit=crop&q=80&w=150' }
                     })}
-                    className="bg-[#FF5500] hover:bg-[#FF4400] text-white font-extrabold uppercase text-[10px] tracking-wider px-3 py-2 rounded-lg flex items-center gap-1.5 shadow-lg cursor-pointer shrink-0 self-start sm:self-auto"
+                    className={`${currentTheme === 'mono' ? 'bg-zinc-100 hover:bg-zinc-300 text-black' : 'bg-brand hover:bg-brand-hover text-white'} font-extrabold uppercase text-[10px] tracking-wider px-3 py-2 rounded-lg flex items-center gap-1.5 shadow-lg cursor-pointer shrink-0 self-start sm:self-auto`}
                   >
                     <Plus size={12} /> Add IT Review
                   </button>
@@ -7040,7 +7261,7 @@ export default function App() {
             <div className="relative z-10 space-y-12">
             {/* Header branding */}
             <div className="text-center space-y-4 max-w-3xl mx-auto">
-              <span className="inline-block bg-[#FF5500]/10 text-[#FF5500] text-xs font-bold uppercase tracking-widest px-4 py-1 rounded-full border border-[#FF5500]/20 font-mono">
+              <span className={`inline-block text-xs font-bold uppercase tracking-widest px-4 py-1 rounded-full border font-mono ${s.badge}`}>
                 PIXEL FRAME — Professional Wedding events
               </span>
               <ScrollRevealText
@@ -7079,7 +7300,7 @@ export default function App() {
             {/* Service Packages Section */}
             <div className="space-y-6">
               <ScrollReveal variant="fade-up" delay={0.1} className="text-left space-y-2 max-w-2xl">
-                <div className="inline-flex items-center gap-1.5 bg-[#FF5500]/10 border border-[#FF5500]/20 rounded-full px-3 py-0.5 text-[9px] text-[#FF5500] font-extrabold tracking-widest uppercase font-mono">
+                <div className={`inline-flex items-center gap-1.5 border rounded-full px-3 py-0.5 text-[9px] font-extrabold tracking-widest uppercase font-mono ${s.badge}`}>
                   <Camera size={10} className="animate-pulse" />
                   <span>PRECISE CINEMATIC RATES</span>
                 </div>
@@ -7101,12 +7322,12 @@ export default function App() {
                     key={index}
                     variant="slide-in-up"
                     delay={index * 0.08}
-                    className={`p-5 rounded-2xl border ${s.card} flex flex-col justify-between hover:border-[#FF5500]/60 cursor-pointer group transition-all duration-300 hover:scale-[1.01]`}
+                    className={`p-5 rounded-2xl border ${s.card} flex flex-col justify-between hover:border-brand/60 cursor-pointer group transition-all duration-300 hover:scale-[1.01]`}
                     onClick={() => setActiveDetailService({ ...srv, type: 'photography' })}
                   >
                     <div>
                       <div className="flex items-center justify-between gap-2">
-                        <span className="text-[9px] uppercase font-mono text-[#FF5500] bg-[#FF5500]/10 px-2.5 py-0.5 rounded-full inline-block font-extrabold">
+                        <span className="text-[9px] uppercase font-mono text-brand bg-brand/10 px-2.5 py-0.5 rounded-full inline-block font-extrabold">
                           {srv.price}
                         </span>
                         {isAuthorized && (
@@ -7134,7 +7355,7 @@ export default function App() {
                       }`}>{srv.description}</p>
                       
                       <div className="mt-3">
-                        <span className="text-[10px] font-extrabold uppercase tracking-wider text-[#FF5500] inline-flex items-center gap-1 group-hover:underline">
+                        <span className="text-[10px] font-extrabold uppercase tracking-wider text-brand inline-flex items-center gap-1 group-hover:underline">
                           View Details & Specs <ArrowUpRight size={10} className="transition-transform group-hover:translate-x-0.5 group-hover:-translate-y-0.5" />
                         </span>
                       </div>
@@ -7146,7 +7367,7 @@ export default function App() {
                           const ItemIcon = getPackageItemIcon(f, 'photography', fIdx);
                           return (
                             <li key={fIdx} className="flex gap-2 items-start">
-                              <ItemIcon size={13} className="text-[#FF5500] shrink-0 mt-0.5" />
+                              <ItemIcon size={13} className="text-brand shrink-0 mt-0.5" />
                               <span className="leading-snug">{f}</span>
                             </li>
                           );
@@ -7174,15 +7395,15 @@ export default function App() {
 
             {/* Photo Resizer & Compressor Tool Section (Expandable) */}
             <ScrollReveal variant="slide-in-up" delay={0.05}>
-              <div className={`border border-dashed border-[#FF5500]/25 rounded-2xl p-4 bg-[#FF5500]/5 flex flex-col md:flex-row items-center justify-between gap-4 mb-4`}>
+              <div className={`border border-dashed border-brand/25 rounded-2xl p-4 bg-brand/5 flex flex-col md:flex-row items-center justify-between gap-4 mb-4`}>
                 <div className="flex items-center gap-3 text-left w-full md:w-auto">
-                  <div className="p-2 rounded-lg bg-[#FF5500]/10 text-[#FF5500] shrink-0">
+                  <div className="p-2 rounded-lg bg-brand/10 text-brand shrink-0">
                     <SlidersHorizontal size={18} />
                   </div>
                   <div className="text-left">
                     <div className="flex items-center gap-1.5 mb-0.5">
-                      <span className="text-[9px] uppercase font-mono bg-[#FF5500]/20 text-[#FF5500] px-1.5 py-0.5 rounded font-extrabold tracking-wide">FREE UTILITY</span>
-                      <span className="text-[9px] text-[#FF5500] uppercase font-mono font-extrabold tracking-wider animate-pulse">● Live Optimizer</span>
+                      <span className="text-[9px] uppercase font-mono bg-brand/20 text-brand px-1.5 py-0.5 rounded font-extrabold tracking-wide">FREE UTILITY</span>
+                      <span className="text-[9px] text-brand uppercase font-mono font-extrabold tracking-wider animate-pulse">● Live Optimizer</span>
                     </div>
                     <h4 className={`text-sm font-black uppercase tracking-tight ${currentTheme === 'light' ? 'text-slate-900' : 'text-white'}`}>
                       High-Speed Image Optimizer & Resizer
@@ -7192,7 +7413,7 @@ export default function App() {
                 <button
                   type="button"
                   onClick={() => setIsPhotoResizerOpen(!isPhotoResizerOpen)}
-                  className="bg-[#FF5500] hover:bg-[#FF4400] text-white font-extrabold uppercase text-[11px] tracking-wider px-4 py-2.5 rounded-xl shadow-md hover:shadow-[#FF5500]/20 active:scale-95 transition-all cursor-pointer flex items-center gap-1.5 shrink-0 w-full md:w-auto justify-center"
+                  className="bg-brand hover:bg-brand-hover text-white font-extrabold uppercase text-[11px] tracking-wider px-4 py-2.5 rounded-xl shadow-md hover:shadow-brand/20 active:scale-95 transition-all cursor-pointer flex items-center gap-1.5 shrink-0 w-full md:w-auto justify-center"
                 >
                   {isPhotoResizerOpen ? 'Close Resizer' : 'Open Resizer Tool'}
                 </button>
@@ -7364,7 +7585,7 @@ export default function App() {
             {/* Split row bio */}
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 sm:gap-8 lg:gap-12 items-center">
               <div className="lg:col-span-5 relative">
-                <div className="absolute inset-0 bg-[#FF5500] rounded-3xl opacity-20 blur-2xl pointer-events-none" />
+                <div className="absolute inset-0 bg-brand rounded-3xl opacity-20 blur-2xl pointer-events-none" />
                 <div className={`relative z-10 p-2 rounded-3xl border ${
                   currentTheme === 'light' ? 'bg-white border-slate-200 shadow-sm' : 'bg-zinc-950 border-white/10'
                 }`}>
@@ -7374,12 +7595,12 @@ export default function App() {
                         currentTheme === 'light' ? 'bg-slate-50 border border-slate-200 text-slate-500' : 'bg-zinc-900/50 border border-white/10 text-slate-400'
                       }`}>
                         {/* Beautiful artistic abstract background avatar */}
-                        <div className="absolute inset-0 bg-gradient-to-tr from-[#FF5500]/10 via-amber-500/5 to-violet-600/10 opacity-60 pointer-events-none" />
-                        <div className="absolute -right-20 -top-20 w-48 h-48 rounded-full bg-[#FF5500]/10 blur-2xl pointer-events-none" />
+                        <div className="absolute inset-0 bg-gradient-to-tr from-brand/10 via-amber-500/5 to-violet-600/10 opacity-60 pointer-events-none" />
+                        <div className="absolute -right-20 -top-20 w-48 h-48 rounded-full bg-brand/10 blur-2xl pointer-events-none" />
                         <div className="absolute -left-20 -bottom-20 w-48 h-48 rounded-full bg-violet-500/10 blur-2xl pointer-events-none" />
 
                         <div className="relative z-10 flex flex-col items-center pt-2">
-                          <div className="w-12 h-12 sm:w-14 sm:h-14 rounded-full bg-[#FF5500]/10 border border-[#FF5500]/20 flex items-center justify-center text-[#FF5500] mb-2 sm:mb-3 shadow-[0_4px_12px_rgba(255,85,0,0.15)] animate-pulse">
+                          <div className="w-12 h-12 sm:w-14 sm:h-14 rounded-full bg-brand/10 border border-brand/20 flex items-center justify-center text-brand mb-2 sm:mb-3 shadow-[0_4px_12px_rgba(255,85,0,0.15)] animate-pulse">
                             <User size={22} className="sm:size-[26px]" />
                           </div>
                           <h3 className={`font-black text-xs sm:text-base tracking-tight mb-1 text-center uppercase ${currentTheme === 'light' ? 'text-slate-900' : 'text-white'}`}>
@@ -7392,7 +7613,7 @@ export default function App() {
 
                         <div className="relative z-10 w-full p-2.5 sm:p-3.5 bg-black/5 dark:bg-black/40 border border-black/10 dark:border-white/5 backdrop-blur-md rounded-2xl space-y-1.5 sm:space-y-2 my-2">
                           <div className="flex items-center space-x-2 text-[10px] sm:text-[11px] font-semibold text-slate-600 dark:text-slate-300">
-                            <span className="w-1.5 h-1.5 rounded-full bg-[#FF5500] animate-ping" />
+                            <span className="w-1.5 h-1.5 rounded-full bg-brand animate-ping" />
                             <span>How to display for everyone:</span>
                           </div>
                           <p className="text-[9px] sm:text-[10px] text-left leading-relaxed opacity-90 font-medium">
@@ -7416,7 +7637,7 @@ export default function App() {
                             onClick={() => {
                               setProfileImageError(false);
                             }}
-                            className="flex-1 py-2 text-center text-[9px] sm:text-[10px] font-bold uppercase tracking-wider bg-[#FF5500] hover:bg-[#FF4400] text-white rounded-xl shadow-lg transition-all hover:scale-[1.02] cursor-pointer"
+                            className="flex-1 py-2 text-center text-[9px] sm:text-[10px] font-bold uppercase tracking-wider bg-brand hover:bg-brand-hover text-white rounded-xl shadow-lg transition-all hover:scale-[1.02] cursor-pointer"
                           >
                             Retry Loading
                           </button>
@@ -7439,7 +7660,7 @@ export default function App() {
                             type: 'hero',
                             data: { headline: heroHeadline, subheadline: heroSubheadline, photoUrl: profilePhotoUrl }
                           })}
-                          className="bg-[#FF5500] hover:bg-[#FF4400] text-white font-extrabold uppercase text-xs tracking-wider px-4 py-2.5 rounded-xl flex items-center gap-2 shadow-xl cursor-pointer transition-transform hover:scale-105"
+                          className="bg-brand hover:bg-brand-hover text-white font-extrabold uppercase text-xs tracking-wider px-4 py-2.5 rounded-xl flex items-center gap-2 shadow-xl cursor-pointer transition-transform hover:scale-105"
                         >
                           <Camera size={14} /> Change Cover Photo
                         </button>
@@ -7449,7 +7670,7 @@ export default function App() {
                   <div className={`p-4 text-center mt-2 rounded-xl ${
                     currentTheme === 'light' ? 'bg-slate-100' : 'bg-black'
                   }`}>
-                    <span className="text-xs uppercase tracking-widest text-[#FF5500] font-black">MURARI PANJIYAR</span>
+                    <span className="text-xs uppercase tracking-widest text-brand font-black">MURARI PANJIYAR</span>
                     <p className="text-[10px] text-slate-500 uppercase font-mono mt-1">Guwahati, Assam, India</p>
                   </div>
                 </div>
@@ -7458,7 +7679,7 @@ export default function App() {
               <div className="lg:col-span-7 space-y-6">
                 <div>
                   <div className="flex items-center justify-between gap-4 mb-2">
-                    <span className="text-[9px] min-[380px]:text-[10px] uppercase font-mono tracking-wider min-[380px]:tracking-widest text-[#FF5500] block break-words whitespace-normal leading-normal">ENTREPRENEUR PROFILE &amp; WORK PHILOSOPHY</span>
+                    <span className="text-[9px] min-[380px]:text-[10px] uppercase font-mono tracking-wider min-[380px]:tracking-widest text-brand block break-words whitespace-normal leading-normal">ENTREPRENEUR PROFILE &amp; WORK PHILOSOPHY</span>
                     {isAuthorized && (
                       <button
                         type="button"
@@ -7485,8 +7706,8 @@ export default function App() {
                   currentTheme === 'light' ? 'text-slate-700' : 'text-slate-300'
                 }`}>
                   <ScrollReveal variant="fade-up" delay={0.1}>
-                    <h2 className="font-extrabold text-sm uppercase tracking-wider text-[#FF5500] mb-2">{bioHeadline}</h2>
-                    <p className="whitespace-pre-line leading-relaxed italic border-l-2 border-[#FF5500]/55 pl-4 py-1 break-words">
+                    <h2 className="font-extrabold text-sm uppercase tracking-wider text-brand mb-2">{bioHeadline}</h2>
+                    <p className="whitespace-pre-line leading-relaxed italic border-l-2 border-brand/55 pl-4 py-1 break-words">
                       {bioText}
                     </p>
                   </ScrollReveal>
@@ -7497,11 +7718,11 @@ export default function App() {
 
                 <div className={`grid grid-cols-1 sm:grid-cols-2 gap-3 sm:gap-4 pt-4 border-t ${s.divider}`}>
                   <div className={`p-4 rounded-xl space-y-1 ${currentTheme === 'light' ? 'bg-slate-100' : 'bg-white/5'}`}>
-                    <span className="text-xs font-black text-[#FF5500] uppercase block">🏠 TECHVANTA SETUP</span>
+                    <span className="text-xs font-black text-brand uppercase block">🏠 TECHVANTA SETUP</span>
                     <p className={`text-[11px] ${currentTheme === 'light' ? 'text-slate-600' : 'text-slate-400'}`}>Doorstep IT upgrades, driver alignments, malware cleansing, Router setups.</p>
                   </div>
                   <div className={`p-4 rounded-xl space-y-1 ${currentTheme === 'light' ? 'bg-slate-100' : 'bg-white/5'}`}>
-                    <span className="text-xs font-black text-[#FF5500] uppercase block">📸 PIXEL FRAME OPTICS</span>
+                    <span className="text-xs font-black text-brand uppercase block">📸 PIXEL FRAME OPTICS</span>
                     <p className={`text-[11px] ${currentTheme === 'light' ? 'text-slate-600' : 'text-slate-400'}`}>Cinematic lens frames, 4K camera gear, calibrated color correction.</p>
                   </div>
                 </div>
@@ -7512,11 +7733,11 @@ export default function App() {
             <div className={`p-6 sm:p-8 rounded-3xl border ${s.card} space-y-6 transition-all duration-300`}>
               <div className={`flex flex-col md:flex-row items-start md:items-center justify-between gap-4 pb-5 border-b ${s.divider}`}>
                 <div className="flex items-center space-x-3.5">
-                  <div className="w-11 h-11 rounded-full bg-gradient-to-tr from-yellow-500 via-[#FF5500] to-purple-600 p-[2px] flex items-center justify-center shadow-sm">
+                  <div className="w-11 h-11 rounded-full bg-gradient-to-tr from-yellow-500 via-brand to-purple-600 p-[2px] flex items-center justify-center shadow-sm">
                     <div className={`w-full h-full rounded-full flex items-center justify-center ${
                       currentTheme === 'light' ? 'bg-white' : 'bg-[#18181F]'
                     }`}>
-                      <Instagram size={18} className="text-[#FF5500]" />
+                      <Instagram size={18} className="text-brand" />
                     </div>
                   </div>
                   
@@ -7525,14 +7746,14 @@ export default function App() {
                       currentTheme === 'light' ? 'text-slate-900' : 'text-white'
                     }`}>
                       <span>Instagram Stream</span>
-                      <a href="https://instagram.com/mpanjiyar1" target="_blank" rel="noreferrer" className="text-xs font-semibold text-slate-400 hover:text-[#FF5500] transition-colors flex items-center gap-1">
+                      <a href="https://instagram.com/mpanjiyar1" target="_blank" rel="noreferrer" className="text-xs font-semibold text-slate-400 hover:text-brand transition-colors flex items-center gap-1">
                         @mpanjiyar1 <ExternalLink size={10} />
                       </a>
                     </h3>
                     <p className="text-xs text-slate-500 flex items-center flex-wrap gap-2 leading-none mt-1.5 font-medium">
                       <span>Latest cinematic captures & technical outtakes</span>
                       {(isFetchingInstagram || isSyncingInstagram) && (
-                        <span className="text-[10px] text-[#FF5500] font-bold flex items-center gap-1 animate-pulse font-mono bg-[#FF5500]/10 px-1.5 py-0.5 rounded">
+                        <span className="text-[10px] text-brand font-bold flex items-center gap-1 animate-pulse font-mono bg-brand/10 px-1.5 py-0.5 rounded">
                           <RefreshCw size={9} className="animate-spin" /> Fetching latest posts...
                         </span>
                       )}
@@ -7545,19 +7766,19 @@ export default function App() {
                   <div className={`flex items-center gap-1 p-0.5 ${currentTheme === 'light' ? 'bg-slate-100' : 'bg-white/5'} rounded-xl text-[10px] font-bold uppercase tracking-wider`}>
                     <button
                       onClick={() => setInstaFilter('all')}
-                      className={`px-3 py-1.5 rounded-lg transition-all duration-200 ${instaFilter === 'all' ? 'bg-[#FF5500] text-white shadow-sm' : 'text-slate-400 hover:text-slate-950 dark:hover:text-white'}`}
+                      className={`px-3 py-1.5 rounded-lg transition-all duration-200 ${instaFilter === 'all' ? 'bg-brand text-white shadow-sm' : 'text-slate-400 hover:text-slate-950 dark:hover:text-white'}`}
                     >
                       All
                     </button>
                     <button
                       onClick={() => setInstaFilter('image')}
-                      className={`px-3 py-1.5 rounded-lg transition-all duration-200 ${instaFilter === 'image' ? 'bg-[#FF5500] text-white shadow-sm' : 'text-slate-400 hover:text-slate-950 dark:hover:text-white'}`}
+                      className={`px-3 py-1.5 rounded-lg transition-all duration-200 ${instaFilter === 'image' ? 'bg-brand text-white shadow-sm' : 'text-slate-400 hover:text-slate-950 dark:hover:text-white'}`}
                     >
                       Photos
                     </button>
                     <button
                       onClick={() => setInstaFilter('video')}
-                      className={`px-3 py-1.5 rounded-lg transition-all duration-200 ${instaFilter === 'video' ? 'bg-[#FF5500] text-white shadow-sm' : 'text-slate-400 hover:text-slate-950 dark:hover:text-white'}`}
+                      className={`px-3 py-1.5 rounded-lg transition-all duration-200 ${instaFilter === 'video' ? 'bg-brand text-white shadow-sm' : 'text-slate-400 hover:text-slate-950 dark:hover:text-white'}`}
                     >
                       Reels
                     </button>
@@ -7575,7 +7796,7 @@ export default function App() {
                           : 'border-white/10 hover:bg-white/5 text-slate-300'
                       }`}
                     >
-                      <RefreshCw size={13} className={isFetchingInstagram ? 'animate-spin text-[#FF5500]' : ''} />
+                      <RefreshCw size={13} className={isFetchingInstagram ? 'animate-spin text-brand' : ''} />
                     </button>
 
                     <a
@@ -7763,11 +7984,11 @@ export default function App() {
                             })}
                             className={`group rounded-2xl overflow-hidden aspect-square border-2 border-dashed flex flex-col items-center justify-center gap-1.5 p-3 cursor-pointer transition-all hover:scale-[1.01] ${
                               currentTheme === 'light'
-                                ? 'border-slate-300 hover:border-[#FF5500] hover:bg-slate-50 text-slate-500'
-                                : 'border-white/10 hover:border-[#FF5500] hover:bg-white/5 text-slate-400'
+                                ? 'border-slate-300 hover:border-brand hover:bg-slate-50 text-slate-500'
+                                : 'border-white/10 hover:border-brand hover:bg-white/5 text-slate-400'
                             }`}
                           >
-                            <Plus size={20} className="text-[#FF5500]" />
+                            <Plus size={20} className="text-brand" />
                             <span className="text-[9px] font-black uppercase text-center tracking-wider block">Add Feed Item</span>
                           </div>
                         )}
@@ -7785,8 +8006,8 @@ export default function App() {
                         })}
                         className={`flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-black uppercase transition-all tracking-wider ${
                           currentTheme === 'light'
-                            ? 'bg-slate-100 hover:bg-[#FF5500] hover:text-white text-slate-700'
-                            : 'bg-white/5 hover:bg-[#FF5500] hover:text-white text-slate-300'
+                            ? 'bg-slate-100 hover:bg-brand hover:text-white text-slate-700'
+                            : 'bg-white/5 hover:bg-brand hover:text-white text-slate-300'
                         }`}
                       >
                         <Plus size={14} /> Add Any Media Item
@@ -8005,7 +8226,7 @@ export default function App() {
             <div id="affiliate-scroll-progress-container" className="fixed top-0 left-0 w-full h-[3px] bg-slate-200/10 dark:bg-black/10 z-[100] pointer-events-none hidden">
               <div 
                 id="affiliate-scroll-progress-bar"
-                className="h-full bg-gradient-to-r from-amber-500 via-[#FF5500] to-yellow-500 shadow-[0_1px_8px_rgba(255,85,0,0.5)] transition-all duration-75 ease-out"
+                className="h-full bg-gradient-to-r from-amber-500 via-brand to-yellow-500 shadow-[0_1px_8px_rgba(255,85,0,0.5)] transition-all duration-75 ease-out"
                 style={{ width: '0%' }}
               />
             </div>
@@ -8018,10 +8239,10 @@ export default function App() {
               }}
               className={`fixed bottom-6 right-6 md:bottom-8 md:right-8 z-[100] p-3.5 rounded-full flex items-center justify-center shadow-2xl transition-all duration-300 cursor-pointer group border ${
                 currentTheme === 'light'
-                  ? 'bg-white hover:bg-[#FF5500] hover:text-white text-slate-800 border-slate-200/80 shadow-slate-200'
+                  ? 'bg-white hover:bg-brand hover:text-white text-slate-800 border-slate-200/80 shadow-slate-200'
                   : currentTheme === 'mono'
                     ? 'bg-zinc-900 hover:bg-white hover:text-black text-white border-white/10 shadow-black'
-                    : 'bg-gradient-to-r from-amber-500 to-[#FF5500] text-white border-amber-400/20 shadow-[#FF5500]/25'
+                    : 'bg-gradient-to-r from-amber-500 to-brand text-white border-amber-400/20 shadow-brand/25'
               }`}
               style={{
                 opacity: 0,
@@ -8042,7 +8263,7 @@ export default function App() {
               
               {/* Outer pulsating decorative ring */}
               <span className={`absolute -inset-1 rounded-full border border-dashed opacity-0 group-hover:opacity-45 animate-spin group-hover:animate-[spin_4s_linear_infinite] ${
-                currentTheme === 'light' ? 'border-[#FF5500]' : currentTheme === 'mono' ? 'border-white' : 'border-amber-400'
+                currentTheme === 'light' ? 'border-brand' : currentTheme === 'mono' ? 'border-white' : 'border-amber-400'
               }`} />
             </button>
 
@@ -8453,7 +8674,7 @@ export default function App() {
           >
             {/* Header branding */}
             <div className="text-center space-y-4 max-w-3xl mx-auto">
-              <span className="inline-block bg-[#FF5500]/10 text-[#FF5500] text-xs font-bold uppercase tracking-widest px-4 py-1 rounded-full border border-[#FF5500]/20 font-mono">
+              <span className="inline-block bg-brand/10 text-brand text-xs font-bold uppercase tracking-widest px-4 py-1 rounded-full border border-brand/20 font-mono">
                 SERVICE DIRECTORY &amp; RATES
               </span>
               <ScrollRevealText
@@ -8491,7 +8712,7 @@ export default function App() {
                       onClick={() => setPackageCategoryFilter(cat.id as any)}
                       className={`px-4 py-2 rounded-xl text-xs uppercase tracking-wider font-extrabold flex items-center gap-2 transition-all cursor-pointer relative z-0 overflow-hidden ${
                         packageCategoryFilter === cat.id
-                          ? 'text-white border-transparent shadow-lg shadow-[#FF5500]/20 scale-105'
+                          ? 'text-white border-transparent shadow-lg shadow-brand/20 scale-105'
                           : currentTheme === 'light'
                             ? 'bg-white border border-slate-200 text-slate-700 hover:bg-slate-100'
                             : 'bg-white/5 text-slate-300 hover:bg-white/10'
@@ -8504,7 +8725,7 @@ export default function App() {
                       {packageCategoryFilter === cat.id && (
                         <motion.span
                           layoutId="activePackageCategoryPill"
-                          className="absolute inset-0 bg-[#FF5500] -z-10"
+                          className="absolute inset-0 bg-brand -z-10"
                           transition={{ type: "spring", stiffness: 380, damping: 28 }}
                         />
                       )}
@@ -8524,8 +8745,8 @@ export default function App() {
                     placeholder="Search package details..."
                     className={`w-full py-2.5 pl-9 pr-4 text-xs rounded-xl outline-none border transition-all ${
                       currentTheme === 'light'
-                        ? 'bg-white border-slate-200 text-slate-800 placeholder-slate-400 focus:border-[#FF5500] focus:ring-1 focus:ring-[#FF5500]'
-                        : 'bg-black/30 border-white/10 text-white placeholder-slate-500 focus:border-[#FF5500] focus:ring-1 focus:ring-[#FF5500]'
+                        ? 'bg-white border-slate-200 text-slate-800 placeholder-slate-400 focus:border-brand focus:ring-1 focus:ring-brand'
+                        : 'bg-black/30 border-white/10 text-white placeholder-slate-500 focus:border-brand focus:ring-1 focus:ring-brand'
                     }`}
                   />
                   {packageSearchQuery && (
@@ -8558,19 +8779,19 @@ export default function App() {
                     key={`${srv.type}_${idx}`}
                     variant="slide-in-up"
                     delay={idx * 0.05}
-                    className={`p-6 rounded-2xl border ${s.card} flex flex-col justify-between hover:border-[#FF5500]/60 cursor-pointer group transition-all duration-300 hover:scale-[1.01]`}
+                    className={`p-6 rounded-2xl border ${s.card} flex flex-col justify-between hover:border-brand/60 cursor-pointer group transition-all duration-300 hover:scale-[1.01]`}
                     onClick={() => setActiveDetailService(srv)}
                   >
                     <div>
                       <div className="flex items-center justify-between gap-2 mb-4">
                         <span className={`text-[10px] uppercase font-mono px-2.5 py-0.5 rounded-full font-black ${
                           srv.type === 'it'
-                            ? 'bg-orange-500/10 text-[#FF5500]'
+                            ? 'bg-orange-500/10 text-brand'
                             : 'bg-indigo-500/10 text-indigo-400'
                         }`}>
                           {srv.type === 'it' ? 'TechVanta (IT)' : 'Pixel Frame (Photo)'}
                         </span>
-                        <span className="text-xs font-black text-[#FF5500]">{srv.price}</span>
+                        <span className="text-xs font-black text-brand">{srv.price}</span>
                       </div>
 
                       <h3 className={`text-lg font-black leading-snug ${
@@ -8585,18 +8806,18 @@ export default function App() {
                         <div className={`mt-3.5 p-3 rounded-xl border flex items-start gap-2 text-[11px] leading-relaxed transition-all duration-300 ${
                           currentTheme === 'light'
                             ? 'bg-orange-50/70 border-orange-200/50 text-slate-700'
-                            : 'bg-[#FF5500]/5 border-[#FF5500]/10 text-slate-300'
+                            : 'bg-brand/5 border-brand/10 text-slate-300'
                         }`}>
-                          <Sparkles size={12} className="text-[#FF5500] shrink-0 mt-0.5 animate-pulse" />
+                          <Sparkles size={12} className="text-brand shrink-0 mt-0.5 animate-pulse" />
                           <div>
-                            <span className="font-extrabold text-[#FF5500] mr-1">PRO-TIP:</span>
+                            <span className="font-extrabold text-brand mr-1">PRO-TIP:</span>
                             {srv.proTip}
                           </div>
                         </div>
                       )}
 
                       <div className="mt-3">
-                        <span className="text-[10px] font-extrabold uppercase tracking-wider text-[#FF5500] inline-flex items-center gap-1 group-hover:underline">
+                        <span className="text-[10px] font-extrabold uppercase tracking-wider text-brand inline-flex items-center gap-1 group-hover:underline">
                           View Inclusions &amp; Specs <ArrowUpRight size={10} className="transition-transform group-hover:translate-x-0.5 group-hover:-translate-y-0.5" />
                         </span>
                       </div>
@@ -8609,7 +8830,7 @@ export default function App() {
                           const ItemIcon = getPackageItemIcon(f, srv.type || 'it', fIdx);
                           return (
                             <li key={fIdx} className="flex gap-2 items-start">
-                              <ItemIcon size={13} className="text-[#FF5500] shrink-0 mt-0.5" />
+                              <ItemIcon size={13} className="text-brand shrink-0 mt-0.5" />
                               <span className="line-clamp-2 leading-snug">{f}</span>
                             </li>
                           );
@@ -8631,8 +8852,8 @@ export default function App() {
                         }}
                         className={`w-full py-2.5 rounded-xl text-xs font-black uppercase tracking-wider cursor-pointer text-center transition-all ${
                           currentTheme === 'light'
-                            ? 'bg-slate-100 hover:bg-[#FF5500] hover:text-white text-slate-800'
-                            : 'bg-white/5 hover:bg-[#FF5500] hover:text-white text-white'
+                            ? 'bg-slate-100 hover:bg-brand hover:text-white text-slate-800'
+                            : 'bg-white/5 hover:bg-brand hover:text-white text-white'
                         }`}
                       >
                         Estimate Package Rate
@@ -8659,8 +8880,8 @@ export default function App() {
 
             {/* Dynamic Interactive Estimate Reminder Widget Banner */}
             <ScrollReveal variant="slide-in-up" delay={0.1}>
-              <div className={`p-6 md:p-8 rounded-3xl border border-dashed border-[#FF5500]/30 bg-[#FF5500]/5 text-center space-y-4`}>
-                <div className="w-12 h-12 bg-[#FF5500]/10 rounded-full flex items-center justify-center text-[#FF5500] mx-auto">
+              <div className={`p-6 md:p-8 rounded-3xl border border-dashed border-brand/30 bg-brand/5 text-center space-y-4`}>
+                <div className="w-12 h-12 bg-brand/10 rounded-full flex items-center justify-center text-brand mx-auto">
                   <Sparkles size={22} className="animate-pulse" />
                 </div>
                 <div className="space-y-1">
@@ -8674,7 +8895,7 @@ export default function App() {
                 <div className="pt-2 flex flex-col sm:flex-row justify-center items-center gap-3">
                   <button
                     onClick={() => handleEstimateCostRedirect('pixelfix', 'Inquiring about fully customized package solutions.')}
-                    className="w-full sm:w-auto bg-[#FF5500] hover:bg-[#FF4400] text-white px-5 py-2.5 rounded-xl font-extrabold text-xs uppercase tracking-wider flex items-center justify-center gap-2 shadow-md hover:shadow-[#FF5500]/20 active:scale-95 transition-all cursor-pointer"
+                    className="w-full sm:w-auto bg-brand hover:bg-brand-hover text-white px-5 py-2.5 rounded-xl font-extrabold text-xs uppercase tracking-wider flex items-center justify-center gap-2 shadow-md hover:shadow-brand/20 active:scale-95 transition-all cursor-pointer"
                   >
                     <span>Configure Custom Quote</span>
                   </button>
@@ -8717,7 +8938,7 @@ export default function App() {
               {/* IT Fix Card */}
               <div className={`p-4 sm:p-6 rounded-2xl sm:rounded-3xl border ${s.card} space-y-4 text-left flex flex-col justify-between shadow-md`}>
                 <div className="space-y-3">
-                  <div className="w-12 h-12 bg-orange-500/10 rounded-xl flex items-center justify-center text-[#FF5500]">
+                  <div className="w-12 h-12 bg-orange-500/10 rounded-xl flex items-center justify-center text-brand">
                     <Laptop size={24} />
                   </div>
                   <h3 className={`text-xl font-extrabold ${
@@ -8762,7 +8983,7 @@ export default function App() {
               {/* Pixel Frame Card */}
               <div className={`p-4 sm:p-6 rounded-2xl sm:rounded-3xl border ${s.card} space-y-4 text-left flex flex-col justify-between shadow-md`}>
                 <div className="space-y-3">
-                  <div className="w-12 h-12 bg-orange-500/10 rounded-xl flex items-center justify-center text-[#FF5500]">
+                  <div className="w-12 h-12 bg-orange-500/10 rounded-xl flex items-center justify-center text-brand">
                     <Camera size={24} />
                   </div>
                   <h3 className={`text-xl font-extrabold ${
@@ -8817,7 +9038,7 @@ export default function App() {
             <ScrollReveal variant="fade-up" delay={0.25}>
               <div className={`p-4 sm:p-6 md:p-8 rounded-2xl sm:rounded-3xl border ${s.card} space-y-4 sm:space-y-5 text-left relative overflow-hidden shadow-xl`}>
                 <div className="space-y-1.5">
-                  <span className="text-[10px] uppercase font-mono tracking-widest text-[#FF5500] font-bold">
+                  <span className="text-[10px] uppercase font-mono tracking-widest text-brand font-bold">
                     GEOGRAPHIC COVERAGE &amp; DISPATCH NODES
                   </span>
                   <h3 className={`text-xl md:text-2xl font-black ${currentTheme === 'light' ? 'text-slate-900' : 'text-white'}`}>
@@ -8865,11 +9086,11 @@ export default function App() {
                     setActiveTab('pixelfix');
                     window.scrollTo({ top: 0, behavior: 'smooth' });
                   }}
-                  className="text-xs font-bold text-[#FF5500] hover:underline flex items-center gap-1 cursor-pointer mb-2"
+                  className="text-xs font-bold text-brand hover:underline flex items-center gap-1 cursor-pointer mb-2"
                 >
                   ← Back to IT Services
                 </button>
-                <span className="inline-block bg-[#FF5500]/10 text-[#FF5500] text-[10px] font-bold uppercase tracking-widest px-2.5 py-0.5 rounded-full border border-[#FF5500]/20 font-mono">
+                <span className="inline-block bg-brand/10 text-brand text-[10px] font-bold uppercase tracking-widest px-2.5 py-0.5 rounded-full border border-brand/20 font-mono">
                   Diagnostics Database
                 </span>
                 <h1 className={`text-2xl md:text-3xl font-black uppercase tracking-tight ${
@@ -8916,7 +9137,7 @@ export default function App() {
                     {biosSearchQuery && (
                       <button
                         onClick={() => setBiosSearchQuery('')}
-                        className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-450 hover:text-[#FF5500] text-[10px] font-black uppercase tracking-wider animate-fade-in"
+                        className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-450 hover:text-brand text-[10px] font-black uppercase tracking-wider animate-fade-in"
                       >
                         Clear
                       </button>
@@ -8952,7 +9173,7 @@ export default function App() {
                         }}
                         className={`px-2.5 py-1 rounded-md text-[10px] uppercase tracking-wider font-extrabold transition-all duration-200 cursor-pointer ${
                           isActive
-                            ? 'bg-[#FF5500] text-white shadow-sm shadow-[#FF5500]/25'
+                            ? 'bg-brand text-white shadow-sm shadow-brand/25'
                             : currentTheme === 'light'
                               ? 'bg-slate-100 hover:bg-slate-200 text-slate-700'
                               : 'bg-white/5 hover:bg-white/10 text-slate-300'
@@ -8993,8 +9214,8 @@ export default function App() {
                               }}
                               className={`px-3 py-2 rounded-xl border text-xs font-extrabold text-center transition-all duration-200 cursor-pointer ${
                                 currentTheme === 'light'
-                                  ? 'bg-slate-50 hover:bg-slate-100/70 border-slate-200/80 text-slate-700 hover:border-[#FF5500]/30'
-                                  : 'bg-white/[0.02] hover:bg-white/[0.06] border-white/5 text-slate-300 hover:border-[#FF5500]/30'
+                                  ? 'bg-slate-50 hover:bg-slate-100/70 border-slate-200/80 text-slate-700 hover:border-brand/30'
+                                  : 'bg-white/[0.02] hover:bg-white/[0.06] border-white/5 text-slate-300 hover:border-brand/30'
                               }`}
                             >
                               {bName}
@@ -9015,7 +9236,7 @@ export default function App() {
                       {/* Active filter label & Reset button */}
                       <div className="flex items-center justify-between text-[11px] uppercase font-bold tracking-wider">
                         <span className="text-slate-400">
-                          Showing: <span className="text-[#FF5500] font-black">{biosSearchQuery.trim() || selectedBiosBrand}</span>
+                          Showing: <span className="text-brand font-black">{biosSearchQuery.trim() || selectedBiosBrand}</span>
                         </span>
                         <button
                           onClick={() => {
@@ -9023,7 +9244,7 @@ export default function App() {
                             setSelectedBiosBrand('all');
                             setSelectedBiosType('all');
                           }}
-                          className="text-[#FF5500] hover:underline flex items-center gap-1 cursor-pointer"
+                          className="text-brand hover:underline flex items-center gap-1 cursor-pointer"
                         >
                           ← Show All Brands
                         </button>
@@ -9036,14 +9257,14 @@ export default function App() {
                             currentTheme === 'light' ? 'border-slate-200' : 'border-white/5'
                           }`}>
                             <HelpCircle size={28} className="mx-auto text-slate-400 mb-2 animate-bounce" />
-                            <h4 className="text-xs font-black uppercase text-[#FF5500]">No matches found for "{biosSearchQuery || selectedBiosBrand}"</h4>
+                            <h4 className="text-xs font-black uppercase text-brand">No matches found for "{biosSearchQuery || selectedBiosBrand}"</h4>
                             <p className={`text-[10px] mt-1 max-w-xs mx-auto ${currentTheme === 'light' ? 'text-slate-500' : 'text-slate-400'}`}>
                               Need help? Tap below to send a quick WhatsApp support ticket.
                             </p>
                             <button
                               type="button"
                               onClick={() => triggerQuickBooking('it_fix', `Hi Murari, I am looking for BIOS/Boot key assistance for my computer.`)}
-                              className="mt-3 bg-[#FF5500] hover:bg-orange-600 text-white text-[9px] uppercase font-black px-3 py-1.5 rounded-lg cursor-pointer transition-all duration-250"
+                              className="mt-3 bg-brand hover:bg-orange-600 text-white text-[9px] uppercase font-black px-3 py-1.5 rounded-lg cursor-pointer transition-all duration-250"
                             >
                               Request Doorstep Support
                             </button>
@@ -9052,7 +9273,7 @@ export default function App() {
                           filteredBiosKeys.map((item) => (
                             <div
                               key={item.id}
-                              className={`p-3.5 rounded-xl border transition-all duration-300 hover:border-[#FF5500]/30 ${
+                              className={`p-3.5 rounded-xl border transition-all duration-300 hover:border-brand/30 ${
                                 currentTheme === 'light'
                                   ? 'bg-slate-50/50 border-slate-200/80 shadow-xs'
                                   : 'bg-zinc-950/50 border-white/5'
@@ -9060,7 +9281,7 @@ export default function App() {
                             >
                               <div className="flex items-start justify-between gap-2 mb-2">
                                 <div>
-                                  <h3 className="text-xs font-black uppercase tracking-tight text-[#FF5500]">
+                                  <h3 className="text-xs font-black uppercase tracking-tight text-brand">
                                     {item.brand}
                                   </h3>
                                   <p className={`text-[10px] font-medium leading-tight ${currentTheme === 'light' ? 'text-slate-650' : 'text-slate-400'}`}>
@@ -9097,13 +9318,13 @@ export default function App() {
                                 </div>
 
                                 {/* BOOT MENU KEY */}
-                                <div className="flex flex-col justify-center items-center p-1.5 rounded-lg bg-[#FF5500]/5 border border-[#FF5500]/10">
-                                  <span className="text-[8px] text-[#FF5500]/70 uppercase font-bold tracking-wider mb-1">Boot Menu</span>
+                                <div className="flex flex-col justify-center items-center p-1.5 rounded-lg bg-brand/5 border border-brand/10">
+                                  <span className="text-[8px] text-brand/70 uppercase font-bold tracking-wider mb-1">Boot Menu</span>
                                   <div className="flex gap-1 flex-wrap justify-center">
                                     {item.bootMenuNew.split(' or ').map((keyCap, kIdx) => (
                                       <kbd
                                         key={kIdx}
-                                        className="px-1.5 py-0.5 text-[9px] font-mono font-bold rounded border bg-[#FF5500]/10 border-[#FF5500]/30 text-[#FF5500] shadow-xs"
+                                        className="px-1.5 py-0.5 text-[9px] font-mono font-bold rounded border bg-brand/10 border-brand/30 text-brand shadow-xs"
                                       >
                                         {keyCap}
                                       </kbd>
@@ -9135,7 +9356,7 @@ export default function App() {
 
                               {/* Pro Tip notes */}
                               <div className="mt-2 text-[9px] leading-normal flex items-start gap-1">
-                                <Sparkles size={10} className="text-[#FF5500] shrink-0 mt-0.5" />
+                                <Sparkles size={10} className="text-brand shrink-0 mt-0.5" />
                                 <p className={currentTheme === 'light' ? 'text-slate-550' : 'text-slate-400'}>
                                   {item.notes}
                                 </p>
@@ -9156,13 +9377,13 @@ export default function App() {
                 {/* Header */}
                 <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 pb-4 border-b border-dashed border-slate-200 dark:border-white/10">
                   <div className="space-y-1 text-left">
-                    <span className="inline-block bg-[#FF5500]/10 text-[#FF5500] text-[10px] font-bold uppercase tracking-widest px-2.5 py-0.5 rounded-full border border-[#FF5500]/20 font-mono">
+                    <span className="inline-block bg-brand/10 text-brand text-[10px] font-bold uppercase tracking-widest px-2.5 py-0.5 rounded-full border border-brand/20 font-mono">
                       Productivity Suite
                     </span>
                     <h2 className={`text-lg md:text-xl font-black uppercase tracking-tight flex items-center gap-2 ${
                       currentTheme === 'light' ? 'text-slate-900' : 'text-white'
                     }`}>
-                      <Keyboard className="text-[#FF5500]" size={18} />
+                      <Keyboard className="text-brand" size={18} />
                       Keyboard Shortcut Library
                     </h2>
                     <p className={`text-xs ${currentTheme === 'light' ? 'text-slate-650' : 'text-slate-400'}`}>
@@ -9184,7 +9405,7 @@ export default function App() {
                     {shortcutsSearchQuery && (
                       <button
                         onClick={() => setShortcutsSearchQuery('')}
-                        className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-450 hover:text-[#FF5500] text-[10px] font-black uppercase tracking-wider animate-fade-in"
+                        className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-450 hover:text-brand text-[10px] font-black uppercase tracking-wider animate-fade-in"
                       >
                         Clear
                       </button>
@@ -9233,7 +9454,7 @@ export default function App() {
                               onClick={() => setSelectedShortcutCategory(isActive ? '' : category.id)}
                               className={`flex flex-col justify-between h-[115px] w-full p-4 rounded-2xl border text-left transition-all duration-300 cursor-pointer group relative overflow-hidden ${
                                 isActive
-                                  ? `bg-gradient-to-br ${category.color} border-[#FF5500]/50 shadow-md ring-1 ring-[#FF5500]/20 scale-[1.02]`
+                                  ? `bg-gradient-to-br ${category.color} border-brand/50 shadow-md ring-1 ring-brand/20 scale-[1.02]`
                                   : currentTheme === 'light'
                                     ? `bg-white hover:bg-slate-50 border-slate-200/80 shadow-[0_1px_2px_rgba(0,0,0,0.02)] ${accent.borderHover}`
                                     : `bg-zinc-900/30 hover:bg-zinc-900/60 border-white/5 ${accent.borderHover}`
@@ -9243,7 +9464,7 @@ export default function App() {
                               <div className="flex items-center justify-between w-full">
                                 <span className={`p-2 rounded-xl transition-all duration-300 ${
                                   isActive 
-                                    ? 'bg-white/20 dark:bg-white/5 text-[#FF5500] scale-110' 
+                                    ? 'bg-white/20 dark:bg-white/5 text-brand scale-110' 
                                     : `bg-slate-100 dark:bg-white/5 ${accent.text} ${accent.bgHover}`
                                 }`}>
                                   {renderShortcutIcon(category.iconName, 15)}
@@ -9251,14 +9472,14 @@ export default function App() {
                                 
                                 {isActive ? (
                                   <span className="flex h-2 w-2 relative">
-                                    <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-[#FF5500] opacity-75"></span>
-                                    <span className="relative inline-flex rounded-full h-2 w-2 bg-[#FF5500]"></span>
+                                    <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-brand opacity-75"></span>
+                                    <span className="relative inline-flex rounded-full h-2 w-2 bg-brand"></span>
                                   </span>
                                 ) : (
                                   <span className={`text-[9px] font-mono font-black px-2 py-0.5 rounded-lg border transition-all duration-300 ${
                                     currentTheme === 'light'
-                                      ? 'bg-slate-50 border-slate-200/60 text-slate-450 group-hover:bg-[#FF5500]/5 group-hover:text-[#FF5500] group-hover:border-[#FF5500]/20'
-                                      : 'bg-white/[0.02] border-white/5 text-slate-500 group-hover:bg-white/10 group-hover:text-[#FF5500]'
+                                      ? 'bg-slate-50 border-slate-200/60 text-slate-450 group-hover:bg-brand/5 group-hover:text-brand group-hover:border-brand/20'
+                                      : 'bg-white/[0.02] border-white/5 text-slate-500 group-hover:bg-white/10 group-hover:text-brand'
                                   }`}>
                                     {category.shortcuts.length} keys
                                   </span>
@@ -9269,16 +9490,16 @@ export default function App() {
                               <div className="space-y-0.5 mt-2">
                                 <span className={`text-xs font-black uppercase tracking-wider block transition-colors duration-300 ${
                                   isActive 
-                                    ? 'text-[#FF5500]' 
+                                    ? 'text-brand' 
                                     : currentTheme === 'light' 
-                                      ? 'text-slate-800 group-hover:text-[#FF5500]' 
+                                      ? 'text-slate-800 group-hover:text-brand' 
                                       : 'text-slate-200 group-hover:text-white'
                                 }`}>
                                   {category.name}
                                 </span>
                                 <span className={`text-[8px] font-mono uppercase tracking-widest block leading-none transition-colors duration-300 ${
                                   isActive 
-                                    ? 'text-[#FF5500]/70' 
+                                    ? 'text-brand/70' 
                                     : 'text-slate-400 dark:text-zinc-500'
                                 }`}>
                                   {category.id.replace('_', ' ')}
@@ -9307,7 +9528,7 @@ export default function App() {
                               <div className={`p-4 rounded-2xl border flex items-start gap-3 bg-black/[0.01] dark:bg-white/[0.01] border-dashed ${
                                 currentTheme === 'light' ? 'border-slate-200' : 'border-white/5'
                               }`}>
-                                <div className="p-2 bg-[#FF5500]/5 text-[#FF5500] rounded-xl shrink-0">
+                                <div className="p-2 bg-brand/5 text-brand rounded-xl shrink-0">
                                   {renderShortcutIcon(activeCat.iconName, 18)}
                                 </div>
                                 <div className="space-y-0.5">
@@ -9329,14 +9550,14 @@ export default function App() {
                                 {activeCat.shortcuts.map((sh, idx) => (
                                   <div
                                     key={idx}
-                                    className={`p-3.5 rounded-2xl border flex items-center justify-between gap-4 transition-all duration-300 shadow-[0_1px_2px_rgba(0,0,0,0.01)] hover:shadow-md hover:border-[#FF5500]/30 hover:scale-[1.01] ${
+                                    className={`p-3.5 rounded-2xl border flex items-center justify-between gap-4 transition-all duration-300 shadow-[0_1px_2px_rgba(0,0,0,0.01)] hover:shadow-md hover:border-brand/30 hover:scale-[1.01] ${
                                       currentTheme === 'light'
                                         ? 'bg-white border-slate-200/85 hover:bg-slate-50/50'
                                         : 'bg-zinc-900/30 border-white/5 hover:bg-zinc-900/50 hover:border-white/10'
                                     }`}
                                   >
                                     <div className="flex items-center gap-2.5 min-w-0">
-                                      <div className="w-1.5 h-1.5 rounded-full bg-[#FF5500]/60 shrink-0" />
+                                      <div className="w-1.5 h-1.5 rounded-full bg-brand/60 shrink-0" />
                                       <span className={`text-xs font-semibold leading-snug ${
                                         currentTheme === 'light' ? 'text-slate-750 font-medium' : 'text-slate-200 font-medium'
                                       }`}>
@@ -9383,12 +9604,12 @@ export default function App() {
                       {/* Search matches header */}
                       <div className="flex items-center justify-between text-[11px] uppercase font-bold tracking-wider">
                         <span className="text-slate-400 text-left">
-                          Search results for: <span className="text-[#FF5500] font-black">{shortcutsSearchQuery}</span>
+                          Search results for: <span className="text-brand font-black">{shortcutsSearchQuery}</span>
                         </span>
                         
                         <button
                           onClick={() => setShortcutsSearchQuery('')}
-                          className="text-[#FF5500] hover:underline flex items-center gap-1 cursor-pointer"
+                          className="text-brand hover:underline flex items-center gap-1 cursor-pointer"
                         >
                           ← Show All Categories
                         </button>
@@ -9399,7 +9620,7 @@ export default function App() {
                           currentTheme === 'light' ? 'border-slate-200' : 'border-white/5'
                         }`}>
                           <HelpCircle size={28} className="mx-auto text-slate-400 mb-2 animate-bounce" />
-                          <h4 className="text-xs font-black uppercase text-[#FF5500]">No shortcuts found</h4>
+                          <h4 className="text-xs font-black uppercase text-brand">No shortcuts found</h4>
                           <p className={`text-[10px] mt-1 max-w-xs mx-auto ${currentTheme === 'light' ? 'text-slate-550' : 'text-slate-400'}`}>
                             We couldn't find any matches for "{shortcutsSearchQuery}". Try looking up general actions like "copy", "paste", "save", or "open".
                           </p>
@@ -9409,14 +9630,14 @@ export default function App() {
                           {filteredShortcuts?.map((result, idx) => (
                             <div
                               key={idx}
-                              className={`p-3.5 rounded-2xl border flex items-center justify-between gap-4 transition-all duration-300 shadow-[0_1px_2px_rgba(0,0,0,0.01)] hover:shadow-md hover:border-[#FF5500]/30 hover:scale-[1.01] ${
+                              className={`p-3.5 rounded-2xl border flex items-center justify-between gap-4 transition-all duration-300 shadow-[0_1px_2px_rgba(0,0,0,0.01)] hover:shadow-md hover:border-brand/30 hover:scale-[1.01] ${
                                 currentTheme === 'light'
                                   ? 'bg-white border-slate-200/85 hover:bg-slate-50/50'
                                   : 'bg-zinc-900/30 border-white/5 hover:bg-zinc-900/50 hover:border-white/10'
                               }`}
                             >
                               <div className="flex flex-col items-start gap-1 text-left min-w-0">
-                                <span className="text-[8px] font-mono font-black uppercase tracking-wider text-[#FF5500] mb-0.5 block">
+                                <span className="text-[8px] font-mono font-black uppercase tracking-wider text-brand mb-0.5 block">
                                   {result.categoryName}
                                 </span>
                                 <span className={`text-xs font-semibold leading-snug truncate ${
@@ -9472,15 +9693,15 @@ export default function App() {
             <div className="flex flex-col md:flex-row md:items-center justify-between gap-6 pb-6 border-b border-dashed border-slate-200 dark:border-white/10">
               <div className="flex flex-col md:flex-row md:items-center gap-4 text-left">
                 {/* Sleek Diagnostic Logo */}
-                <div className="relative flex items-center justify-center w-16 h-16 rounded-2xl bg-zinc-950 border border-[#FF5500]/30 shadow-md overflow-hidden shrink-0">
-                  <div className="absolute inset-0 bg-radial-gradient from-[#FF5500]/15 to-transparent pointer-events-none" />
+                <div className="relative flex items-center justify-center w-16 h-16 rounded-2xl bg-zinc-950 border border-brand/30 shadow-md overflow-hidden shrink-0">
+                  <div className="absolute inset-0 bg-radial-gradient from-brand/15 to-transparent pointer-events-none" />
                   {/* Decorative tech grid lines inside logo */}
                   <div className="absolute inset-0 bg-[linear-gradient(rgba(255,85,0,0.06)_1px,transparent_1px),linear-gradient(90deg,rgba(255,85,0,0.06)_1px,transparent_1px)] bg-[size:6px_6px] opacity-50 pointer-events-none" />
-                  <div className="absolute w-12 h-12 rounded-full border border-dashed border-[#FF5500]/20 animate-spin" style={{ animationDuration: '10s' }} />
+                  <div className="absolute w-12 h-12 rounded-full border border-dashed border-brand/20 animate-spin" style={{ animationDuration: '10s' }} />
                   {/* Speaker mesh background pattern */}
-                  <div className="absolute inset-1 rounded-full border border-[#FF5500]/10 flex items-center justify-center">
-                    <Activity size={24} className="text-[#FF5500]/25 absolute animate-pulse" />
-                    <Speaker size={18} className="text-[#FF5500] drop-shadow-[0_0_8px_rgba(255,85,0,0.4)]" />
+                  <div className="absolute inset-1 rounded-full border border-brand/10 flex items-center justify-center">
+                    <Activity size={24} className="text-brand/25 absolute animate-pulse" />
+                    <Speaker size={18} className="text-brand drop-shadow-[0_0_8px_rgba(255,85,0,0.4)]" />
                   </div>
                   {/* Glowing diagnostic dot */}
                   <span className="absolute top-1.5 right-1.5 flex h-2 w-2">
@@ -9496,7 +9717,7 @@ export default function App() {
                       setActiveTab('pixelfix');
                       window.scrollTo({ top: 0, behavior: 'smooth' });
                     }}
-                    className="group flex items-center gap-1.5 text-xs font-black uppercase text-[#FF5500] hover:text-orange-600 cursor-pointer transition-colors duration-200 mb-1"
+                    className="group flex items-center gap-1.5 text-xs font-black uppercase text-brand hover:text-orange-600 cursor-pointer transition-colors duration-200 mb-1"
                   >
                     <ArrowRight size={12} className="rotate-180 transition-transform duration-200 group-hover:-translate-x-0.5" />
                     <span>Back to IT Services</span>
@@ -9505,7 +9726,7 @@ export default function App() {
                     <h1 className={`text-2xl md:text-3xl font-black uppercase tracking-tight ${currentTheme === 'light' ? 'text-slate-900' : 'text-white'}`}>
                       BIOS Beep Diagnostician
                     </h1>
-                    <span className="px-2 py-0.5 rounded bg-[#FF5500]/10 text-[#FF5500] text-[9px] font-mono font-bold border border-[#FF5500]/20 tracking-wider uppercase">
+                    <span className="px-2 py-0.5 rounded bg-brand/10 text-brand text-[9px] font-mono font-bold border border-brand/20 tracking-wider uppercase">
                       Diag-Probe ADU-X1
                     </span>
                   </div>
@@ -9598,11 +9819,11 @@ export default function App() {
                       <div className={`p-6 rounded-3xl border ${s.card} relative overflow-hidden flex flex-col justify-between shadow-xs border-slate-200/60 dark:border-white/5`}>
                         <div className="space-y-4">
                           <div className="flex items-center justify-between">
-                            <span className="text-[10px] uppercase font-black tracking-widest text-[#FF5500] font-mono flex items-center gap-1.5">
-                              <Activity size={12} className="text-[#FF5500] animate-pulse" />
+                            <span className="text-[10px] uppercase font-black tracking-widest text-brand font-mono flex items-center gap-1.5">
+                              <Activity size={12} className="text-brand animate-pulse" />
                               Acoustic Tone Synthesizer
                             </span>
-                            <span className="text-[9px] font-mono bg-zinc-950 dark:bg-black text-[#FF5500] border border-[#FF5500]/20 px-2 py-0.5 rounded-md font-bold shadow-xs flex items-center gap-1">
+                            <span className="text-[9px] font-mono bg-zinc-950 dark:bg-black text-brand border border-brand/20 px-2 py-0.5 rounded-md font-bold shadow-xs flex items-center gap-1">
                               <Waves size={10} className="text-emerald-500 animate-pulse" />
                               Oscilloscope v2.0
                             </span>
@@ -9675,7 +9896,7 @@ export default function App() {
                                         className={`px-1.5 py-0.5 rounded text-[8px] font-mono font-black border transition-colors cursor-pointer hover:border-red-500/40 hover:bg-red-500/10 hover:text-red-400 group ${
                                           beat === 'S'
                                             ? 'bg-emerald-500/10 text-emerald-400 border-emerald-500/20'
-                                            : 'bg-[#FF5500]/10 text-[#FF5500] border-[#FF5500]/20'
+                                            : 'bg-brand/10 text-brand border-brand/20'
                                         }`}
                                       >
                                         <span className="group-hover:hidden">{beat === 'S' ? '• S' : '▬ L'}</span>
@@ -9724,8 +9945,8 @@ export default function App() {
                               }`}
                             >
                               <div className="flex items-center gap-1">
-                                <Waves size={12} className="text-[#FF5500] group-hover/pad:scale-110 transition-transform" />
-                                <span className="text-[10px] uppercase font-black tracking-wider text-[#FF5500]">Long Beep</span>
+                                <Waves size={12} className="text-brand group-hover/pad:scale-110 transition-transform" />
+                                <span className="text-[10px] uppercase font-black tracking-wider text-brand">Long Beep</span>
                               </div>
                               <span className="text-[8.5px] font-mono text-slate-400 font-medium">850 Hz • 450ms • Tone [▬]</span>
                             </button>
@@ -9746,7 +9967,7 @@ export default function App() {
                                 <Speaker size={18} className={`${activePlayingId ? 'scale-110 rotate-1 animate-[pulse_0.4s_infinite]' : ''} transition-all duration-300`} />
                               </div>
                               <div className="space-y-0.5">
-                                <span className="block text-[9px] font-mono uppercase tracking-wider text-[#FF5500] font-black">Acoustic Transducer</span>
+                                <span className="block text-[9px] font-mono uppercase tracking-wider text-brand font-black">Acoustic Transducer</span>
                                 <span className={`block text-[11px] font-semibold ${currentTheme === 'light' ? 'text-slate-800' : 'text-slate-200'}`}>
                                   {activePlayingId ? 'Broadcasting bios_tone.wav' : 'Speaker Standby Mode'}
                                 </span>
@@ -9755,13 +9976,13 @@ export default function App() {
                             {/* Decorative speaker mesh detail */}
                             <div className="flex flex-col gap-0.5 shrink-0 opacity-20 dark:opacity-35 select-none pointer-events-none">
                               <div className="flex gap-0.5">
-                                {[...Array(6)].map((_, i) => <div key={i} className="w-1 h-1 rounded-full bg-[#FF5500]" />)}
+                                {[...Array(6)].map((_, i) => <div key={i} className="w-1 h-1 rounded-full bg-brand" />)}
                               </div>
                               <div className="flex gap-0.5 ml-1">
-                                {[...Array(5)].map((_, i) => <div key={i} className="w-1 h-1 rounded-full bg-[#FF5500]" />)}
+                                {[...Array(5)].map((_, i) => <div key={i} className="w-1 h-1 rounded-full bg-brand" />)}
                               </div>
                               <div className="flex gap-0.5">
-                                {[...Array(6)].map((_, i) => <div key={i} className="w-1 h-1 rounded-full bg-[#FF5500]" />)}
+                                {[...Array(6)].map((_, i) => <div key={i} className="w-1 h-1 rounded-full bg-brand" />)}
                               </div>
                             </div>
                           </div>
@@ -9776,7 +9997,7 @@ export default function App() {
                               className={`flex-1 py-2.5 rounded-xl text-xs font-black uppercase tracking-wider transition-all cursor-pointer flex items-center justify-center gap-1.5 ${
                                 activePlayingId === 'custom-built'
                                   ? 'bg-emerald-500 text-white shadow-xs'
-                                  : 'bg-[#FF5500] hover:bg-orange-600 text-white shadow-xs'
+                                  : 'bg-brand hover:bg-orange-600 text-white shadow-xs'
                               }`}
                             >
                               <Volume2 size={12} className={activePlayingId === 'custom-built' ? 'animate-bounce' : ''} />
@@ -9797,8 +10018,8 @@ export default function App() {
                       {/* Tactile Pill Filter Panels with Dynamic Faceted Counts */}
                       <div className={`p-6 rounded-3xl border ${s.card} space-y-6 shadow-xs border-slate-200/60 dark:border-white/5`}>
                         <div className="flex items-center justify-between">
-                          <span className="text-[10px] uppercase font-black tracking-widest text-[#FF5500] font-mono">Control Board Filters</span>
-                          <Sliders size={12} className="text-[#FF5500]" />
+                          <span className="text-[10px] uppercase font-black tracking-widest text-brand font-mono">Control Board Filters</span>
+                          <Sliders size={12} className="text-brand" />
                         </div>
 
                         {/* BIOS Manufacturer Selector */}
@@ -9825,7 +10046,7 @@ export default function App() {
                                   onClick={() => setSelectedBeepBrand(brand.id)}
                                   className={`px-2.5 py-1 rounded-xl text-[11px] font-semibold cursor-pointer transition-all border flex items-center gap-1 ${
                                     active
-                                      ? 'bg-[#FF5500] text-white border-[#FF5500] shadow-xs'
+                                      ? 'bg-brand text-white border-brand shadow-xs'
                                       : isDisabled
                                       ? 'opacity-35 cursor-not-allowed border-slate-100 text-slate-400 bg-transparent'
                                       : currentTheme === 'light'
@@ -9934,9 +10155,9 @@ export default function App() {
 
                       {/* Helpful Instruction Tip */}
                       <div className={`p-4 rounded-2xl border text-[11px] leading-relaxed ${
-                        currentTheme === 'light' ? 'bg-sky-50/50 border-sky-100 text-slate-750' : 'bg-[#FF5500]/5 border-[#FF5500]/10 text-slate-400'
+                        currentTheme === 'light' ? 'bg-sky-50/50 border-sky-100 text-slate-750' : 'bg-brand/5 border-brand/10 text-slate-400'
                       }`}>
-                        <h4 className="font-extrabold uppercase mb-1 flex items-center gap-1 text-[#FF5500] font-mono text-[10px]">
+                        <h4 className="font-extrabold uppercase mb-1 flex items-center gap-1 text-brand font-mono text-[10px]">
                           <Sparkles size={11} />
                           <span>Acoustic Guidelines</span>
                         </h4>
@@ -9961,7 +10182,7 @@ export default function App() {
                       <>
                         {parts.map((part, i) => 
                           regex.test(part) ? (
-                            <mark key={i} className="bg-orange-500/20 text-[#FF5500] dark:bg-[#FF5500]/30 rounded px-1 py-0.5 font-bold transition-all">
+                            <mark key={i} className="bg-orange-500/20 text-brand dark:bg-brand/30 rounded px-1 py-0.5 font-bold transition-all">
                               {part}
                             </mark>
                           ) : (
@@ -9976,7 +10197,7 @@ export default function App() {
                     <div className="space-y-6">
                       {/* Premium High-Precision Search Box */}
                       <div className={`p-6 rounded-3xl border ${s.card} space-y-4 shadow-xs border-slate-200/60 dark:border-white/5`}>
-                        <span className="block text-[10px] uppercase font-black tracking-widest text-[#FF5500] font-mono">Refined Fault Signature Search</span>
+                        <span className="block text-[10px] uppercase font-black tracking-widest text-brand font-mono">Refined Fault Signature Search</span>
                         <div className="relative">
                           <LagFreeInput
                             type="text"
@@ -9985,7 +10206,7 @@ export default function App() {
                             placeholder="Type exact code (e.g. '3 short', '1 long', 'CMOS', 'RAM')..."
                             className={`w-full py-3.5 pl-11 pr-11 rounded-2xl text-xs border ${s.input} font-sans transition-all duration-200 outline-none shadow-xs`}
                           />
-                          <Search size={16} className="absolute left-4 top-1/2 -translate-y-1/2 text-[#FF5500]" />
+                          <Search size={16} className="absolute left-4 top-1/2 -translate-y-1/2 text-brand" />
                           {beepSearchQuery && (
                             <button
                               type="button"
@@ -10010,9 +10231,9 @@ export default function App() {
                               key={tIdx}
                               type="button"
                               onClick={() => setBeepSearchQuery(tag.q)}
-                              className={`px-2 py-0.5 rounded text-[9px] font-mono cursor-pointer border hover:border-[#FF5500]/40 hover:text-[#FF5500] transition-colors ${
+                              className={`px-2 py-0.5 rounded text-[9px] font-mono cursor-pointer border hover:border-brand/40 hover:text-brand transition-colors ${
                                 beepSearchQuery === tag.q 
-                                  ? 'bg-[#FF5500]/10 text-[#FF5500] border-[#FF5500]/30 font-bold' 
+                                  ? 'bg-brand/10 text-brand border-brand/30 font-bold' 
                                   : currentTheme === 'light' ? 'bg-slate-50 text-slate-650 border-slate-200' : 'bg-white/5 text-slate-400 border-white/5'
                               }`}
                             >
@@ -10039,7 +10260,7 @@ export default function App() {
                             currentTheme === 'light' ? 'border-slate-200 bg-slate-50/50' : 'border-white/5 bg-black/10'
                           }`}>
                             <HelpCircle size={32} className="mx-auto text-slate-400 mb-3" />
-                            <h4 className="text-xs font-black uppercase text-[#FF5500] tracking-wider font-mono">No Exact Matches Located</h4>
+                            <h4 className="text-xs font-black uppercase text-brand tracking-wider font-mono">No Exact Matches Located</h4>
                             <p className={`text-xs mt-2 max-w-xs mx-auto leading-relaxed ${currentTheme === 'light' ? 'text-slate-600' : 'text-slate-400'}`}>
                               The search query filter is strict to avoid unrelated profiles. Try choosing a component chip above, or clearing search text.
                             </p>
@@ -10052,7 +10273,7 @@ export default function App() {
                                 setSelectedBeepSeverity('all');
                                 setCustomSequence([]);
                               }}
-                              className="mt-4 bg-[#FF5500] hover:bg-orange-600 text-white text-[10px] font-black uppercase tracking-wider px-4 py-2 rounded-xl cursor-pointer transition-all duration-200"
+                              className="mt-4 bg-brand hover:bg-orange-600 text-white text-[10px] font-black uppercase tracking-wider px-4 py-2 rounded-xl cursor-pointer transition-all duration-200"
                             >
                               Reset Workspace
                             </button>
@@ -10074,7 +10295,7 @@ export default function App() {
                                   key={item.id}
                                   className={`p-5 md:p-6 rounded-3xl border transition-all duration-200 ${
                                     isPlaying
-                                      ? 'border-[#FF5500] shadow-sm shadow-[#FF5500]/5 bg-[#FF5500]/5'
+                                      ? 'border-brand shadow-sm shadow-brand/5 bg-brand/5'
                                       : currentTheme === 'light'
                                       ? 'border-slate-200 bg-white hover:border-slate-300 shadow-xs'
                                       : 'border-white/5 bg-[#18181F] hover:border-white/10'
@@ -10129,7 +10350,7 @@ export default function App() {
                                       className={`self-start sm:self-auto px-4 py-2 rounded-2xl text-[10px] font-black uppercase tracking-wider flex items-center gap-2 cursor-pointer transition-all duration-200 shrink-0 ${
                                         isPlaying
                                           ? 'bg-emerald-500 text-white shadow-xs'
-                                          : 'bg-[#FF5500]/10 hover:bg-[#FF5500] text-[#FF5500] hover:text-white border border-[#FF5500]/15 hover:border-transparent'
+                                          : 'bg-brand/10 hover:bg-brand text-brand hover:text-white border border-brand/15 hover:border-transparent'
                                       }`}
                                     >
                                       <Volume2 size={12} className={isPlaying ? 'animate-bounce' : ''} />
@@ -10142,15 +10363,15 @@ export default function App() {
                                     currentTheme === 'light' ? 'bg-slate-50 border-slate-100' : 'bg-black/20 border-white/5'
                                   }`}>
                                     <div className="flex items-center gap-2.5">
-                                      <Activity size={13} className="text-[#FF5500] animate-pulse shrink-0" />
+                                      <Activity size={13} className="text-brand animate-pulse shrink-0" />
                                       <span className="text-[10px] font-black uppercase tracking-widest text-slate-400 font-mono">Acoustic Signature:</span>
-                                      <span className="text-sm font-black text-[#FF5500] tracking-widest font-mono">{highlightText(item.patternDescription, beepSearchQuery)}</span>
+                                      <span className="text-sm font-black text-brand tracking-widest font-mono">{highlightText(item.patternDescription, beepSearchQuery)}</span>
                                     </div>
                                     {isPlaying && (
                                       <div className="flex items-center gap-0.5 shrink-0">
-                                        <span className="w-0.5 h-3.5 bg-[#FF5500] rounded-full animate-[pulse_0.6s_infinite_0s]" />
-                                        <span className="w-0.5 h-5 bg-[#FF5500] rounded-full animate-[pulse_0.6s_infinite_0.15s]" />
-                                        <span className="w-0.5 h-2.5 bg-[#FF5500] rounded-full animate-[pulse_0.6s_infinite_0.3s]" />
+                                        <span className="w-0.5 h-3.5 bg-brand rounded-full animate-[pulse_0.6s_infinite_0s]" />
+                                        <span className="w-0.5 h-5 bg-brand rounded-full animate-[pulse_0.6s_infinite_0.15s]" />
+                                        <span className="w-0.5 h-2.5 bg-brand rounded-full animate-[pulse_0.6s_infinite_0.3s]" />
                                       </div>
                                     )}
                                   </div>
@@ -10158,7 +10379,7 @@ export default function App() {
                                   {/* Cause & Troubleshooting combined under Possible Root Cause */}
                                   <div className="mt-4 space-y-3.5 text-left">
                                     <div className="space-y-1">
-                                      <h4 className="text-[10px] uppercase font-black tracking-widest text-[#FF5500] font-mono">Possible Root Cause</h4>
+                                      <h4 className="text-[10px] uppercase font-black tracking-widest text-brand font-mono">Possible Root Cause</h4>
                                       <p className={`text-xs leading-relaxed font-medium ${currentTheme === 'light' ? 'text-slate-800' : 'text-slate-200'}`}>
                                         {highlightText(item.possibleCause, beepSearchQuery)}
                                       </p>
@@ -10208,7 +10429,7 @@ export default function App() {
                                 onClick={() => setBeepVisibleCount(prev => prev + 6)}
                                 className={`w-full py-3.5 rounded-2xl border text-xs font-black uppercase tracking-widest cursor-pointer transition-all duration-200 flex items-center justify-center gap-2 ${
                                   currentTheme === 'light'
-                                    ? 'bg-white hover:bg-slate-50 border-slate-200 text-slate-800 hover:text-[#FF5500]'
+                                    ? 'bg-white hover:bg-slate-50 border-slate-200 text-slate-800 hover:text-brand'
                                     : 'bg-zinc-900/60 hover:bg-zinc-900 border-white/5 hover:border-white/10 text-zinc-350 hover:text-white'
                                 }`}
                               >
@@ -10247,7 +10468,7 @@ export default function App() {
                     setActiveTab('pixelfix');
                     window.scrollTo({ top: 0, behavior: 'smooth' });
                   }}
-                  className="group flex items-center gap-1.5 text-xs font-black uppercase text-[#FF5500] hover:text-orange-600 cursor-pointer transition-colors duration-200 mb-2"
+                  className="group flex items-center gap-1.5 text-xs font-black uppercase text-brand hover:text-orange-600 cursor-pointer transition-colors duration-200 mb-2"
                 >
                   <ArrowRight size={12} className="rotate-180 transition-transform duration-200 group-hover:-translate-x-0.5" />
                   <span>Back to IT Services</span>
@@ -10284,7 +10505,7 @@ export default function App() {
             {!isAuthorized ? (
               <div className={`max-w-md mx-auto p-6 rounded-3xl border space-y-6 ${s.card}`}>
                 <div className="text-center space-y-2">
-                  <span className="w-12 h-12 rounded-full bg-orange-600/10 flex items-center justify-center text-[#FF5500] mx-auto">
+                  <span className="w-12 h-12 rounded-full bg-orange-600/10 flex items-center justify-center text-brand mx-auto">
                     <Sliders size={24} />
                   </span>
                   <h2 className={`text-lg font-black uppercase tracking-wider ${
@@ -10312,7 +10533,7 @@ export default function App() {
 
                   <button
                     type="submit"
-                    className="w-full py-3 bg-[#FF5500] hover:bg-[#FF4400] text-white font-black text-xs uppercase tracking-wider rounded-xl transition-all"
+                    className="w-full py-3 bg-brand hover:bg-brand-hover text-white font-black text-xs uppercase tracking-wider rounded-xl transition-all"
                   >
                     Unlock Admin Dashboard
                   </button>
@@ -10323,7 +10544,7 @@ export default function App() {
               <div className="space-y-8">
                 <div className={`flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-4 border-b ${s.divider}`}>
                   <div>
-                    <span className="text-xs font-bold uppercase text-[#FF5500] block mb-1">TECHVANTA &amp; PIXEL FRAME CONTROL DESK</span>
+                    <span className="text-xs font-bold uppercase text-brand block mb-1">TECHVANTA &amp; PIXEL FRAME CONTROL DESK</span>
                     <h1 className={`text-2xl font-black ${currentTheme === 'light' ? 'text-slate-900' : 'text-white'}`}>STUDIO DYNAMIC ENGINE</h1>
                   </div>
 
@@ -10343,13 +10564,13 @@ export default function App() {
                     onClick={() => setAdminSubTab('overview')}
                     className={`px-3 py-2 rounded-xl text-[11px] md:text-xs font-bold uppercase transition-all flex items-center gap-2 cursor-pointer ${
                       adminSubTab === 'overview'
-                        ? 'bg-[#FF5500] text-white shadow-md shadow-[#FF5500]/25'
+                        ? 'bg-brand text-white shadow-md shadow-brand/25'
                         : currentTheme === 'light'
-                          ? 'bg-white hover:bg-slate-50 text-slate-700 border border-slate-200/90 shadow-xs hover:border-[#FF5500]/30'
+                          ? 'bg-white hover:bg-slate-50 text-slate-700 border border-slate-200/90 shadow-xs hover:border-brand/30'
                           : 'bg-zinc-900/90 hover:bg-zinc-800 text-zinc-300 border border-white/10'
                     }`}
                   >
-                    <TrendingUp size={14} className={adminSubTab === 'overview' ? 'text-white' : 'text-[#FF5500]'} />
+                    <TrendingUp size={14} className={adminSubTab === 'overview' ? 'text-white' : 'text-brand'} />
                     <span>Overview &amp; Stats</span>
                   </button>
 
@@ -10357,9 +10578,9 @@ export default function App() {
                     onClick={() => setAdminSubTab('reels')}
                     className={`px-3.5 py-2 rounded-xl text-[11px] md:text-xs font-black uppercase tracking-wider transition-all flex items-center gap-2 cursor-pointer ${
                       adminSubTab === 'reels'
-                        ? 'bg-gradient-to-r from-[#FF5500] to-amber-500 text-white shadow-lg shadow-[#FF5500]/30 ring-2 ring-[#FF5500]/40 scale-[1.02]'
+                        ? 'bg-gradient-to-r from-brand to-amber-500 text-white shadow-lg shadow-brand/30 ring-2 ring-brand/40 scale-[1.02]'
                         : currentTheme === 'light'
-                          ? 'bg-white hover:bg-slate-50 text-slate-800 border border-slate-200/90 shadow-sm hover:border-[#FF5500]/40 font-bold'
+                          ? 'bg-white hover:bg-slate-50 text-slate-800 border border-slate-200/90 shadow-sm hover:border-brand/40 font-bold'
                           : 'bg-zinc-900/90 hover:bg-zinc-800 text-zinc-200 border border-white/10 hover:border-white/20 font-bold'
                     }`}
                   >
@@ -10371,13 +10592,13 @@ export default function App() {
                     onClick={() => setAdminSubTab('notifications')}
                     className={`relative px-3.5 py-2 rounded-xl text-[11px] md:text-xs font-black uppercase tracking-wider transition-all flex items-center gap-2 cursor-pointer ${
                       adminSubTab === 'notifications'
-                        ? 'bg-gradient-to-r from-[#FF5500] to-rose-500 text-white shadow-lg shadow-[#FF5500]/30 ring-2 ring-[#FF5500]/40 scale-[1.02]'
+                        ? 'bg-gradient-to-r from-brand to-rose-500 text-white shadow-lg shadow-brand/30 ring-2 ring-brand/40 scale-[1.02]'
                         : currentTheme === 'light'
-                          ? 'bg-white hover:bg-slate-50 text-slate-800 border border-slate-200/90 shadow-sm hover:border-[#FF5500]/40 font-bold'
+                          ? 'bg-white hover:bg-slate-50 text-slate-800 border border-slate-200/90 shadow-sm hover:border-brand/40 font-bold'
                           : 'bg-zinc-900/90 hover:bg-zinc-800 text-zinc-200 border border-white/10 hover:border-white/20 font-bold'
                     }`}
                   >
-                    <BellRing size={14} className={adminSubTab === 'notifications' ? 'text-white' : currentTheme === 'light' ? 'text-[#FF5500]' : 'text-amber-400'} />
+                    <BellRing size={14} className={adminSubTab === 'notifications' ? 'text-white' : currentTheme === 'light' ? 'text-brand' : 'text-amber-400'} />
                     <span>Alerts &amp; Notifications</span>
                     {adminUnreadNotifs > 0 && (
                       <span className="px-2 py-0.5 rounded-full text-[10px] font-black font-mono bg-red-600 text-white shadow-sm ring-2 ring-white/20 animate-pulse">
@@ -10390,7 +10611,7 @@ export default function App() {
                     onClick={() => setAdminSubTab('media')}
                     className={`px-3 py-2 rounded-xl text-[11px] md:text-xs font-bold uppercase transition-all flex items-center gap-2 cursor-pointer ${
                       adminSubTab === 'media'
-                        ? 'bg-[#FF5500] text-white shadow-md'
+                        ? 'bg-brand text-white shadow-md'
                         : currentTheme === 'light'
                           ? 'bg-white hover:bg-slate-50 text-slate-700 border border-slate-200/90 shadow-xs'
                           : 'bg-zinc-900/90 hover:bg-zinc-800 text-zinc-300 border border-white/10'
@@ -10404,7 +10625,7 @@ export default function App() {
                     onClick={() => setAdminSubTab('gallery')}
                     className={`px-3 py-2 rounded-xl text-[11px] md:text-xs font-bold uppercase transition-all flex items-center gap-2 cursor-pointer ${
                       adminSubTab === 'gallery'
-                        ? 'bg-[#FF5500] text-white shadow-md'
+                        ? 'bg-brand text-white shadow-md'
                         : currentTheme === 'light'
                           ? 'bg-white hover:bg-slate-50 text-slate-700 border border-slate-200/90 shadow-xs'
                           : 'bg-zinc-900/90 hover:bg-zinc-800 text-zinc-300 border border-white/10'
@@ -10418,7 +10639,7 @@ export default function App() {
                     onClick={() => setAdminSubTab('inquiries')}
                     className={`px-3 py-2 rounded-xl text-[11px] md:text-xs font-bold uppercase transition-all flex items-center gap-2 cursor-pointer ${
                       adminSubTab === 'inquiries'
-                        ? 'bg-[#FF5500] text-white shadow-md'
+                        ? 'bg-brand text-white shadow-md'
                         : currentTheme === 'light'
                           ? 'bg-white hover:bg-slate-50 text-slate-700 border border-slate-200/90 shadow-xs'
                           : 'bg-zinc-900/90 hover:bg-zinc-800 text-zinc-300 border border-white/10'
@@ -10432,7 +10653,7 @@ export default function App() {
                     onClick={() => setAdminSubTab('instagram')}
                     className={`px-3 py-2 rounded-xl text-[11px] md:text-xs font-bold uppercase transition-all flex items-center gap-2 cursor-pointer ${
                       adminSubTab === 'instagram'
-                        ? 'bg-[#FF5500] text-white shadow-md'
+                        ? 'bg-brand text-white shadow-md'
                         : currentTheme === 'light'
                           ? 'bg-white hover:bg-slate-50 text-slate-700 border border-slate-200/90 shadow-xs'
                           : 'bg-zinc-900/90 hover:bg-zinc-800 text-zinc-300 border border-white/10'
@@ -10446,21 +10667,21 @@ export default function App() {
                     onClick={() => setAdminSubTab('branding')}
                     className={`px-3 py-2 rounded-xl text-[11px] md:text-xs font-bold uppercase transition-all flex items-center gap-2 cursor-pointer ${
                       adminSubTab === 'branding'
-                        ? 'bg-[#FF5500] text-white shadow-md'
+                        ? 'bg-brand text-white shadow-md'
                         : currentTheme === 'light'
                           ? 'bg-white hover:bg-slate-50 text-slate-700 border border-slate-200/90 shadow-xs'
                           : 'bg-zinc-900/90 hover:bg-zinc-800 text-zinc-300 border border-white/10'
                     }`}
                   >
-                    <Globe size={14} />
-                    <span>Logo &amp; Favicon</span>
+                    <Palette size={14} />
+                    <span>Logos &amp; Theme</span>
                   </button>
 
                   <button
                     onClick={() => setAdminSubTab('vault')}
                     className={`px-3 py-2 rounded-xl text-[11px] md:text-xs font-bold uppercase transition-all flex items-center gap-2 cursor-pointer ${
                       adminSubTab === 'vault'
-                        ? 'bg-[#FF5500] text-white shadow-md'
+                        ? 'bg-brand text-white shadow-md'
                         : currentTheme === 'light'
                           ? 'bg-white hover:bg-slate-50 text-slate-700 border border-slate-200/90 shadow-xs'
                           : 'bg-zinc-900/90 hover:bg-zinc-800 text-zinc-300 border border-white/10'
@@ -10474,7 +10695,7 @@ export default function App() {
                     onClick={() => setAdminSubTab('deals')}
                     className={`px-3 py-2 rounded-xl text-[11px] md:text-xs font-bold uppercase transition-all flex items-center gap-2 cursor-pointer ${
                       adminSubTab === 'deals'
-                        ? 'bg-[#FF5500] text-white shadow-md'
+                        ? 'bg-brand text-white shadow-md'
                         : currentTheme === 'light'
                           ? 'bg-white hover:bg-slate-50 text-slate-700 border border-slate-200/90 shadow-xs'
                           : 'bg-zinc-900/90 hover:bg-zinc-800 text-zinc-300 border border-white/10'
@@ -10579,7 +10800,7 @@ export default function App() {
                       <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
                         <div>
                           <h2 className={`text-lg font-black flex items-center gap-2 ${currentTheme === 'light' ? 'text-slate-900' : 'text-white'}`}>
-                            <ImageIcon size={20} className="text-[#FF5500]" />
+                            <ImageIcon size={20} className="text-brand" />
                             <span>Global Media Hub</span>
                           </h2>
                           <p className={`text-xs ${currentTheme === 'light' ? 'text-slate-600' : 'text-slate-400'}`}>
@@ -10798,7 +11019,7 @@ export default function App() {
                                           : 'bg-black/20 border-white/10 text-slate-400 hover:bg-zinc-900/60'
                                       }`}
                                     >
-                                      <Upload size={12} className="inline-block mr-1 text-[#FF5500]" />
+                                      <Upload size={12} className="inline-block mr-1 text-brand" />
                                       <span>Upload &amp; Replace Image</span>
                                     </div>
                                   </div>
@@ -10848,161 +11069,497 @@ export default function App() {
                   </div>
                 )}
 
-                {/* LOGO & FAVICON BRANDING SUITE */}
+                {/* DUAL-BRAND LOGO, THEME & FAVICON IDENTITY SUITE */}
                 {adminSubTab === 'branding' && (
                   <div className="space-y-6 text-left animate-in fade-in duration-200">
-                    <div className={`p-6 rounded-3xl border ${s.card} space-y-4`}>
+                    <div className={`p-5 sm:p-6 rounded-3xl border ${s.card} space-y-6`}>
+                      {/* Desk Header */}
                       <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
-                        <div>
+                        <div className="space-y-1">
                           <h2 className={`text-lg font-black flex items-center gap-2 ${currentTheme === 'light' ? 'text-slate-900' : 'text-white'}`}>
-                            <Globe size={20} className="text-[#FF5500]" />
-                            <span>Logo &amp; Favicon Identity Desk</span>
+                            <Palette size={20} className={currentTheme === 'mono' ? 'text-zinc-300' : 'text-brand'} />
+                            <span>Brand Logos, Theme &amp; Identity Desk</span>
                           </h2>
-                          <p className={`text-xs ${currentTheme === 'light' ? 'text-slate-650' : 'text-slate-400'}`}>
-                            Configure and live-sync custom logos and web browser favicons instantly across all visitor sessions.
+                          <p className={`text-xs ${currentTheme === 'light' ? 'text-slate-600' : 'text-slate-400'}`}>
+                            Upload or replace both <strong className={currentTheme === 'light' ? 'text-slate-900' : 'text-white'}>Pixel Frame</strong> and <strong className={currentTheme === 'light' ? 'text-slate-900' : 'text-white'}>TechVanta</strong> logos separately, update the browser favicon, and customize the dynamic theme &amp; brand colour across the entire website.
                           </p>
                         </div>
-                        <div className="text-xs bg-orange-500/10 text-[#FF5500] font-mono font-bold px-3 py-1 rounded-full border border-orange-500/20 w-fit">
-                          ● Branding Engine Active
+                        <span className={`text-xs font-mono font-bold px-3 py-1 rounded-full border w-fit shrink-0 ${s.badge}`}>
+                          ● Live Sync Ready
+                        </span>
+                      </div>
+
+                      {/* LIVE COMBINED HEADER PREVIEW */}
+                      <div className={`p-4 rounded-2xl border space-y-3 ${currentTheme === 'light' ? 'bg-slate-50 border-slate-200' : 'bg-black/30 border-white/10'}`}>
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <span className={`text-[10px] font-black uppercase tracking-widest ${currentTheme === 'light' ? 'text-slate-600' : 'text-slate-400'}`}>
+                            Live Header Lockup Preview (Draft)
+                          </span>
+                          <span className="text-[10px] font-mono text-zinc-500">
+                            Theme: {currentTheme === 'normal' ? 'Cyber Dark' : currentTheme === 'mono' ? 'Noir Mono' : 'Alabaster Light'} • Accent: {isValidHexColor(draftBrandAccentColor) ? draftBrandAccentColor.toUpperCase() : DEFAULT_BRAND_ACCENT}
+                          </span>
+                        </div>
+                        <div className={`px-4 py-3.5 rounded-xl border flex items-center justify-between gap-3 overflow-x-auto ${
+                          currentTheme === 'light'
+                            ? 'bg-white border-slate-200'
+                            : currentTheme === 'mono'
+                              ? 'bg-zinc-950 border-zinc-800'
+                              : 'bg-[#161619] border-white/10'
+                        }`}>
+                          <div className="flex items-center gap-2.5 sm:gap-3 shrink-0">
+                            <TechVantaLogo
+                              src={draftTechVantaLogoUrl}
+                              colorMode={draftTechVantaLogoColorMode}
+                              className={`h-[26px] ${currentTheme === 'mono' ? 'text-zinc-300' : 'text-brand'}`}
+                            />
+                            <div className="text-center">
+                              <div className={`font-bold text-xs uppercase tracking-[0.08em] leading-none ${currentTheme === 'light' ? 'text-slate-900' : 'text-white'}`}>
+                                {logoText}
+                              </div>
+                              <div className={`text-[8.5px] uppercase tracking-[0.14em] font-bold mt-1 leading-none ${currentTheme === 'mono' ? 'text-zinc-400' : 'text-brand'}`}>
+                                {logoSubtext}
+                              </div>
+                            </div>
+                            {draftLogoUrl ? (
+                              <img
+                                src={draftLogoUrl}
+                                alt="Pixel Frame Preview"
+                                className="w-7 h-7 object-contain rounded-md shrink-0"
+                                referrerPolicy="no-referrer"
+                              />
+                            ) : (
+                              <PFLogo className={`!w-7 !h-7 ${currentTheme === 'mono' ? 'text-zinc-300' : 'text-brand'}`} />
+                            )}
+                          </div>
+                          <div className="hidden sm:flex items-center gap-1.5 shrink-0">
+                            <span className={`px-2.5 py-1 rounded-full text-[9px] font-black uppercase text-white ${
+                              currentTheme === 'mono' ? 'bg-zinc-800 border border-white/10' : currentTheme === 'light' ? 'bg-slate-900' : 'bg-brand'
+                            }`}>TechVanta</span>
+                            <span className={`px-2.5 py-1 rounded-full text-[9px] font-black uppercase ${
+                              currentTheme === 'light' ? 'text-slate-600' : 'text-slate-400'
+                            }`}>Pixel Frame</span>
+                          </div>
                         </div>
                       </div>
 
-                      <div className="grid grid-cols-1 lg:grid-cols-2 gap-8 pt-4">
-                        
-                        {/* WEBSITE LOGO SECTOR */}
-                        <div className={`p-5 rounded-2xl border ${currentTheme === 'light' ? 'bg-slate-50/50 border-slate-200' : 'bg-white/5 border-white/5'} space-y-4`}>
-                          <div className="flex items-center justify-between">
-                            <h3 className={`text-sm font-black uppercase tracking-wider ${currentTheme === 'light' ? 'text-slate-900' : 'text-white'}`}>
-                              1. Website Brand Logo
+                      {/* DYNAMIC THEME & BRAND COLOUR CUSTOMIZER */}
+                      <div className={`p-5 rounded-2xl border space-y-5 ${currentTheme === 'light' ? 'bg-slate-50/60 border-slate-200' : 'bg-white/5 border-white/5'}`}>
+                        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                          <div>
+                            <h3 className={`text-sm font-black uppercase tracking-wider flex items-center gap-2 ${currentTheme === 'light' ? 'text-slate-900' : 'text-white'}`}>
+                              <Sparkles size={14} className={currentTheme === 'mono' ? 'text-zinc-300' : 'text-brand'} />
+                              <span>Dynamic Theme &amp; Accent Colour (TechVanta &amp; Pixel Frame)</span>
                             </h3>
-                            <span className="text-[10px] bg-[#FF5500]/10 text-[#FF5500] font-bold px-2 py-0.5 rounded">
-                              Header &amp; Footer
-                            </span>
+                            <p className={`text-[11px] mt-0.5 ${currentTheme === 'light' ? 'text-slate-600' : 'text-slate-400'}`}>
+                              Changes automatically adapt both logos (when TechVanta is in Theme-Adaptive mode), header navigation, badges, buttons, and section accents.
+                            </p>
                           </div>
-                          
-                          {/* Upload Area */}
-                          <div className="space-y-3">
-                            <label className={`block text-xs font-bold ${currentTheme === 'light' ? 'text-slate-750' : 'text-slate-300'}`}>
-                              Upload Logo File
-                            </label>
-                            
+                          {draftBrandAccentColor.toUpperCase() !== DEFAULT_BRAND_ACCENT && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setDraftBrandAccentColor(DEFAULT_BRAND_ACCENT);
+                                triggerToast('Accent colour reset to Original Red (#E90005).', 'info');
+                              }}
+                              className={`text-[10px] font-bold uppercase tracking-wider flex items-center gap-1 cursor-pointer shrink-0 ${
+                                currentTheme === 'mono' ? 'text-zinc-300 hover:text-white' : 'text-brand hover:underline'
+                              }`}
+                            >
+                              <RotateCcw size={11} />
+                              <span>Reset Default Colour</span>
+                            </button>
+                          )}
+                        </div>
+
+                        <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+                          {/* Theme Mode Selector */}
+                          <div className="lg:col-span-5 space-y-2">
+                            <span className={`block text-xs font-bold ${currentTheme === 'light' ? 'text-slate-700' : 'text-slate-300'}`}>
+                              Website Display Theme
+                            </span>
+                            <div className="grid grid-cols-3 gap-2">
+                              {[
+                                { id: 'normal', label: 'Cyber Dark', icon: Sparkles },
+                                { id: 'mono', label: 'Noir Mono', icon: Hash },
+                                { id: 'light', label: 'Light Mode', icon: SunIcon },
+                              ].map((mode) => {
+                                const ModeIcon = mode.icon;
+                                const active = currentTheme === mode.id;
+                                return (
+                                  <button
+                                    key={mode.id}
+                                    type="button"
+                                    onClick={() => setCurrentTheme(mode.id as 'normal' | 'mono' | 'light')}
+                                    className={`px-2.5 py-2.5 rounded-xl border text-[11px] font-bold flex flex-col items-center justify-center gap-1 transition-all cursor-pointer ${
+                                      active
+                                        ? mode.id === 'mono'
+                                          ? 'bg-zinc-100 text-black border-white shadow-sm'
+                                          : mode.id === 'light'
+                                            ? 'bg-slate-900 text-white border-slate-900 shadow-sm'
+                                            : 'bg-brand text-white border-brand shadow-sm'
+                                        : currentTheme === 'light'
+                                          ? 'bg-white text-slate-700 border-slate-200 hover:border-slate-400'
+                                          : 'bg-black/25 text-slate-300 border-white/10 hover:bg-white/5'
+                                    }`}
+                                  >
+                                    <ModeIcon size={13} />
+                                    <span className="whitespace-nowrap">{mode.label}</span>
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          </div>
+
+                          {/* Brand Accent Colour Presets & Picker */}
+                          <div className="lg:col-span-7 space-y-2">
+                            <span className={`block text-xs font-bold ${currentTheme === 'light' ? 'text-slate-700' : 'text-slate-300'}`}>
+                              Shared Brand Accent Colour
+                            </span>
+                            <div className="flex flex-wrap items-center gap-2">
+                              {BRAND_ACCENT_PRESETS.map((preset) => {
+                                const isSelected = draftBrandAccentColor.toUpperCase() === preset.hex.toUpperCase();
+                                return (
+                                  <button
+                                    key={preset.hex}
+                                    type="button"
+                                    onClick={() => setDraftBrandAccentColor(preset.hex)}
+                                    title={`${preset.name} (${preset.hex})`}
+                                    className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-[10px] font-bold transition-all cursor-pointer ${
+                                      isSelected
+                                        ? currentTheme === 'light'
+                                          ? 'bg-slate-900 text-white border-slate-900 shadow-sm'
+                                          : 'bg-white/15 text-white border-white/40 shadow-sm'
+                                        : currentTheme === 'light'
+                                          ? 'bg-white text-slate-700 border-slate-200 hover:border-slate-400'
+                                          : 'bg-black/25 text-slate-300 border-white/10 hover:border-white/25'
+                                    }`}
+                                  >
+                                    <span
+                                      className={`w-3.5 h-3.5 rounded-full border border-white/30 shrink-0 ${preset.dotClass}`}
+                                    />
+                                    <span className="whitespace-nowrap">{preset.name}</span>
+                                  </button>
+                                );
+                              })}
+                            </div>
+
+                            <div className="flex flex-wrap items-center gap-2.5 pt-1.5">
+                              <label
+                                htmlFor="brand_accent_color_picker"
+                                className={`flex items-center gap-2 px-3 py-1.5 rounded-xl border text-xs font-bold cursor-pointer ${
+                                  currentTheme === 'light'
+                                    ? 'bg-white border-slate-300 text-slate-700'
+                                    : 'bg-black/30 border-white/10 text-slate-200'
+                                }`}
+                              >
+                                <input
+                                  id="brand_accent_color_picker"
+                                  type="color"
+                                  value={isValidHexColor(draftBrandAccentColor) ? draftBrandAccentColor : DEFAULT_BRAND_ACCENT}
+                                  onChange={(e) => setDraftBrandAccentColor(e.target.value.toUpperCase())}
+                                  className="w-6 h-6 rounded border-0 bg-transparent cursor-pointer p-0"
+                                />
+                                <span>Custom Colour</span>
+                              </label>
+                              <input
+                                type="text"
+                                value={draftBrandAccentColor}
+                                onChange={(e) => setDraftBrandAccentColor(e.target.value)}
+                                placeholder="#E90005"
+                                maxLength={7}
+                                aria-label="Custom Brand Accent Hex Colour"
+                                className={`w-28 px-3 py-2 rounded-xl border text-xs font-mono font-bold uppercase outline-none ${s.input}`}
+                              />
+                              <span className="text-[10px] text-zinc-500">
+                                Applies to both Pixel Frame &amp; TechVanta when you click Save.
+                              </span>
+                            </div>
+                          </div>
+                        </div>
+                      </div>
+
+                      {/* SEPARATE LOGO & FAVICON CARDS */}
+                      <div className="grid grid-cols-1 lg:grid-cols-2 xl:grid-cols-3 gap-6">
+                        
+                        {/* 1. PIXEL FRAME LOGO */}
+                        <div className={`p-5 rounded-2xl border ${currentTheme === 'light' ? 'bg-slate-50/50 border-slate-200' : 'bg-white/5 border-white/5'} flex flex-col justify-between gap-4`}>
+                          <div className="space-y-4">
+                            <div className="flex items-start justify-between gap-2">
+                              <div>
+                                <h3 className={`text-sm font-black uppercase tracking-wider ${currentTheme === 'light' ? 'text-slate-900' : 'text-white'}`}>
+                                  1. Pixel Frame Logo
+                                </h3>
+                                <p className="text-[10px] text-zinc-500 mt-0.5">
+                                  Photography &amp; Cinematography Brand
+                                </p>
+                              </div>
+                              <span className={`text-[9px] font-bold px-2 py-0.5 rounded border shrink-0 ${s.badge}`}>
+                                PF Brand
+                              </span>
+                            </div>
+
                             <input
                               type="file"
-                              id="logo_file_input"
+                              id="pixelframe_logo_file_input"
                               accept=".png,.jpg,.jpeg,.svg,.webp,.gif"
                               onChange={handleLogoFileChange}
                               className="hidden"
                             />
-                            
+
                             <div
-                              onClick={() => document.getElementById('logo_file_input')?.click()}
+                              onClick={() => document.getElementById('pixelframe_logo_file_input')?.click()}
                               className={`border-2 border-dashed rounded-xl p-4 flex flex-col items-center justify-center gap-2 cursor-pointer transition-all ${
                                 currentTheme === 'light'
-                                  ? 'border-slate-300 hover:border-[#FF5500] hover:bg-slate-100/50 bg-white'
-                                  : 'border-white/10 hover:border-[#FF5500] hover:bg-white/5 bg-black/20'
+                                  ? 'border-slate-300 hover:border-brand hover:bg-slate-100/50 bg-white'
+                                  : 'border-white/10 hover:border-brand hover:bg-white/5 bg-black/20'
                               }`}
                             >
-                              <Upload size={20} className="text-[#FF5500]" />
+                              <Upload size={19} className={currentTheme === 'mono' ? 'text-zinc-300' : 'text-brand'} />
                               <div className="text-center">
                                 <p className={`text-[11px] font-bold ${currentTheme === 'light' ? 'text-slate-800' : 'text-slate-200'}`}>
-                                  Click to browse your device
+                                  {draftLogoUrl ? 'Click to replace Pixel Frame logo' : 'Upload Pixel Frame logo'}
                                 </p>
-                                <p className="text-[9px] text-zinc-500 mt-1">
-                                  PNG, JPG, JPEG, SVG, WebP, GIF • Max 400KB
+                                <p className="text-[9px] text-zinc-500 mt-0.5">
+                                  PNG, JPG, SVG, WebP, GIF • Max 4MB
                                 </p>
                               </div>
                             </div>
-                          </div>
 
-                          {/* Image URL option */}
-                          <div className="space-y-2 pt-1">
-                            <label className={`block text-xs font-bold ${currentTheme === 'light' ? 'text-slate-700' : 'text-slate-300'}`}>
-                              Or enter direct Logo URL
-                            </label>
-                            <LagFreeInput
-                              type="url"
-                              value={draftLogoUrl}
-                              onChange={(e) => {
-                                setDraftLogoUrl(e.target.value);
-                              }}
-                              placeholder="https://example.com/logo.png"
-                              className={`w-full px-3 py-2.5 rounded-xl text-xs outline-none transition-all ${s.input}`}
-                            />
-                          </div>
-
-                          {/* Live Preview and Clear */}
-                          <div className="space-y-3 pt-2 border-t border-dashed border-slate-200/50 dark:border-white/5">
-                            <div className="flex items-center justify-between">
-                              <span className={`text-xs font-bold ${currentTheme === 'light' ? 'text-slate-700' : 'text-slate-300'}`}>
-                                Live Preview
-                              </span>
+                            <div className="flex flex-wrap gap-2">
+                              <button
+                                type="button"
+                                onClick={() => document.getElementById('pixelframe_logo_file_input')?.click()}
+                                className={`flex-1 px-3 py-2 rounded-xl text-[10px] font-black uppercase tracking-wider flex items-center justify-center gap-1.5 cursor-pointer transition-all ${
+                                  currentTheme === 'mono'
+                                    ? 'bg-zinc-100 hover:bg-zinc-300 text-black'
+                                    : 'bg-brand hover:bg-brand-hover text-white'
+                                }`}
+                              >
+                                <Upload size={12} />
+                                <span>{draftLogoUrl ? 'Replace Logo' : 'Upload Logo'}</span>
+                              </button>
                               {draftLogoUrl && (
                                 <button
                                   type="button"
                                   onClick={() => {
                                     setDraftLogoUrl('');
-                                    triggerToast('Draft logo cleared (reverted to default SVG). Click Save to publish.', 'info');
+                                    triggerToast('Pixel Frame logo reset to default SVG. Click Save to publish.', 'info');
                                   }}
-                                  className="text-rose-500 hover:text-rose-600 text-[10px] font-bold flex items-center gap-1 cursor-pointer uppercase tracking-wider"
+                                  className="px-3 py-2 rounded-xl border border-rose-500/30 bg-rose-500/10 hover:bg-rose-500/20 text-rose-500 text-[10px] font-black uppercase tracking-wider flex items-center gap-1 cursor-pointer transition-all"
                                 >
-                                  Clear / Reset to Default
+                                  <RotateCcw size={11} />
+                                  <span>Reset</span>
                                 </button>
                               )}
                             </div>
 
-                            {/* Mock Header Brand Preview */}
-                            <div className={`border rounded-xl overflow-hidden shadow-sm ${currentTheme === 'light' ? 'border-slate-200 bg-white' : 'border-white/10 bg-black/40'}`}>
-                              <div className={`p-4 border-b flex items-center justify-between ${currentTheme === 'light' ? 'border-slate-100 bg-slate-50' : 'border-white/5 bg-zinc-900/30'}`}>
-                                <div className="flex items-center gap-2">
-                                  {draftLogoUrl ? (
-                                    <img
-                                      src={draftLogoUrl}
-                                      alt="Logo"
-                                      className="w-8 h-8 object-contain rounded-md animate-fade-in"
-                                      onError={() => {
-                                        triggerToast('Provided Logo URL appears broken or unaccessible.', 'error');
-                                      }}
-                                      referrerPolicy="no-referrer"
-                                    />
-                                  ) : (
-                                    <PFLogo className="w-8 h-8 text-[#FF5500]" />
-                                  )}
-                                  <div className="text-left">
-                                    <div className={`text-[10px] font-black uppercase leading-none ${currentTheme === 'light' ? 'text-slate-900' : 'text-white'}`}>{logoText}</div>
-                                    <div className="text-[7px] uppercase tracking-widest text-[#FF5500] mt-0.5 font-bold">{logoSubtext}</div>
-                                  </div>
-                                </div>
-                                <div className="flex gap-1.5">
-                                  <div className="w-8 h-2 bg-slate-300/60 dark:bg-zinc-700/60 rounded-full" />
-                                  <div className="w-8 h-2 bg-slate-300/60 dark:bg-zinc-700/60 rounded-full" />
-                                </div>
-                              </div>
-                              <div className={`p-3 text-[10px] font-mono flex items-center justify-between ${currentTheme === 'light' ? 'text-slate-500' : 'text-zinc-500'}`}>
-                                <span>Logo Render Preview</span>
-                                <span className="text-[9px] text-emerald-500 font-bold bg-emerald-500/10 px-1.5 py-0.5 rounded border border-emerald-500/10">
-                                  {draftLogoUrl ? 'Custom Image' : 'Default Dynamic SVG'}
-                                </span>
-                              </div>
+                            <div className="space-y-1.5">
+                              <label className={`block text-[11px] font-bold ${currentTheme === 'light' ? 'text-slate-700' : 'text-slate-300'}`}>
+                                Or Pixel Frame Logo URL
+                              </label>
+                              <LagFreeInput
+                                type="url"
+                                value={draftLogoUrl}
+                                onChange={(e) => setDraftLogoUrl(e.target.value)}
+                                placeholder="https://example.com/pixelframe-logo.png"
+                                className={`w-full px-3 py-2 rounded-xl text-xs outline-none transition-all ${s.input}`}
+                              />
+                            </div>
+                          </div>
+
+                          {/* Preview */}
+                          <div className={`border rounded-xl overflow-hidden ${currentTheme === 'light' ? 'border-slate-200 bg-white' : 'border-white/10 bg-black/40'}`}>
+                            <div className="p-4 flex items-center justify-center min-h-[76px]">
+                              {draftLogoUrl ? (
+                                <img
+                                  src={draftLogoUrl}
+                                  alt="Pixel Frame Logo Preview"
+                                  className="h-11 w-auto max-w-[160px] object-contain rounded-md"
+                                  onError={() => triggerToast('Pixel Frame Logo URL appears broken or inaccessible.', 'error')}
+                                  referrerPolicy="no-referrer"
+                                />
+                              ) : (
+                                <PFLogo className={`!w-10 !h-10 ${currentTheme === 'mono' ? 'text-zinc-300' : 'text-brand'}`} />
+                              )}
+                            </div>
+                            <div className={`px-3 py-2 border-t text-[9.5px] font-mono flex items-center justify-between ${
+                              currentTheme === 'light' ? 'border-slate-100 text-slate-500 bg-slate-50' : 'border-white/5 text-zinc-400 bg-zinc-900/40'
+                            }`}>
+                              <span>Header · Drawer · Footer</span>
+                              <span className="text-emerald-500 font-bold">
+                                {draftLogoUrl ? 'Custom Upload' : 'Theme SVG'}
+                              </span>
                             </div>
                           </div>
                         </div>
 
-                        {/* WEBSITE FAVICON SECTOR */}
-                        <div className={`p-5 rounded-2xl border ${currentTheme === 'light' ? 'bg-slate-50/50 border-slate-200' : 'bg-white/5 border-white/5'} space-y-4`}>
-                          <div className="flex items-center justify-between">
-                            <h3 className={`text-sm font-black uppercase tracking-wider ${currentTheme === 'light' ? 'text-slate-900' : 'text-white'}`}>
-                              2. Website Favicon
-                            </h3>
-                            <span className="text-[10px] bg-[#FF5500]/10 text-[#FF5500] font-bold px-2 py-0.5 rounded">
-                              Browser Tab Icon
-                            </span>
+                        {/* 2. TECHVANTA LOGO */}
+                        <div className={`p-5 rounded-2xl border ${currentTheme === 'light' ? 'bg-slate-50/50 border-slate-200' : 'bg-white/5 border-white/5'} flex flex-col justify-between gap-4`}>
+                          <div className="space-y-4">
+                            <div className="flex items-start justify-between gap-2">
+                              <div>
+                                <h3 className={`text-sm font-black uppercase tracking-wider ${currentTheme === 'light' ? 'text-slate-900' : 'text-white'}`}>
+                                  2. TechVanta Logo
+                                </h3>
+                                <p className="text-[10px] text-zinc-500 mt-0.5">
+                                  Doorstep IT Support &amp; Engineering Brand
+                                </p>
+                              </div>
+                              <span className={`text-[9px] font-bold px-2 py-0.5 rounded border shrink-0 ${s.badge}`}>
+                                TV Brand
+                              </span>
+                            </div>
+
+                            <input
+                              type="file"
+                              id="techvanta_logo_file_input"
+                              accept=".png,.jpg,.jpeg,.svg,.webp,.gif"
+                              onChange={handleTechVantaLogoFileChange}
+                              className="hidden"
+                            />
+
+                            <div
+                              onClick={() => document.getElementById('techvanta_logo_file_input')?.click()}
+                              className={`border-2 border-dashed rounded-xl p-4 flex flex-col items-center justify-center gap-2 cursor-pointer transition-all ${
+                                currentTheme === 'light'
+                                  ? 'border-slate-300 hover:border-brand hover:bg-slate-100/50 bg-white'
+                                  : 'border-white/10 hover:border-brand hover:bg-white/5 bg-black/20'
+                              }`}
+                            >
+                              <Upload size={19} className={currentTheme === 'mono' ? 'text-zinc-300' : 'text-brand'} />
+                              <div className="text-center">
+                                <p className={`text-[11px] font-bold ${currentTheme === 'light' ? 'text-slate-800' : 'text-slate-200'}`}>
+                                  {draftTechVantaLogoUrl ? 'Click to replace TechVanta logo' : 'Upload TechVanta logo'}
+                                </p>
+                                <p className="text-[9px] text-zinc-500 mt-0.5">
+                                  PNG, JPG, SVG, WebP, GIF • Max 4MB
+                                </p>
+                              </div>
+                            </div>
+
+                            <div className="flex flex-wrap gap-2">
+                              <button
+                                type="button"
+                                onClick={() => document.getElementById('techvanta_logo_file_input')?.click()}
+                                className={`flex-1 px-3 py-2 rounded-xl text-[10px] font-black uppercase tracking-wider flex items-center justify-center gap-1.5 cursor-pointer transition-all ${
+                                  currentTheme === 'mono'
+                                    ? 'bg-zinc-100 hover:bg-zinc-300 text-black'
+                                    : 'bg-brand hover:bg-brand-hover text-white'
+                                }`}
+                              >
+                                <Upload size={12} />
+                                <span>{draftTechVantaLogoUrl ? 'Replace Logo' : 'Upload Logo'}</span>
+                              </button>
+                              {draftTechVantaLogoUrl && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setDraftTechVantaLogoUrl('');
+                                    setDraftTechVantaLogoColorMode('theme');
+                                    triggerToast('TechVanta logo reset to default chevron. Click Save to publish.', 'info');
+                                  }}
+                                  className="px-3 py-2 rounded-xl border border-rose-500/30 bg-rose-500/10 hover:bg-rose-500/20 text-rose-500 text-[10px] font-black uppercase tracking-wider flex items-center gap-1 cursor-pointer transition-all"
+                                >
+                                  <RotateCcw size={11} />
+                                  <span>Reset</span>
+                                </button>
+                              )}
+                            </div>
+
+                            {/* Color adaptation toggle */}
+                            <div className="space-y-1.5">
+                              <span className={`block text-[11px] font-bold ${currentTheme === 'light' ? 'text-slate-700' : 'text-slate-300'}`}>
+                                Logo Colour Mode
+                              </span>
+                              <div className={`grid grid-cols-2 gap-1.5 p-1 rounded-xl border ${
+                                currentTheme === 'light' ? 'bg-white border-slate-200' : 'bg-black/25 border-white/10'
+                              }`}>
+                                <button
+                                  type="button"
+                                  onClick={() => setDraftTechVantaLogoColorMode('theme')}
+                                  className={`py-1.5 px-2 rounded-lg text-[10px] font-bold transition-all cursor-pointer ${
+                                    draftTechVantaLogoColorMode === 'theme'
+                                      ? currentTheme === 'mono'
+                                        ? 'bg-zinc-100 text-black'
+                                        : 'bg-brand text-white'
+                                      : currentTheme === 'light'
+                                        ? 'text-slate-600 hover:bg-slate-100'
+                                        : 'text-slate-400 hover:text-white'
+                                  }`}
+                                >
+                                  Follow Theme
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setDraftTechVantaLogoColorMode('original')}
+                                  className={`py-1.5 px-2 rounded-lg text-[10px] font-bold transition-all cursor-pointer ${
+                                    draftTechVantaLogoColorMode === 'original'
+                                      ? currentTheme === 'mono'
+                                        ? 'bg-zinc-100 text-black'
+                                        : 'bg-brand text-white'
+                                      : currentTheme === 'light'
+                                        ? 'text-slate-600 hover:bg-slate-100'
+                                        : 'text-slate-400 hover:text-white'
+                                  }`}
+                                >
+                                  Original Colour
+                                </button>
+                              </div>
+                            </div>
+
+                            <div className="space-y-1.5">
+                              <label className={`block text-[11px] font-bold ${currentTheme === 'light' ? 'text-slate-700' : 'text-slate-300'}`}>
+                                Or TechVanta Logo URL
+                              </label>
+                              <LagFreeInput
+                                type="url"
+                                value={draftTechVantaLogoUrl}
+                                onChange={(e) => setDraftTechVantaLogoUrl(e.target.value)}
+                                placeholder="https://example.com/techvanta-logo.png"
+                                className={`w-full px-3 py-2 rounded-xl text-xs outline-none transition-all ${s.input}`}
+                              />
+                            </div>
                           </div>
 
-                          {/* Upload Area */}
-                          <div className="space-y-3">
-                            <label className={`block text-xs font-bold ${currentTheme === 'light' ? 'text-slate-750' : 'text-slate-300'}`}>
-                              Upload Favicon File
-                            </label>
+                          {/* Preview */}
+                          <div className={`border rounded-xl overflow-hidden ${currentTheme === 'light' ? 'border-slate-200 bg-white' : 'border-white/10 bg-black/40'}`}>
+                            <div className="p-4 flex items-center justify-center min-h-[76px]">
+                              <TechVantaLogo
+                                src={draftTechVantaLogoUrl}
+                                colorMode={draftTechVantaLogoColorMode}
+                                className={`h-[34px] ${currentTheme === 'mono' ? 'text-zinc-300' : 'text-brand'}`}
+                                onError={() => triggerToast('TechVanta Logo URL appears broken or inaccessible.', 'error')}
+                              />
+                            </div>
+                            <div className={`px-3 py-2 border-t text-[9.5px] font-mono flex items-center justify-between ${
+                              currentTheme === 'light' ? 'border-slate-100 text-slate-500 bg-slate-50' : 'border-white/5 text-zinc-400 bg-zinc-900/40'
+                            }`}>
+                              <span>Header · Cards · Footer</span>
+                              <span className="text-emerald-500 font-bold">
+                                {draftTechVantaLogoUrl
+                                  ? draftTechVantaLogoColorMode === 'theme' ? 'Custom (Tinted)' : 'Custom Upload'
+                                  : draftTechVantaLogoColorMode === 'theme' ? 'Theme-Adaptive' : 'Original Red'}
+                              </span>
+                            </div>
+                          </div>
+                        </div>
+
+                        {/* 3. WEBSITE FAVICON */}
+                        <div className={`p-5 rounded-2xl border ${currentTheme === 'light' ? 'bg-slate-50/50 border-slate-200' : 'bg-white/5 border-white/5'} flex flex-col justify-between gap-4`}>
+                          <div className="space-y-4">
+                            <div className="flex items-start justify-between gap-2">
+                              <div>
+                                <h3 className={`text-sm font-black uppercase tracking-wider ${currentTheme === 'light' ? 'text-slate-900' : 'text-white'}`}>
+                                  3. Website Favicon
+                                </h3>
+                                <p className="text-[10px] text-zinc-500 mt-0.5">
+                                  Browser Tab &amp; Bookmark Icon
+                                </p>
+                              </div>
+                              <span className={`text-[9px] font-bold px-2 py-0.5 rounded border shrink-0 ${s.badge}`}>
+                                Tab Icon
+                              </span>
+                            </div>
 
                             <input
                               type="file"
@@ -11016,91 +11573,95 @@ export default function App() {
                               onClick={() => document.getElementById('favicon_file_input')?.click()}
                               className={`border-2 border-dashed rounded-xl p-4 flex flex-col items-center justify-center gap-2 cursor-pointer transition-all ${
                                 currentTheme === 'light'
-                                  ? 'border-slate-300 hover:border-[#FF5500] hover:bg-slate-100/50 bg-white'
-                                  : 'border-white/10 hover:border-[#FF5500] hover:bg-white/5 bg-black/20'
+                                  ? 'border-slate-300 hover:border-brand hover:bg-slate-100/50 bg-white'
+                                  : 'border-white/10 hover:border-brand hover:bg-white/5 bg-black/20'
                               }`}
                             >
-                              <Upload size={20} className="text-[#FF5500]" />
+                              <Upload size={19} className={currentTheme === 'mono' ? 'text-zinc-300' : 'text-brand'} />
                               <div className="text-center">
                                 <p className={`text-[11px] font-bold ${currentTheme === 'light' ? 'text-slate-800' : 'text-slate-200'}`}>
-                                  Click to browse your device
+                                  {draftFaviconUrl ? 'Click to replace favicon' : 'Upload favicon file'}
                                 </p>
-                                <p className="text-[9px] text-zinc-500 mt-1">
+                                <p className="text-[9px] text-zinc-500 mt-0.5">
                                   ICO, PNG, SVG, WebP, JPG • Max 150KB
                                 </p>
                               </div>
                             </div>
-                          </div>
 
-                          {/* Image URL option */}
-                          <div className="space-y-2 pt-1">
-                            <label className={`block text-xs font-bold ${currentTheme === 'light' ? 'text-slate-700' : 'text-slate-300'}`}>
-                              Or enter direct Favicon URL
-                            </label>
-                            <LagFreeInput
-                              type="url"
-                              value={draftFaviconUrl}
-                              onChange={(e) => {
-                                setDraftFaviconUrl(e.target.value);
-                              }}
-                              placeholder="https://example.com/favicon.ico"
-                              className={`w-full px-3 py-2.5 rounded-xl text-xs outline-none transition-all ${s.input}`}
-                            />
-                          </div>
-
-                          {/* Live Preview and Clear */}
-                          <div className="space-y-3 pt-2 border-t border-dashed border-slate-200/50 dark:border-white/5">
-                            <div className="flex items-center justify-between">
-                              <span className={`text-xs font-bold ${currentTheme === 'light' ? 'text-slate-700' : 'text-slate-300'}`}>
-                                Live Preview
-                              </span>
+                            <div className="flex flex-wrap gap-2">
+                              <button
+                                type="button"
+                                onClick={() => document.getElementById('favicon_file_input')?.click()}
+                                className={`flex-1 px-3 py-2 rounded-xl text-[10px] font-black uppercase tracking-wider flex items-center justify-center gap-1.5 cursor-pointer transition-all ${
+                                  currentTheme === 'mono'
+                                    ? 'bg-zinc-100 hover:bg-zinc-300 text-black'
+                                    : 'bg-brand hover:bg-brand-hover text-white'
+                                }`}
+                              >
+                                <Upload size={12} />
+                                <span>{draftFaviconUrl ? 'Replace Icon' : 'Upload Icon'}</span>
+                              </button>
                               {draftFaviconUrl && (
                                 <button
                                   type="button"
                                   onClick={() => {
                                     setDraftFaviconUrl('');
-                                    triggerToast('Draft favicon cleared (reverted to default SVG). Click Save to publish.', 'info');
+                                    triggerToast('Draft favicon cleared. Click Save to publish.', 'info');
                                   }}
-                                  className="text-rose-500 hover:text-rose-600 text-[10px] font-bold flex items-center gap-1 cursor-pointer uppercase tracking-wider"
+                                  className="px-3 py-2 rounded-xl border border-rose-500/30 bg-rose-500/10 hover:bg-rose-500/20 text-rose-500 text-[10px] font-black uppercase tracking-wider flex items-center gap-1 cursor-pointer transition-all"
                                 >
-                                  Clear / Reset to Default
+                                  <RotateCcw size={11} />
+                                  <span>Reset</span>
                                 </button>
                               )}
                             </div>
 
-                            {/* Mock Browser Tab Preview */}
-                            <div className={`border rounded-xl overflow-hidden shadow-sm ${currentTheme === 'light' ? 'border-slate-200 bg-white' : 'border-white/10 bg-black/40'}`}>
-                              <div className={`p-1.5 flex items-center gap-1.5 border-b ${currentTheme === 'light' ? 'border-slate-100 bg-slate-50' : 'border-white/5 bg-zinc-900/30'}`}>
-                                <div className="flex gap-1">
-                                  <div className="w-1.5 h-1.5 rounded-full bg-rose-400" />
-                                  <div className="w-1.5 h-1.5 rounded-full bg-amber-400" />
-                                  <div className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
-                                </div>
-                                <div className={`ml-2 rounded-t-md px-2 py-1 flex items-center gap-1.5 w-40 truncate ${currentTheme === 'light' ? 'bg-white border-t border-x border-slate-200' : 'bg-zinc-800 border-t border-x border-white/5'}`}>
-                                  {draftFaviconUrl ? (
-                                    <img
-                                      src={draftFaviconUrl}
-                                      alt="Favicon"
-                                      className="w-3.5 h-3.5 object-contain"
-                                      onError={() => {
-                                        triggerToast('Provided Favicon URL appears broken or unaccessible.', 'error');
-                                      }}
-                                      referrerPolicy="no-referrer"
-                                    />
-                                  ) : (
-                                    <PFLogo className="w-3.5 h-3.5 text-[#FF5500]" />
-                                  )}
-                                  <span className={`text-[9px] font-semibold truncate ${currentTheme === 'light' ? 'text-slate-700' : 'text-slate-300'}`}>
-                                    {logoText}
-                                  </span>
-                                </div>
+                            <div className="space-y-1.5">
+                              <label className={`block text-[11px] font-bold ${currentTheme === 'light' ? 'text-slate-700' : 'text-slate-300'}`}>
+                                Or direct Favicon URL
+                              </label>
+                              <LagFreeInput
+                                type="url"
+                                value={draftFaviconUrl}
+                                onChange={(e) => setDraftFaviconUrl(e.target.value)}
+                                placeholder="https://example.com/favicon.ico"
+                                className={`w-full px-3 py-2 rounded-xl text-xs outline-none transition-all ${s.input}`}
+                              />
+                            </div>
+                          </div>
+
+                          {/* Mock Browser Tab Preview */}
+                          <div className={`border rounded-xl overflow-hidden ${currentTheme === 'light' ? 'border-slate-200 bg-white' : 'border-white/10 bg-black/40'}`}>
+                            <div className={`p-2 flex items-center gap-1.5 border-b ${currentTheme === 'light' ? 'border-slate-100 bg-slate-50' : 'border-white/5 bg-zinc-900/30'}`}>
+                              <div className="flex gap-1">
+                                <div className="w-1.5 h-1.5 rounded-full bg-rose-400" />
+                                <div className="w-1.5 h-1.5 rounded-full bg-amber-400" />
+                                <div className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
                               </div>
-                              <div className={`p-3 text-[10px] font-mono flex items-center justify-between ${currentTheme === 'light' ? 'text-slate-500' : 'text-zinc-500'}`}>
-                                <span>Favicon Browser Preview</span>
-                                <span className="text-[9px] text-emerald-500 font-bold bg-emerald-500/10 px-1.5 py-0.5 rounded border border-emerald-500/10">
-                                  {draftFaviconUrl ? 'Custom Icon' : 'Default Dynamic SVG'}
+                              <div className={`ml-2 rounded-t-md px-2 py-1 flex items-center gap-1.5 w-40 truncate ${currentTheme === 'light' ? 'bg-white border-t border-x border-slate-200' : 'bg-zinc-800 border-t border-x border-white/5'}`}>
+                                {draftFaviconUrl ? (
+                                  <img
+                                    src={draftFaviconUrl}
+                                    alt="Favicon"
+                                    className="w-3.5 h-3.5 object-contain"
+                                    onError={() => triggerToast('Provided Favicon URL appears broken or inaccessible.', 'error')}
+                                    referrerPolicy="no-referrer"
+                                  />
+                                ) : (
+                                  <PFLogo className={`!w-3.5 !h-3.5 ${currentTheme === 'mono' ? 'text-zinc-300' : 'text-brand'}`} />
+                                )}
+                                <span className={`text-[9px] font-semibold truncate ${currentTheme === 'light' ? 'text-slate-700' : 'text-slate-300'}`}>
+                                  {logoText}
                                 </span>
                               </div>
+                            </div>
+                            <div className={`px-3 py-2 text-[9.5px] font-mono flex items-center justify-between ${
+                              currentTheme === 'light' ? 'text-slate-500 bg-slate-50' : 'text-zinc-400 bg-zinc-900/40'
+                            }`}>
+                              <span>Browser Tab Preview</span>
+                              <span className="text-emerald-500 font-bold">
+                                {draftFaviconUrl ? 'Custom Icon' : 'Default SVG'}
+                              </span>
                             </div>
                           </div>
                         </div>
@@ -11108,7 +11669,7 @@ export default function App() {
                       </div>
 
                       {/* SAVE/PUBLISH ACTIONS */}
-                      <div className={`mt-6 p-4 rounded-2xl border flex flex-col sm:flex-row sm:items-center justify-between gap-4 ${
+                      <div className={`mt-2 p-4 rounded-2xl border flex flex-col sm:flex-row sm:items-center justify-between gap-4 ${
                         currentTheme === 'light' ? 'bg-slate-50 border-slate-200' : 'bg-white/5 border-white/5'
                       }`}>
                         <div className="space-y-1">
@@ -11116,16 +11677,19 @@ export default function App() {
                             Confirm Brand Synchronization
                           </p>
                           <p className="text-[10px] text-zinc-500">
-                            Saving will replace current brand assets in Firestore and update all connected visitor devices instantly.
+                            Saves both Pixel Frame &amp; TechVanta logos, favicon, and brand accent colour live to Firestore across all devices.
                           </p>
                         </div>
-                        <div className="flex gap-3">
+                        <div className="flex flex-wrap gap-3">
                           <button
                             type="button"
                             onClick={() => {
                               setDraftLogoUrl(logoUrl);
+                              setDraftTechVantaLogoUrl(techvantaLogoUrl);
+                              setDraftTechVantaLogoColorMode(techvantaLogoColorMode);
+                              setDraftBrandAccentColor(brandAccentColor);
                               setDraftFaviconUrl(faviconUrl);
-                              triggerToast('Draft changes discarded. Branding reset to live configurations.', 'info');
+                              triggerToast('Draft changes discarded. Reverted to live branding settings.', 'info');
                             }}
                             className={`px-4 py-2 text-xs font-bold rounded-xl border transition-all cursor-pointer uppercase ${
                               currentTheme === 'light'
@@ -11139,7 +11703,11 @@ export default function App() {
                             type="button"
                             disabled={isSavingIdentity}
                             onClick={handleSaveBranding}
-                            className="px-5 py-2 text-xs font-black rounded-xl bg-[#FF5500] hover:bg-orange-600 text-white shadow-md hover:shadow-lg transition-all cursor-pointer uppercase disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-1.5"
+                            className={`px-5 py-2 text-xs font-black rounded-xl shadow-md hover:shadow-lg transition-all cursor-pointer uppercase disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-1.5 ${
+                              currentTheme === 'mono'
+                                ? 'bg-zinc-100 hover:bg-zinc-300 text-black'
+                                : 'bg-brand hover:bg-brand-hover text-white'
+                            }`}
                           >
                             {isSavingIdentity ? (
                               <>
@@ -11168,7 +11736,7 @@ export default function App() {
                   <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                     <div className="space-y-0.5 text-left">
                       <h3 className={`text-sm font-bold flex items-center gap-1.5 ${currentTheme === 'light' ? 'text-slate-900' : 'text-white'}`}>
-                        <TrendingUp size={16} className="text-[#FF5500]" />
+                        <TrendingUp size={16} className="text-brand" />
                         <span>Affiliate Link Performance</span>
                       </h3>
                       <div className="text-[10px] text-slate-450 dark:text-slate-400 font-mono">
@@ -11194,7 +11762,7 @@ export default function App() {
                           {analyticsMetric === 'total' && (
                             <motion.span
                               layoutId="activeAnalyticsMetricPill"
-                              className="absolute inset-0 bg-[#FF5500] rounded-md -z-10"
+                              className="absolute inset-0 bg-brand rounded-md -z-10"
                               transition={{ type: "spring", stiffness: 380, damping: 28 }}
                             />
                           )}
@@ -11338,7 +11906,7 @@ export default function App() {
                     }
 
                     const dailyAverage = Math.round((totalClicks / 30) * 10) / 10;
-                    const primaryColor = analyticsMetric === 'unique' ? '#8b5cf6' : '#FF5500';
+                    const primaryColor = analyticsMetric === 'unique' ? '#8b5cf6' : (isValidHexColor(brandAccentColor) ? brandAccentColor : DEFAULT_BRAND_ACCENT);
 
                     return (
                       <div className="space-y-3">
@@ -11405,7 +11973,7 @@ export default function App() {
                     {adminSubTab === 'gallery' ? (
                     <div className={`p-6 rounded-3xl border ${s.card} space-y-6`}>
                       <h3 className={`text-lg font-black flex items-center gap-2 ${currentTheme === 'light' ? 'text-slate-900' : 'text-white'}`}>
-                        <Upload size={18} className="text-[#FF5500]" />
+                        <Upload size={18} className="text-brand" />
                         <span>Instant Image Uploader (Local Cache DB)</span>
                       </h3>
                       
@@ -11470,11 +12038,11 @@ export default function App() {
                             onClick={() => fileInputRef.current?.click()}
                             className={`border-2 border-dashed rounded-2xl p-6 text-center cursor-pointer transition-colors ${
                               dragOver 
-                                ? 'border-[#FF5500] bg-[#FF5500]/5' 
+                                ? 'border-brand bg-brand/5' 
                                 : newImageBase64 
                                   ? 'border-green-500 bg-green-500/5' 
                                   : currentTheme === 'light'
-                                    ? 'border-slate-350 hover:border-[#FF5500]'
+                                    ? 'border-slate-350 hover:border-brand'
                                     : 'border-white/10 hover:border-white/20'
                             }`}
                           >
@@ -11496,7 +12064,7 @@ export default function App() {
                               </div>
                             ) : (
                               <div className="space-y-2">
-                                <span className="w-12 h-12 bg-orange-600/10 text-[#FF5500] rounded-full flex items-center justify-center mx-auto">
+                                <span className="w-12 h-12 bg-orange-600/10 text-brand rounded-full flex items-center justify-center mx-auto">
                                   <ImageIcon size={20} />
                                 </span>
                                 <p className={`text-xs ${currentTheme === 'light' ? 'text-slate-600' : 'text-slate-350'}`}><strong className={`${currentTheme === 'light' ? 'text-slate-900' : 'text-white'} hover:underline`}>Click to browse file</strong> or drag here</p>
@@ -11508,7 +12076,7 @@ export default function App() {
 
                         <button
                           type="submit"
-                          className="w-full py-3 bg-[#FF5500] hover:bg-[#FF4400] text-white font-extrabold text-xs uppercase tracking-wider rounded-xl transition-all"
+                          className="w-full py-3 bg-brand hover:bg-brand-hover text-white font-extrabold text-xs uppercase tracking-wider rounded-xl transition-all"
                         >
                           Publish Image To Showcase Database
                         </button>
@@ -11520,7 +12088,7 @@ export default function App() {
                     {adminSubTab === 'inquiries' ? (
                     <div className={`p-6 rounded-3xl border ${s.card} space-y-4`}>
                       <h3 className={`text-lg font-black flex items-center gap-2 ${currentTheme === 'light' ? 'text-slate-900' : 'text-white'}`}>
-                        <Bell size={18} className="text-[#FF5500]" />
+                        <Bell size={18} className="text-brand" />
                         <span>Automated Client Notification Hub</span>
                       </h3>
                       
@@ -11587,7 +12155,7 @@ export default function App() {
                     {adminSubTab === 'gallery' ? (
                     <div className={`p-6 rounded-3xl border ${s.card} space-y-4`}>
                       <h3 className={`text-lg font-black flex items-center gap-2 ${currentTheme === 'light' ? 'text-slate-900' : 'text-white'}`}>
-                        <SlidersHorizontal size={18} className="text-[#FF5500]" />
+                        <SlidersHorizontal size={18} className="text-brand" />
                         <span>Manage Showcase Gallery Images</span>
                       </h3>
 
@@ -11617,7 +12185,7 @@ export default function App() {
                                   {item.title}
                                 </span>
                                 <div className="flex flex-wrap gap-1 items-center mt-1">
-                                  <span className="text-[10px] text-[#FF5500] uppercase font-bold mr-1">{getCategoryLabel(item.category)}</span>
+                                  <span className="text-[10px] text-brand uppercase font-bold mr-1">{getCategoryLabel(item.category)}</span>
                                   {getGalleryItemTags(item, galleryItems).map(t => (
                                     <span key={t} className={`text-[8px] px-1 py-0.5 rounded border ${
                                       t === 'Recent'
@@ -11704,7 +12272,7 @@ export default function App() {
                           {/* Live Stats Header */}
                           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b pb-4 border-slate-200/50 dark:border-white/5">
                             <div className="flex items-center gap-2.5">
-                              <div className="p-2 bg-orange-500/10 rounded-xl text-[#FF5500]">
+                              <div className="p-2 bg-orange-500/10 rounded-xl text-brand">
                                 <MessageSquare size={20} />
                               </div>
                               <div className="space-y-0.5">
@@ -11784,7 +12352,7 @@ export default function App() {
                                     isActive
                                       ? currentTheme === 'light'
                                         ? 'bg-slate-900 border-slate-900 text-white'
-                                        : 'bg-[#FF5500] border-[#FF5500] text-white shadow-md'
+                                        : 'bg-brand border-brand text-white shadow-md'
                                       : currentTheme === 'light'
                                         ? 'bg-slate-50 border-slate-200 hover:bg-slate-100 text-slate-600'
                                         : 'bg-white/5 border-white/5 hover:bg-white/10 text-slate-300'
@@ -11872,7 +12440,7 @@ export default function App() {
                                             <span className={`px-2 py-0.5 rounded-md font-mono text-[8px] uppercase font-bold tracking-widest ${
                                               msg.serviceType === 'it_fix'
                                                 ? 'bg-sky-500/10 text-sky-400 border border-sky-500/20'
-                                                : 'bg-[#FF5500]/10 text-[#FF5500] border border-[#FF5500]/20'
+                                                : 'bg-brand/10 text-brand border border-brand/20'
                                             }`}>
                                               {msg.serviceType === 'it_fix' ? 'TechVanta' : 'Pixel Frame'}
                                             </span>
@@ -11959,7 +12527,7 @@ export default function App() {
                     {adminSubTab === 'instagram' ? (
                     <div className={`p-6 rounded-3xl border ${s.card} space-y-4`}>
                       <h3 className={`text-lg font-black flex items-center gap-2 ${currentTheme === 'light' ? 'text-slate-900' : 'text-white'}`}>
-                        <Instagram size={18} className="text-[#FF5500]" />
+                        <Instagram size={18} className="text-brand" />
                         <span>Instagram Automated Sync Hub</span>
                       </h3>
 
@@ -11994,9 +12562,9 @@ export default function App() {
                             disabled={isSyncingInstagram || !instagramAccessToken}
                             className={`flex-[2] py-2.5 rounded-xl text-xs font-extrabold uppercase tracking-wide flex items-center justify-center gap-1.5 transition-all ${
                               isSyncingInstagram 
-                                ? 'bg-[#FF5500]/50 text-white cursor-not-allowed'
+                                ? 'bg-brand/50 text-white cursor-not-allowed'
                                 : instagramAccessToken 
-                                  ? 'bg-[#FF5500] hover:bg-[#FF4400] text-white cursor-pointer hover:scale-[1.01]' 
+                                  ? 'bg-brand hover:bg-brand-hover text-white cursor-pointer hover:scale-[1.01]' 
                                   : 'bg-zinc-800 text-zinc-500 cursor-not-allowed'
                             }`}
                           >
@@ -12041,11 +12609,11 @@ export default function App() {
                         <div className={`p-4 border rounded-2xl space-y-2.5 ${
                           currentTheme === 'light' ? 'bg-slate-50 border-slate-200' : 'bg-black/45 border-white/5'
                         }`}>
-                          <span className="text-[10.5px] font-bold uppercase tracking-wider text-[#FF5500] block">🔑 How to Generate Your Token (Takes 2 Minutes)</span>
+                          <span className="text-[10.5px] font-bold uppercase tracking-wider text-brand block">🔑 How to Generate Your Token (Takes 2 Minutes)</span>
                           <ol className={`list-decimal list-inside text-[10px] space-y-1.5 leading-relaxed pl-1 ${
                             currentTheme === 'light' ? 'text-slate-650' : 'text-slate-500'
                           }`}>
-                            <li>Go to <a href="https://developers.facebook.com" target="_blank" rel="noreferrer" className={`hover:underline decoration-[#FF5500] ${currentTheme === 'light' ? 'text-slate-900 font-bold' : 'text-white'}`}>Meta Developers Portal</a> and create an App.</li>
+                            <li>Go to <a href="https://developers.facebook.com" target="_blank" rel="noreferrer" className={`hover:underline decoration-brand ${currentTheme === 'light' ? 'text-slate-900 font-bold' : 'text-white'}`}>Meta Developers Portal</a> and create an App.</li>
                             <li>Add the <strong>Instagram Basic Display API</strong> and scroll to test accounts.</li>
                             <li>Add your Instagram Handle <strong>@mpanjiyar1</strong> under Tester Invitation.</li>
                             <li>Log in to your Instagram on Web, go to <i>Settings &gt; Apps &amp; Websites</i> and accept the request.</li>
@@ -12061,7 +12629,7 @@ export default function App() {
                     <div id="social-reorder-card" className={`p-6 rounded-3xl border ${s.card} space-y-4`}>
                       <div className="flex items-center justify-between gap-2">
                         <h3 className={`text-lg font-black flex items-center gap-2 ${currentTheme === 'light' ? 'text-slate-900' : 'text-white'}`}>
-                          <GripVertical size={18} className="text-[#FF5500]" />
+                          <GripVertical size={18} className="text-brand" />
                           <span>Arrange Social Channels Order</span>
                         </h3>
                         <span className="text-[9px] font-mono uppercase bg-indigo-500/10 text-indigo-400 font-bold px-2 py-0.5 rounded border border-indigo-500/20">
@@ -12086,7 +12654,7 @@ export default function App() {
                                 setSelectedSocialIds([]);
                               }
                             }}
-                            className="w-3.5 h-3.5 rounded border-slate-350 accent-[#FF5500] cursor-pointer"
+                            className="w-3.5 h-3.5 rounded border-slate-350 accent-brand cursor-pointer"
                           />
                           <span>Select All ({socialLinks.length} Links)</span>
                         </label>
@@ -12104,7 +12672,7 @@ export default function App() {
                               order: socialLinks.length
                             }
                           })}
-                          className="text-[#FF5500] hover:text-[#FF4400] hover:underline font-bold uppercase tracking-wider text-[10px] flex items-center gap-1 cursor-pointer"
+                          className="text-brand hover:text-[#FF4400] hover:underline font-bold uppercase tracking-wider text-[10px] flex items-center gap-1 cursor-pointer"
                         >
                           <Plus size={12} /> Add Channel
                         </button>
@@ -12217,8 +12785,8 @@ export default function App() {
                                 transition={{ type: "spring", stiffness: 400, damping: 25 }}
                                 className={`p-3 rounded-xl border flex items-center justify-between transition-colors duration-200 select-none ${
                                   currentTheme === 'light'
-                                    ? 'bg-slate-50 hover:bg-white hover:border-[#FF5500]/30 border-slate-200 hover:shadow-md'
-                                    : 'bg-black/35 hover:bg-zinc-900/40 hover:border-[#FF5500]/30 border-white/5 hover:shadow-md'
+                                    ? 'bg-slate-50 hover:bg-white hover:border-brand/30 border-slate-200 hover:shadow-md'
+                                    : 'bg-black/35 hover:bg-zinc-900/40 hover:border-brand/30 border-white/5 hover:shadow-md'
                                 }`}
                               >
                                 <div className="flex items-center space-x-2 text-left min-w-0 flex-1">
@@ -12233,7 +12801,7 @@ export default function App() {
                                         setSelectedSocialIds(prev => prev.filter(id => id !== link.id));
                                       }
                                     }}
-                                    className="w-3.5 h-3.5 rounded border-slate-350 accent-[#FF5500] cursor-pointer flex-shrink-0"
+                                    className="w-3.5 h-3.5 rounded border-slate-350 accent-brand cursor-pointer flex-shrink-0"
                                   />
 
                                   {/* Drag Handle Indicator */}
@@ -12317,7 +12885,7 @@ export default function App() {
                                     className={`hidden sm:inline-flex p-1 rounded transition-colors ${
                                       idx === 0
                                         ? 'text-slate-300 dark:text-zinc-700 cursor-not-allowed opacity-20'
-                                        : 'text-[#FF5500] hover:bg-indigo-500/10 dark:hover:bg-white/5 cursor-pointer'
+                                        : 'text-brand hover:bg-indigo-500/10 dark:hover:bg-white/5 cursor-pointer'
                                     }`}
                                     title="Move Up"
                                   >
@@ -12332,7 +12900,7 @@ export default function App() {
                                     className={`hidden sm:inline-flex p-1 rounded transition-colors ${
                                       idx === socialLinks.length - 1
                                         ? 'text-slate-300 dark:text-zinc-700 cursor-not-allowed opacity-20'
-                                        : 'text-[#FF5500] hover:bg-indigo-500/10 dark:hover:bg-white/5 cursor-pointer'
+                                        : 'text-brand hover:bg-indigo-500/10 dark:hover:bg-white/5 cursor-pointer'
                                     }`}
                                     title="Move Down"
                                   >
@@ -12377,7 +12945,7 @@ export default function App() {
                     <h3 className={`text-lg font-black flex items-center gap-2 ${
                       currentTheme === 'light' ? 'text-slate-900' : 'text-white'
                     }`}>
-                      <Settings size={18} className="text-[#FF5500]" />
+                      <Settings size={18} className="text-brand" />
                       <span>Configure Live Web Branding &amp; Identities</span>
                     </h3>
                     <p className={`text-xs -mt-3 ${currentTheme === 'light' ? 'text-slate-650' : 'text-slate-400'}`}>
@@ -12527,8 +13095,8 @@ export default function App() {
                           disabled={isSavingIdentity}
                           className={`px-5 py-3 rounded-xl font-bold text-xs uppercase tracking-wider flex items-center justify-center gap-2 cursor-pointer border select-none transition-all ${
                             isSavingIdentity
-                              ? 'bg-[#FF5500]/50 text-white cursor-not-allowed border-transparent'
-                              : 'bg-[#FF5500] hover:bg-[#FF4400] text-white border-[#FF5500] shadow-md hover:scale-[1.01]'
+                              ? 'bg-brand/50 text-white cursor-not-allowed border-transparent'
+                              : 'bg-brand hover:bg-brand-hover text-white border-brand shadow-md hover:scale-[1.01]'
                           }`}
                         >
                           {isSavingIdentity ? 'Saving live settings...' : 'Push Adjustments to Live Site'}
@@ -12543,7 +13111,7 @@ export default function App() {
                       currentTheme === 'light' ? 'text-slate-900' : 'text-white'
                     }`}>
                       <div className="flex items-center gap-2">
-                        <Cloud size={18} className="text-[#FF5500]" />
+                        <Cloud size={18} className="text-brand" />
                         <span>Google Drive Cloud Backup & Recovery Suite</span>
                       </div>
                       {driveUser && (
@@ -12571,7 +13139,7 @@ export default function App() {
                       <div className={`flex flex-col items-center justify-center p-8 rounded-2xl border border-dashed text-center space-y-4 ${
                         currentTheme === 'light' ? 'bg-slate-50 border-slate-350' : 'bg-black/35 border-white/10'
                       }`}>
-                        <div className="w-12 h-12 bg-[#FF5500]/10 rounded-full flex items-center justify-center text-[#FF5500]">
+                        <div className="w-12 h-12 bg-brand/10 rounded-full flex items-center justify-center text-brand">
                           <HardDrive size={24} />
                         </div>
                         <div className="space-y-1">
@@ -12621,7 +13189,7 @@ export default function App() {
                               type="button"
                               onClick={handleCreateBackup}
                               disabled={isDriveLoading}
-                              className="px-4 py-2.5 bg-[#FF5500] hover:bg-[#FF4400] text-white font-extrabold text-xs uppercase tracking-wide rounded-xl transition-all cursor-pointer flex items-center gap-1.5"
+                              className="px-4 py-2.5 bg-brand hover:bg-brand-hover text-white font-extrabold text-xs uppercase tracking-wide rounded-xl transition-all cursor-pointer flex items-center gap-1.5"
                             >
                               {isDriveLoading ? <RefreshCw size={12} className="animate-spin" /> : <Cloud size={12} />}
                               <span>Create Cloud Backup</span>
@@ -12673,7 +13241,7 @@ export default function App() {
                               type="button"
                               onClick={() => loadBackups(driveToken!)}
                               disabled={isDriveLoading}
-                              className="text-[10px] text-slate-500 hover:text-[#FF5500] font-mono flex items-center gap-1 leading-none uppercase tracking-wide cursor-pointer transition-colors"
+                              className="text-[10px] text-slate-500 hover:text-brand font-mono flex items-center gap-1 leading-none uppercase tracking-wide cursor-pointer transition-colors"
                             >
                               <RefreshCw size={9} className={isDriveLoading ? 'animate-spin' : ''} /> Refresh Catalog
                             </button>
@@ -12698,7 +13266,7 @@ export default function App() {
                                   }`}
                                 >
                                   <div className="flex items-start space-x-3 text-left">
-                                    <div className="w-9 h-9 bg-[#FF5500]/10 rounded-xl flex items-center justify-center text-[#FF5500] shrink-0 mt-0.5 font-mono text-[9px] font-black">
+                                    <div className="w-9 h-9 bg-brand/10 rounded-xl flex items-center justify-center text-brand shrink-0 mt-0.5 font-mono text-[9px] font-black">
                                       JSON
                                     </div>
                                     <div className="min-w-0">
@@ -12717,7 +13285,7 @@ export default function App() {
                                       type="button"
                                       onClick={() => handleRestoreBackup(file)}
                                       disabled={isDriveLoading}
-                                      className="px-3 py-1.5 bg-[#FF5500] hover:bg-[#FF4400] text-white text-[10px] font-black uppercase rounded-lg transition-all cursor-pointer"
+                                      className="px-3 py-1.5 bg-brand hover:bg-brand-hover text-white text-[10px] font-black uppercase rounded-lg transition-all cursor-pointer"
                                     >
                                       Restore State
                                     </button>
@@ -12814,16 +13382,16 @@ export default function App() {
 
                   {/* PORTABLE LOCAL SYNC PACK WORKSPACE */}
                   <div className={`p-6 rounded-3xl border ${s.card} space-y-6 lg:col-span-12 mt-4 text-left relative overflow-hidden`}>
-                    <div className="absolute top-2 right-2 text-[10px] font-mono text-[#FF5500]/10 select-none">SYNC_CORE</div>
+                    <div className="absolute top-2 right-2 text-[10px] font-mono text-brand/10 select-none">SYNC_CORE</div>
                     
                     <h3 className={`text-lg font-black flex items-center justify-between gap-2 flex-wrap ${
                       currentTheme === 'light' ? 'text-slate-900' : 'text-white'
                     }`}>
                       <div className="flex items-center gap-2">
-                        <FolderOpen size={18} className="text-[#FF5500]" />
+                        <FolderOpen size={18} className="text-brand" />
                         <span>Offline Portable Sync Pack Engine</span>
                       </div>
-                      <span className="text-[10px] bg-[#FF5500]/10 text-[#FF5500] font-mono tracking-wider font-extrabold px-2.5 py-1 rounded-full border border-[#FF5500]/20 leading-none">
+                      <span className="text-[10px] bg-brand/10 text-brand font-mono tracking-wider font-extrabold px-2.5 py-1 rounded-full border border-brand/20 leading-none">
                         Self-Hosted / Standard JSON
                       </span>
                     </h3>
@@ -12838,7 +13406,7 @@ export default function App() {
                         currentTheme === 'light' ? 'bg-slate-50 border-slate-200' : 'bg-black/35 border-white/5'
                       }`}>
                         <div className="space-y-2">
-                          <span className="text-xs font-bold uppercase text-[#FF5500] tracking-wider block font-mono">STEP 1 — Export Sync Pack</span>
+                          <span className="text-xs font-bold uppercase text-brand tracking-wider block font-mono">STEP 1 — Export Sync Pack</span>
                           <h4 className={`text-sm font-extrabold ${currentTheme === 'light' ? 'text-slate-900' : 'text-white'}`}>Save Current Database File</h4>
                           <p className={`text-xs ${currentTheme === 'light' ? 'text-slate-650' : 'text-slate-450'}`}>
                             Compile all profile statistics, review items, media arrays, and contact mailbox entries into a download-ready JSON file instantly.
@@ -12848,7 +13416,7 @@ export default function App() {
                         <button
                           type="button"
                           onClick={handleExportSyncPack}
-                          className="w-full py-3 bg-[#FF5500] hover:bg-[#FF4400] text-white font-extrabold text-xs uppercase tracking-wider rounded-xl transition-all cursor-pointer flex items-center justify-center gap-2 active:scale-[0.99]"
+                          className="w-full py-3 bg-brand hover:bg-brand-hover text-white font-extrabold text-xs uppercase tracking-wider rounded-xl transition-all cursor-pointer flex items-center justify-center gap-2 active:scale-[0.99]"
                         >
                           <Download size={14} />
                           <span>Download Portable Sync Pack</span>
@@ -13010,7 +13578,7 @@ export default function App() {
               {/* Top Bar: Category, Counter, Close */}
               <div className="flex items-center justify-between gap-3">
                 <div className="flex items-center gap-2 text-xs font-medium min-w-0">
-                  <span className="font-semibold text-[#FF5500] truncate">
+                  <span className="font-semibold text-brand truncate">
                     {getCategoryLabel(previewImage.category)}
                   </span>
                   {previewImageIndex !== -1 && (
@@ -13151,7 +13719,7 @@ export default function App() {
                       `Hi Murari, I just saw your photo "${previewImage.title}" in your portfolio! I would like to inquire about similar event coverage details.`
                     );
                   }}
-                  className="w-full sm:flex-1 min-h-[44px] bg-[#FF5500] hover:bg-[#E04B00] text-white px-5 py-2.5 rounded-xl text-xs sm:text-sm font-semibold flex items-center justify-center gap-2 cursor-pointer transition-colors"
+                  className="w-full sm:flex-1 min-h-[44px] bg-brand hover:bg-brand-hover text-white px-5 py-2.5 rounded-xl text-xs sm:text-sm font-semibold flex items-center justify-center gap-2 cursor-pointer transition-colors"
                 >
                   <WhatsAppIcon size={15} />
                   <span>Book a Similar Shoot</span>
@@ -13247,7 +13815,7 @@ export default function App() {
                 <div className="space-y-6">
                   {/* Modal Header */}
                   <div className="space-y-1.5 pr-8">
-                    <span className="text-[10px] uppercase tracking-widest font-black text-[#FF5500] font-mono flex items-center gap-1">
+                    <span className="text-[10px] uppercase tracking-widest font-black text-brand font-mono flex items-center gap-1">
                       <Sparkles size={12} />
                       Doorstep Service Dispatch
                     </span>
@@ -13265,14 +13833,14 @@ export default function App() {
                   } space-y-3`}>
                     <div className="flex items-center justify-between border-b border-dashed border-slate-200 dark:border-white/10 pb-2">
                       <span className="text-[10px] uppercase font-bold text-slate-400 font-mono">BIOS Platform</span>
-                      <span className="text-[10px] font-black uppercase px-2 py-0.5 rounded bg-[#FF5500]/10 text-[#FF5500] font-mono">
+                      <span className="text-[10px] font-black uppercase px-2 py-0.5 rounded bg-brand/10 text-brand font-mono">
                         {activeBookingBeep.biosBrand}
                       </span>
                     </div>
 
                     <div className="flex items-center justify-between border-b border-dashed border-slate-200 dark:border-white/10 pb-2">
                       <span className="text-[10px] uppercase font-bold text-slate-400 font-mono">Detected Pattern</span>
-                      <span className="text-xs font-black text-[#FF5500] font-mono">
+                      <span className="text-xs font-black text-brand font-mono">
                         {activeBookingBeep.pattern} ({activeBookingBeep.patternDescription})
                       </span>
                     </div>
@@ -13396,7 +13964,7 @@ export default function App() {
                     <div className="pt-4 flex flex-col sm:flex-row items-center gap-3 text-left">
                       <button
                         type="submit"
-                        className="w-full sm:flex-1 bg-[#FF5500] hover:bg-orange-600 text-white py-3 rounded-2xl text-xs font-black uppercase tracking-wider transition-all duration-200 cursor-pointer shadow-xs"
+                        className="w-full sm:flex-1 bg-brand hover:bg-orange-600 text-white py-3 rounded-2xl text-xs font-black uppercase tracking-wider transition-all duration-200 cursor-pointer shadow-xs"
                       >
                         Confirm &amp; Log Doorstep Request
                       </button>
@@ -13516,27 +14084,32 @@ export default function App() {
         <div className="max-w-7xl mx-auto grid grid-cols-1 md:grid-cols-12 gap-8 items-start">
           
           <div className="col-span-1 md:col-span-4 space-y-4">
-            <div className="flex items-center space-x-2 sm:space-x-3 cursor-pointer" onClick={() => { setActiveTab('home'); window.scrollTo({ top: 0, behavior: 'smooth' }); }}>
-              {logoUrl ? (
-                <img
-                  src={logoUrl}
-                  alt="Logo"
-                  className="w-7 h-7 sm:w-8 sm:h-8 shrink-0 object-contain rounded-md"
-                  referrerPolicy="no-referrer"
-                />
-              ) : (
-                <PFLogo className={currentTheme === 'mono' ? 'text-zinc-500' : 'text-[#FF5500]'} />
-              )}
-              <div>
-                <span className={`font-black text-xs sm:text-sm tracking-wider uppercase block leading-none ${
+            <div className="flex items-center space-x-2.5 sm:space-x-3 cursor-pointer" onClick={() => { setActiveTab('home'); window.scrollTo({ top: 0, behavior: 'smooth' }); }}>
+              <TechVantaLogo
+                src={techvantaLogoUrl}
+                colorMode={techvantaLogoColorMode}
+                className={`h-[22px] sm:h-[24px] ${currentTheme === 'mono' ? 'text-zinc-500' : 'text-brand'}`}
+              />
+              <div className="min-w-0 text-center">
+                <span className={`font-black text-xs sm:text-sm tracking-wider uppercase block leading-none whitespace-nowrap ${
                   currentTheme === 'light' ? 'text-slate-900' : 'text-white'
                 }`}>
                   {logoText}
                 </span>
-                <span className="text-[9px] uppercase tracking-[0.1em] sm:tracking-[0.2em] text-[#FF5500] font-bold block mt-1 leading-none">
+                <span className={`text-[9px] uppercase tracking-[0.1em] sm:tracking-[0.2em] ${currentTheme === 'mono' ? 'text-zinc-500' : 'text-brand'} font-bold block mt-1 leading-none whitespace-nowrap`}>
                   {logoSubtext}
                 </span>
               </div>
+              {logoUrl ? (
+                <img
+                  src={logoUrl}
+                  alt="Pixel Frame Logo"
+                  className="w-7 h-7 sm:w-8 sm:h-8 shrink-0 object-contain rounded-md"
+                  referrerPolicy="no-referrer"
+                />
+              ) : (
+                <PFLogo className={currentTheme === 'mono' ? 'text-zinc-500' : 'text-brand'} />
+              )}
             </div>
             <p className={`max-w-sm leading-relaxed text-[11px] ${
               currentTheme === 'light' ? 'text-slate-600' : 'text-slate-400'
@@ -13546,12 +14119,12 @@ export default function App() {
           </div>
 
           <div className="col-span-1 md:col-span-4 space-y-3">
-            <h4 className={`font-bold uppercase tracking-widest text-xs text-[#FF5500]`}>SEO Target Neighborhoods</h4>
+            <h4 className={`font-bold uppercase tracking-widest text-xs ${currentTheme === 'mono' ? 'text-zinc-300' : 'text-brand'}`}>SEO Target Neighborhoods</h4>
             <ul className={`space-y-2 font-mono text-[11px] ${
               currentTheme === 'light' ? 'text-slate-600' : 'text-slate-400'
             }`}>
               <li className="flex items-center gap-1.5">
-                <MapPin size={12} className="text-[#FF5500]" />
+                <MapPin size={12} className={currentTheme === 'mono' ? 'text-zinc-400' : 'text-brand'} />
                 <span className={currentTheme === 'light' ? 'text-slate-800 font-semibold' : 'text-zinc-300'}>Primary Base: Guwahati, Assam, India</span>
               </li>
               <li>• Dispatched on-site technician doorstep computing repair</li>
@@ -13560,7 +14133,7 @@ export default function App() {
           </div>
 
           <div className="col-span-1 md:col-span-4 space-y-3">
-            <h4 className={`font-bold uppercase tracking-widest text-xs text-[#FF5500]`}>Telephonic Contact Directory</h4>
+            <h4 className={`font-bold uppercase tracking-widest text-xs ${currentTheme === 'mono' ? 'text-zinc-300' : 'text-brand'}`}>Telephonic Contact Directory</h4>
             <div className={`space-y-2 text-[11px] font-mono ${
               currentTheme === 'light' ? 'text-slate-600' : 'text-slate-400'
             }`}>
@@ -13568,7 +14141,7 @@ export default function App() {
                 currentTheme === 'light' ? 'border-slate-200' : 'border-white/5'
               }`}>
                 <span>TechVanta Support:</span>
-                <a href={`tel:${contactPhoneIt}`} className="text-[#FF5500] font-bold hover:underline">
+                <a href={`tel:${contactPhoneIt}`} className={`${currentTheme === 'mono' ? 'text-zinc-200' : 'text-brand'} font-bold hover:underline`}>
                   +91-{contactPhoneIt}
                 </a>
               </div>
@@ -13576,7 +14149,7 @@ export default function App() {
                 currentTheme === 'light' ? 'border-slate-200' : 'border-white/5'
               }`}>
                 <span>Pixel Frame Photography:</span>
-                <a href={`tel:${contactPhonePhotos}`} className="text-[#FF5500] font-bold hover:underline">
+                <a href={`tel:${contactPhonePhotos}`} className={`${currentTheme === 'mono' ? 'text-zinc-200' : 'text-brand'} font-bold hover:underline`}>
                   +91-{contactPhonePhotos}
                 </a>
               </div>
@@ -13598,13 +14171,13 @@ export default function App() {
                 setActiveTab('privacy');
                 window.scrollTo({ top: 0, behavior: 'smooth' });
               }}
-              className={`hover:text-[#FF5500] transition-colors cursor-pointer flex items-center gap-1.5 ${
+              className={`hover:text-brand transition-colors cursor-pointer flex items-center gap-1.5 ${
                 activeTab === 'privacy'
-                  ? 'text-[#FF5500] font-bold underline underline-offset-4'
+                  ? 'text-brand font-bold underline underline-offset-4'
                   : currentTheme === 'light' ? 'text-slate-600' : 'text-slate-400'
               }`}
             >
-              <ShieldCheck size={12} className={activeTab === 'privacy' ? 'text-[#FF5500]' : 'text-emerald-500'} />
+              <ShieldCheck size={12} className={activeTab === 'privacy' ? 'text-brand' : 'text-emerald-500'} />
               <span>Privacy Policy</span>
             </button>
             <span className="opacity-30">•</span>
@@ -13615,7 +14188,7 @@ export default function App() {
               isActive={activeTab === 'vault'}
             />
             <span className="opacity-30">•</span>
-            <a href="https://instagram.com/mpanjiyar1" target="_blank" rel="noreferrer" className={`hover:text-[#FF5500] transition-colors ${
+            <a href="https://instagram.com/mpanjiyar1" target="_blank" rel="noreferrer" className={`hover:text-brand transition-colors ${
               currentTheme === 'light' ? 'text-slate-600' : 'text-slate-400'
             }`}>
               @mpanjiyar1
@@ -13663,7 +14236,7 @@ export default function App() {
                   <div className="flex flex-wrap items-center gap-2">
                     <span className={`text-[10px] font-black uppercase tracking-widest px-3 py-1 rounded-full ${
                       activeDetailService.type === 'it'
-                        ? 'bg-orange-500/10 text-[#FF5500] border border-[#FF5500]/20'
+                        ? 'bg-orange-500/10 text-brand border border-brand/20'
                         : 'bg-indigo-500/10 text-indigo-400 border border-indigo-400/20'
                     }`}>
                       {activeDetailService.type === 'it' ? 'TechVanta IT Services' : 'Pixel Frame Photography'}
@@ -13691,11 +14264,11 @@ export default function App() {
                     <div className={`mt-4 p-3.5 rounded-xl border flex items-start gap-2 text-xs leading-relaxed transition-all duration-300 ${
                       currentTheme === 'light'
                         ? 'bg-orange-50/70 border-orange-200/50 text-slate-700'
-                        : 'bg-[#FF5500]/5 border-[#FF5500]/10 text-slate-300'
+                        : 'bg-brand/5 border-brand/10 text-slate-300'
                     }`}>
-                      <Sparkles size={14} className="text-[#FF5500] shrink-0 mt-0.5 animate-pulse" />
+                      <Sparkles size={14} className="text-brand shrink-0 mt-0.5 animate-pulse" />
                       <div>
-                        <span className="font-extrabold text-[#FF5500] mr-1">PRO-TIP:</span>
+                        <span className="font-extrabold text-brand mr-1">PRO-TIP:</span>
                         {activeDetailService.proTip}
                       </div>
                     </div>
@@ -13706,7 +14279,7 @@ export default function App() {
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-6 mt-8 pt-6 border-t border-slate-200/50 dark:border-white/5">
                   {/* Left Column: Exhaustive Inclusions */}
                   <div className="space-y-4">
-                    <div className="flex items-center gap-2 text-[#FF5500]">
+                    <div className="flex items-center gap-2 text-brand">
                       <CheckCircle2 size={18} />
                       <h4 className="text-sm font-black uppercase tracking-wider">Service Inclusions</h4>
                     </div>
@@ -13715,7 +14288,7 @@ export default function App() {
                         const ItemIcon = getPackageItemIcon(inc, activeDetailService.type || 'it', idx);
                         return (
                           <li key={idx} className="flex gap-2.5 items-start text-xs">
-                            <ItemIcon size={15} className="text-[#FF5500] shrink-0 mt-0.5" />
+                            <ItemIcon size={15} className="text-brand shrink-0 mt-0.5" />
                             <span className={`leading-relaxed ${currentTheme === 'light' ? 'text-slate-700' : 'text-slate-300'}`}>
                               {inc}
                             </span>
@@ -13738,7 +14311,7 @@ export default function App() {
                             ? 'bg-slate-50 border-slate-200 text-slate-800' 
                             : 'bg-white/5 border-white/5 text-zinc-300'
                         }`}>
-                          <span className="block font-semibold text-[#FF5500]">
+                          <span className="block font-semibold text-brand">
                             {spec.split(':')[0]}:
                           </span>
                           <span className="block mt-0.5 opacity-90">
@@ -13777,7 +14350,7 @@ export default function App() {
                         setActiveDetailService(null);
                         handleEstimateCostRedirect(type, notes);
                       }}
-                      className="bg-[#FF5500] hover:bg-[#FF5500]/90 text-white text-xs uppercase font-extrabold px-5 py-2.5 rounded-xl flex items-center gap-1.5 transition-all cursor-pointer shadow-lg shadow-[#FF5500]/20"
+                      className="bg-brand hover:bg-brand/90 text-white text-xs uppercase font-extrabold px-5 py-2.5 rounded-xl flex items-center gap-1.5 transition-all cursor-pointer shadow-lg shadow-brand/20"
                     >
                       <ArrowUpRight size={14} /> Configure Estimate
                     </button>
@@ -13813,7 +14386,7 @@ export default function App() {
 
               <div className="space-y-4">
                 <div className="flex items-center gap-2 border-b pb-3 border-slate-200/50 dark:border-white/5">
-                  <Sliders className="text-[#FF5500]" size={20} />
+                  <Sliders className="text-brand" size={20} />
                   <div>
                     <h3 className="text-base font-black">
                       {editingItem.type === 'it_service' && 'Configure Doorstep IT Offering'}
@@ -14050,7 +14623,7 @@ export default function App() {
                             data: { ...editingItem.data, title: ev.target.value }
                           })}
                           className={`w-full p-2.5 rounded-lg border outline-none text-xs ${
-                            currentTheme === 'light' ? 'bg-slate-50 border-slate-300 text-slate-900 focus:border-[#FF5500]' : 'bg-black/40 border-white/10 text-white focus:border-[#FF5500]'
+                            currentTheme === 'light' ? 'bg-slate-50 border-slate-300 text-slate-900 focus:border-brand' : 'bg-black/40 border-white/10 text-white focus:border-brand'
                           }`}
                         />
                       </div>
@@ -14066,7 +14639,7 @@ export default function App() {
                             data: { ...editingItem.data, price: ev.target.value }
                           })}
                           className={`w-full p-2.5 rounded-lg border outline-none text-xs ${
-                            currentTheme === 'light' ? 'bg-slate-50 border-slate-300 text-slate-900 focus:border-[#FF5500]' : 'bg-black/40 border-white/10 text-white focus:border-[#FF5500]'
+                            currentTheme === 'light' ? 'bg-slate-50 border-slate-300 text-slate-900 focus:border-brand' : 'bg-black/40 border-white/10 text-white focus:border-brand'
                           }`}
                         />
                       </div>
@@ -14082,7 +14655,7 @@ export default function App() {
                             data: { ...editingItem.data, description: ev.target.value }
                           })}
                           className={`w-full p-2.5 rounded-lg border outline-none text-xs font-sans ${
-                            currentTheme === 'light' ? 'bg-slate-50 border-slate-300 text-slate-900 focus:border-[#FF5500]' : 'bg-black/40 border-white/10 text-white focus:border-[#FF5500]'
+                            currentTheme === 'light' ? 'bg-slate-50 border-slate-300 text-slate-900 focus:border-brand' : 'bg-black/40 border-white/10 text-white focus:border-brand'
                           }`}
                         />
                       </div>
@@ -14101,7 +14674,7 @@ export default function App() {
                             }
                           })}
                           className={`w-full p-2.5 rounded-lg border outline-none text-xs font-sans ${
-                            currentTheme === 'light' ? 'bg-slate-50 border-slate-300 text-slate-900 focus:border-[#FF5500]' : 'bg-black/40 border-white/10 text-white focus:border-[#FF5500]'
+                            currentTheme === 'light' ? 'bg-slate-50 border-slate-300 text-slate-900 focus:border-brand' : 'bg-black/40 border-white/10 text-white focus:border-brand'
                           }`}
                           placeholder="Feature 1, Feature 2, Feature 3"
                         />
@@ -14135,7 +14708,7 @@ export default function App() {
                           })}
                           placeholder="https://images.unsplash.com/photo-..."
                           className={`w-full p-2.5 rounded-lg border outline-none text-xs ${
-                            currentTheme === 'light' ? 'bg-slate-50 border-slate-300 text-slate-900 focus:border-[#FF5500]' : 'bg-black/40 border-white/10 text-white focus:border-[#FF5500]'
+                            currentTheme === 'light' ? 'bg-slate-50 border-slate-300 text-slate-900 focus:border-brand' : 'bg-black/40 border-white/10 text-white focus:border-brand'
                           }`}
                         />
                       </div>
@@ -14151,7 +14724,7 @@ export default function App() {
                             data: { ...editingItem.data, caption: ev.target.value }
                           })}
                           className={`w-full p-2.5 rounded-lg border outline-none text-xs font-sans ${
-                            currentTheme === 'light' ? 'bg-slate-50 border-slate-300 text-slate-900 focus:border-[#FF5500]' : 'bg-black/40 border-white/10 text-white focus:border-[#FF5500]'
+                            currentTheme === 'light' ? 'bg-slate-50 border-slate-300 text-slate-900 focus:border-brand' : 'bg-black/40 border-white/10 text-white focus:border-brand'
                           }`}
                         />
                       </div>
@@ -14168,7 +14741,7 @@ export default function App() {
                               data: { ...editingItem.data, likes: parseInt(ev.target.value) || 0 }
                             })}
                             className={`w-full p-2.5 rounded-lg border outline-none text-xs ${
-                              currentTheme === 'light' ? 'bg-slate-50 border-slate-300 text-slate-900 focus:border-[#FF5500]' : 'bg-black/40 border-white/10 text-white focus:border-[#FF5500]'
+                              currentTheme === 'light' ? 'bg-slate-50 border-slate-300 text-slate-900 focus:border-brand' : 'bg-black/40 border-white/10 text-white focus:border-brand'
                             }`}
                           />
                         </div>
@@ -14183,7 +14756,7 @@ export default function App() {
                               data: { ...editingItem.data, comments: parseInt(ev.target.value) || 0 }
                             })}
                             className={`w-full p-2.5 rounded-lg border outline-none text-xs ${
-                              currentTheme === 'light' ? 'bg-slate-50 border-slate-300 text-slate-900 focus:border-[#FF5500]' : 'bg-black/40 border-white/10 text-white focus:border-[#FF5500]'
+                              currentTheme === 'light' ? 'bg-slate-50 border-slate-300 text-slate-900 focus:border-brand' : 'bg-black/40 border-white/10 text-white focus:border-brand'
                             }`}
                           />
                         </div>
@@ -14198,7 +14771,7 @@ export default function App() {
                             data: { ...editingItem.data, mediaType: ev.target.value }
                           })}
                           className={`w-full p-2.5 rounded-lg border outline-none text-xs ${
-                            currentTheme === 'light' ? 'bg-slate-50 border-slate-300 text-slate-900 focus:border-[#FF5500]' : 'bg-black/40 border-white/10 text-white focus:border-[#FF5500]'
+                            currentTheme === 'light' ? 'bg-slate-50 border-slate-300 text-slate-900 focus:border-brand' : 'bg-black/40 border-white/10 text-white focus:border-brand'
                           }`}
                         >
                           <option value="IMAGE">Post / Photo (IMAGE)</option>
@@ -14218,7 +14791,7 @@ export default function App() {
                             })}
                             placeholder="e.g. https://assets.mixkit.co/..."
                             className={`w-full p-2.5 rounded-lg border outline-none text-xs ${
-                              currentTheme === 'light' ? 'bg-slate-50 border-slate-300 text-slate-900 focus:border-[#FF5500]' : 'bg-black/40 border-white/10 text-white focus:border-[#FF5500]'
+                              currentTheme === 'light' ? 'bg-slate-50 border-slate-300 text-slate-900 focus:border-brand' : 'bg-black/40 border-white/10 text-white focus:border-brand'
                             }`}
                           />
                         </div>
@@ -14240,7 +14813,7 @@ export default function App() {
                             data: { ...editingItem.data, headline: ev.target.value }
                           })}
                           className={`w-full p-2.5 rounded-lg border outline-none text-xs font-sans ${
-                            currentTheme === 'light' ? 'bg-slate-50 border-slate-300 text-slate-900 focus:border-[#FF5500]' : 'bg-black/40 border-white/10 text-white focus:border-[#FF5500]'
+                            currentTheme === 'light' ? 'bg-slate-50 border-slate-300 text-slate-900 focus:border-brand' : 'bg-black/40 border-white/10 text-white focus:border-brand'
                           }`}
                         />
                       </div>
@@ -14256,7 +14829,7 @@ export default function App() {
                             data: { ...editingItem.data, subheadline: ev.target.value }
                           })}
                           className={`w-full p-2.5 rounded-lg border outline-none text-xs font-sans ${
-                            currentTheme === 'light' ? 'bg-slate-50 border-slate-300 text-slate-900 focus:border-[#FF5500]' : 'bg-black/40 border-white/10 text-white focus:border-[#FF5500]'
+                            currentTheme === 'light' ? 'bg-slate-50 border-slate-300 text-slate-900 focus:border-brand' : 'bg-black/40 border-white/10 text-white focus:border-brand'
                           }`}
                         />
                       </div>
@@ -14282,7 +14855,7 @@ export default function App() {
                             data: { ...editingItem.data, photoUrl: ev.target.value }
                           })}
                           className={`w-full p-2.5 rounded-lg border outline-none text-xs ${
-                            currentTheme === 'light' ? 'bg-slate-50 border-slate-300 text-slate-900 focus:border-[#FF5500]' : 'bg-black/40 border-white/10 text-white focus:border-[#FF5500]'
+                            currentTheme === 'light' ? 'bg-slate-50 border-slate-300 text-slate-900 focus:border-brand' : 'bg-black/40 border-white/10 text-white focus:border-brand'
                           }`}
                         />
                       </div>
@@ -14303,7 +14876,7 @@ export default function App() {
                             data: { ...editingItem.data, bioHeadline: ev.target.value }
                           })}
                           className={`w-full p-2.5 rounded-lg border outline-none text-xs ${
-                            currentTheme === 'light' ? 'bg-slate-50 border-slate-300 text-slate-900 focus:border-[#FF5500]' : 'bg-black/40 border-white/10 text-white focus:border-[#FF5500]'
+                            currentTheme === 'light' ? 'bg-slate-50 border-slate-300 text-slate-900 focus:border-brand' : 'bg-black/40 border-white/10 text-white focus:border-brand'
                           }`}
                         />
                       </div>
@@ -14319,7 +14892,7 @@ export default function App() {
                             data: { ...editingItem.data, bioText: ev.target.value }
                           })}
                           className={`w-full p-2.5 rounded-lg border outline-none text-xs font-sans ${
-                            currentTheme === 'light' ? 'bg-slate-50 border-slate-300 text-slate-900 focus:border-[#FF5500]' : 'bg-black/40 border-white/10 text-white focus:border-[#FF5500]'
+                            currentTheme === 'light' ? 'bg-slate-50 border-slate-300 text-slate-900 focus:border-brand' : 'bg-black/40 border-white/10 text-white focus:border-brand'
                           }`}
                         />
                       </div>
@@ -14340,7 +14913,7 @@ export default function App() {
                             data: { ...editingItem.data, title: ev.target.value }
                           })}
                           className={`w-full p-2.5 rounded-lg border outline-none text-xs ${
-                            currentTheme === 'light' ? 'bg-slate-50 border-slate-300 text-slate-900 focus:border-[#FF5500]' : 'bg-black/40 border-white/10 text-white focus:border-[#FF5500]'
+                            currentTheme === 'light' ? 'bg-slate-50 border-slate-300 text-slate-900 focus:border-brand' : 'bg-black/40 border-white/10 text-white focus:border-brand'
                           }`}
                           placeholder="e.g., Cinematic Wedding Highlights at Brahmaputra"
                         />
@@ -14356,7 +14929,7 @@ export default function App() {
                               data: { ...editingItem.data, category: ev.target.value as any }
                             })}
                             className={`w-full p-2.5 rounded-lg border outline-none text-xs ${
-                              currentTheme === 'light' ? 'bg-slate-50 border-slate-300 text-slate-900 focus:border-[#FF5500]' : 'bg-black/45 border-white/10 text-white focus:border-[#FF5500]'
+                              currentTheme === 'light' ? 'bg-slate-50 border-slate-300 text-slate-900 focus:border-brand' : 'bg-black/45 border-white/10 text-white focus:border-brand'
                             }`}
                           >
                             <option value="wedding">💍 Wedding</option>
@@ -14386,7 +14959,7 @@ export default function App() {
                               data: { ...editingItem.data, date: ev.target.value }
                             })}
                             className={`w-full p-2.5 rounded-lg border outline-none text-xs ${
-                              currentTheme === 'light' ? 'bg-slate-50 border-slate-300 text-slate-900 focus:border-[#FF5500]' : 'bg-black/40 border-white/10 text-white focus:border-[#FF5500]'
+                              currentTheme === 'light' ? 'bg-slate-50 border-slate-300 text-slate-900 focus:border-brand' : 'bg-black/40 border-white/10 text-white focus:border-brand'
                             }`}
                             placeholder="e.g., 2026-05-18"
                           />
@@ -14414,7 +14987,7 @@ export default function App() {
                             data: { ...editingItem.data, imageUrl: ev.target.value }
                           })}
                           className={`w-full p-2.5 rounded-lg border outline-none text-xs ${
-                            currentTheme === 'light' ? 'bg-slate-50 border-slate-300 text-slate-900 focus:border-[#FF5500]' : 'bg-black/40 border-white/10 text-white focus:border-[#FF5500]'
+                            currentTheme === 'light' ? 'bg-slate-50 border-slate-300 text-slate-900 focus:border-brand' : 'bg-black/40 border-white/10 text-white focus:border-brand'
                           }`}
                           placeholder="Unsplash URL, Google Lens assets, etc."
                         />
@@ -14431,7 +15004,7 @@ export default function App() {
                             data: { ...editingItem.data, altText: ev.target.value }
                           })}
                           className={`w-full p-2.5 rounded-lg border outline-none text-xs ${
-                            currentTheme === 'light' ? 'bg-slate-50 border-slate-300 text-slate-900 focus:border-[#FF5500]' : 'bg-black/40 border-white/10 text-white focus:border-[#FF5500]'
+                            currentTheme === 'light' ? 'bg-slate-50 border-slate-300 text-slate-900 focus:border-brand' : 'bg-black/40 border-white/10 text-white focus:border-brand'
                           }`}
                           placeholder="e.g., wedding couple on sunset backdrop in Guwahati"
                         />
@@ -14447,7 +15020,7 @@ export default function App() {
                             data: { ...editingItem.data, cameraInfo: ev.target.value }
                           })}
                           className={`w-full p-2.5 rounded-lg border outline-none text-xs ${
-                            currentTheme === 'light' ? 'bg-slate-50 border-slate-300 text-slate-900 focus:border-[#FF5500]' : 'bg-black/40 border-white/10 text-white focus:border-[#FF5500]'
+                            currentTheme === 'light' ? 'bg-slate-50 border-slate-300 text-slate-900 focus:border-brand' : 'bg-black/40 border-white/10 text-white focus:border-brand'
                           }`}
                           placeholder="e.g., Nikon Z8 • NIKKOR Z 85mm f/1.2 S"
                         />
@@ -14463,7 +15036,7 @@ export default function App() {
                             data: { ...editingItem.data, beforeImageUrl: ev.target.value || undefined }
                           })}
                           className={`w-full p-2.5 rounded-lg border outline-none text-xs ${
-                            currentTheme === 'light' ? 'bg-slate-50 border-slate-300 text-slate-900 focus:border-[#FF5500]' : 'bg-black/40 border-white/10 text-white focus:border-[#FF5500]'
+                            currentTheme === 'light' ? 'bg-slate-50 border-slate-300 text-slate-900 focus:border-brand' : 'bg-black/40 border-white/10 text-white focus:border-brand'
                           }`}
                           placeholder="Leave blank for high-fidelity automatic RAW camera simulation"
                         />
@@ -14485,7 +15058,7 @@ export default function App() {
                             data: { ...editingItem.data, name: ev.target.value }
                           })}
                           className={`w-full p-2.5 rounded-lg border outline-none text-xs ${
-                            currentTheme === 'light' ? 'bg-slate-50 border-slate-300 text-slate-900 focus:border-[#FF5500]' : 'bg-black/40 border-white/10 text-white focus:border-[#FF5500]'
+                            currentTheme === 'light' ? 'bg-slate-50 border-slate-300 text-slate-900 focus:border-brand' : 'bg-black/40 border-white/10 text-white focus:border-brand'
                           }`}
                           placeholder="e.g., Priyanku Sarma"
                         />
@@ -14503,7 +15076,7 @@ export default function App() {
                               data: { ...editingItem.data, role: ev.target.value }
                             })}
                             className={`w-full p-2.5 rounded-lg border outline-none text-xs ${
-                              currentTheme === 'light' ? 'bg-slate-50 border-slate-300 text-slate-900 focus:border-[#FF5500]' : 'bg-black/40 border-white/10 text-white focus:border-[#FF5500]'
+                              currentTheme === 'light' ? 'bg-slate-50 border-slate-300 text-slate-900 focus:border-brand' : 'bg-black/40 border-white/10 text-white focus:border-brand'
                             }`}
                             placeholder="e.g., Wedding Client 2026"
                           />
@@ -14517,7 +15090,7 @@ export default function App() {
                               data: { ...editingItem.data, rating: parseInt(ev.target.value) || 5 }
                             })}
                             className={`w-full p-2.5 rounded-lg border outline-none text-xs ${
-                              currentTheme === 'light' ? 'bg-slate-50 border-slate-300 text-slate-900 focus:border-[#FF5500]' : 'bg-black/45 border-white/10 text-white focus:border-[#FF5500]'
+                              currentTheme === 'light' ? 'bg-slate-50 border-slate-300 text-slate-900 focus:border-brand' : 'bg-black/45 border-white/10 text-white focus:border-brand'
                             }`}
                           >
                             <option value="5">★★★★★ 5 Stars</option>
@@ -14550,7 +15123,7 @@ export default function App() {
                             data: { ...editingItem.data, avatar: ev.target.value }
                           })}
                           className={`w-full p-2.5 rounded-lg border outline-none text-xs ${
-                            currentTheme === 'light' ? 'bg-slate-50 border-slate-300 text-slate-900 focus:border-[#FF5500]' : 'bg-black/40 border-white/10 text-white focus:border-[#FF5500]'
+                            currentTheme === 'light' ? 'bg-slate-50 border-slate-300 text-slate-900 focus:border-brand' : 'bg-black/40 border-white/10 text-white focus:border-brand'
                           }`}
                           placeholder="e.g., https://images.unsplash.com/photo-..."
                         />
@@ -14567,7 +15140,7 @@ export default function App() {
                             data: { ...editingItem.data, comment: ev.target.value }
                           })}
                           className={`w-full p-2.5 rounded-lg border outline-none text-xs font-sans ${
-                            currentTheme === 'light' ? 'bg-slate-50 border-slate-300 text-slate-900 focus:border-[#FF5500]' : 'bg-black/40 border-white/10 text-white focus:border-[#FF5500]'
+                            currentTheme === 'light' ? 'bg-slate-50 border-slate-300 text-slate-900 focus:border-brand' : 'bg-black/40 border-white/10 text-white focus:border-brand'
                           }`}
                         />
                       </div>
@@ -15173,7 +15746,7 @@ export default function App() {
                             data: { ...editingItem.data, name: ev.target.value }
                           })}
                           className={`w-full p-2.5 rounded-lg border outline-none text-xs ${
-                            currentTheme === 'light' ? 'bg-slate-50 border-slate-300 text-slate-900 focus:border-[#FF5500]' : 'bg-black/40 border-white/10 text-white focus:border-[#FF5500]'
+                            currentTheme === 'light' ? 'bg-slate-50 border-slate-300 text-slate-900 focus:border-brand' : 'bg-black/40 border-white/10 text-white focus:border-brand'
                           }`}
                         />
                       </div>
@@ -15190,7 +15763,7 @@ export default function App() {
                               data: { ...editingItem.data, price: ev.target.value }
                             })}
                             className={`w-full p-2.5 rounded-lg border outline-none text-xs ${
-                              currentTheme === 'light' ? 'bg-slate-50 border-slate-300 text-slate-900 focus:border-[#FF5500]' : 'bg-black/40 border-white/10 text-white focus:border-[#FF5500]'
+                              currentTheme === 'light' ? 'bg-slate-50 border-slate-300 text-slate-900 focus:border-brand' : 'bg-black/40 border-white/10 text-white focus:border-brand'
                             }`}
                           />
                         </div>
@@ -15205,7 +15778,7 @@ export default function App() {
                               data: { ...editingItem.data, badge: ev.target.value }
                             })}
                             className={`w-full p-2.5 rounded-lg border outline-none text-xs ${
-                              currentTheme === 'light' ? 'bg-slate-50 border-slate-300 text-slate-900 focus:border-[#FF5500]' : 'bg-black/40 border-white/10 text-white focus:border-[#FF5500]'
+                              currentTheme === 'light' ? 'bg-slate-50 border-slate-300 text-slate-900 focus:border-brand' : 'bg-black/40 border-white/10 text-white focus:border-brand'
                             }`}
                           />
                         </div>
@@ -15222,7 +15795,7 @@ export default function App() {
                             data: { ...editingItem.data, description: ev.target.value }
                           })}
                           className={`w-full p-2.5 rounded-lg border outline-none text-xs font-sans ${
-                            currentTheme === 'light' ? 'bg-slate-50 border-slate-300 text-slate-900 focus:border-[#FF5500]' : 'bg-black/40 border-white/10 text-white focus:border-[#FF5500]'
+                            currentTheme === 'light' ? 'bg-slate-50 border-slate-300 text-slate-900 focus:border-brand' : 'bg-black/40 border-white/10 text-white focus:border-brand'
                           }`}
                         />
                       </div>
@@ -15239,7 +15812,7 @@ export default function App() {
                               data: { ...editingItem.data, licenseType: ev.target.value }
                             })}
                             className={`w-full p-2.5 rounded-lg border outline-none text-xs ${
-                              currentTheme === 'light' ? 'bg-slate-50 border-slate-300 text-slate-900 focus:border-[#FF5500]' : 'bg-black/40 border-white/10 text-white focus:border-[#FF5500]'
+                              currentTheme === 'light' ? 'bg-slate-50 border-slate-300 text-slate-900 focus:border-brand' : 'bg-black/40 border-white/10 text-white focus:border-brand'
                             }`}
                           />
                         </div>
@@ -15254,7 +15827,7 @@ export default function App() {
                               data: { ...editingItem.data, category: ev.target.value }
                             })}
                             className={`w-full p-2.5 rounded-lg border outline-none text-xs ${
-                              currentTheme === 'light' ? 'bg-slate-50 border-slate-300 text-slate-900 focus:border-[#FF5500]' : 'bg-black/40 border-white/10 text-white focus:border-[#FF5500]'
+                              currentTheme === 'light' ? 'bg-slate-50 border-slate-300 text-slate-900 focus:border-brand' : 'bg-black/40 border-white/10 text-white focus:border-brand'
                             }`}
                           />
                         </div>
@@ -15281,7 +15854,7 @@ export default function App() {
                             data: { ...editingItem.data, imageUrl: ev.target.value }
                           })}
                           className={`w-full p-2.5 rounded-lg border outline-none text-xs ${
-                            currentTheme === 'light' ? 'bg-slate-50 border-slate-300 text-slate-900 focus:border-[#FF5500]' : 'bg-black/40 border-white/10 text-white focus:border-[#FF5500]'
+                            currentTheme === 'light' ? 'bg-slate-50 border-slate-300 text-slate-900 focus:border-brand' : 'bg-black/40 border-white/10 text-white focus:border-brand'
                           }`}
                         />
                       </div>
@@ -15298,7 +15871,7 @@ export default function App() {
                           })}
                           placeholder="e.g. 1 PC Activation, Free Technical Support, 100% Genuine Retail Key"
                           className={`w-full p-2.5 rounded-lg border outline-none text-xs ${
-                            currentTheme === 'light' ? 'bg-slate-50 border-slate-300 text-slate-900 focus:border-[#FF5500]' : 'bg-black/40 border-white/10 text-white focus:border-[#FF5500]'
+                            currentTheme === 'light' ? 'bg-slate-50 border-slate-300 text-slate-900 focus:border-brand' : 'bg-black/40 border-white/10 text-white focus:border-brand'
                           }`}
                         />
                       </div>
@@ -15315,7 +15888,7 @@ export default function App() {
                           })}
                           placeholder="e.g. Compatible with Windows 10 & 11"
                           className={`w-full p-2.5 rounded-lg border outline-none text-xs ${
-                            currentTheme === 'light' ? 'bg-slate-50 border-slate-300 text-slate-900 focus:border-[#FF5500]' : 'bg-black/40 border-white/10 text-white focus:border-[#FF5500]'
+                            currentTheme === 'light' ? 'bg-slate-50 border-slate-300 text-slate-900 focus:border-brand' : 'bg-black/40 border-white/10 text-white focus:border-brand'
                           }`}
                         />
                       </div>
@@ -15332,7 +15905,7 @@ export default function App() {
                           })}
                           placeholder="e.g. Instant Digital Delivery • OEM/Retail Activation • Global"
                           className={`w-full p-2.5 rounded-lg border outline-none text-xs ${
-                            currentTheme === 'light' ? 'bg-slate-50 border-slate-300 text-slate-900 focus:border-[#FF5500]' : 'bg-black/40 border-white/10 text-white focus:border-[#FF5500]'
+                            currentTheme === 'light' ? 'bg-slate-50 border-slate-300 text-slate-900 focus:border-brand' : 'bg-black/40 border-white/10 text-white focus:border-brand'
                           }`}
                         />
                       </div>
@@ -15348,7 +15921,7 @@ export default function App() {
                           })}
                           placeholder="e.g. https://www.microsoft.com/d/windows-11-pro/..."
                           className={`w-full p-2.5 rounded-lg border outline-none text-xs ${
-                            currentTheme === 'light' ? 'bg-slate-50 border-slate-300 text-slate-900 focus:border-[#FF5500]' : 'bg-black/40 border-white/10 text-white focus:border-[#FF5500]'
+                            currentTheme === 'light' ? 'bg-slate-50 border-slate-300 text-slate-900 focus:border-brand' : 'bg-black/40 border-white/10 text-white focus:border-brand'
                           }`}
                         />
                       </div>
@@ -15369,7 +15942,7 @@ export default function App() {
                     <button
                       type="submit"
                       disabled={isSaving}
-                      className={`px-5 py-2 rounded-lg bg-[#FF5500] hover:bg-[#FF4400] text-white font-extrabold uppercase tracking-wider text-[10px] shadow-lg cursor-pointer flex items-center justify-center gap-1.5 transition-all ${
+                      className={`px-5 py-2 rounded-lg bg-brand hover:bg-brand-hover text-white font-extrabold uppercase tracking-wider text-[10px] shadow-lg cursor-pointer flex items-center justify-center gap-1.5 transition-all ${
                         isSaving ? 'opacity-70 cursor-not-allowed' : ''
                       }`}
                     >
@@ -15406,7 +15979,7 @@ export default function App() {
           >
             <div className={`w-8 h-8 rounded-xl shrink-0 flex items-center justify-center font-bold text-xs ${
               activeToast.type === 'success' 
-                ? 'bg-[#FF5500]/10 text-[#FF5500]' 
+                ? 'bg-brand/10 text-brand' 
                 : activeToast.type === 'error'
                   ? 'bg-rose-500/10 text-rose-500' 
                   : 'bg-indigo-500/10 text-indigo-400'
@@ -15418,7 +15991,7 @@ export default function App() {
             
             <div className="flex-1 min-w-0 pr-2">
               <span className={`text-[9px] uppercase font-bold tracking-widest block ${
-                activeToast.type === 'success' ? 'text-[#FF5500]' : activeToast.type === 'error' ? 'text-rose-500' : 'text-indigo-400'
+                activeToast.type === 'success' ? 'text-brand' : activeToast.type === 'error' ? 'text-rose-500' : 'text-indigo-400'
               }`}>
                 {activeToast.type === 'success' ? 'SUCCESS SECURED' : activeToast.type === 'error' ? 'ACTION NOTICE' : 'SYSTEM UPDATE'}
               </span>
@@ -15429,7 +16002,7 @@ export default function App() {
 
             <button
               onClick={() => setActiveToast(null)}
-              className="text-slate-400 hover:text-[#FF5500] mt-0.5 transition-colors cursor-pointer text-xs"
+              className="text-slate-400 hover:text-brand mt-0.5 transition-colors cursor-pointer text-xs"
             >
               ✕
             </button>
@@ -15451,11 +16024,11 @@ export default function App() {
               }`}
             >
               <div className="flex items-center gap-2 border-b pb-3 border-slate-200/50 dark:border-white/5">
-                <div className="w-10 h-10 rounded-full bg-[#FF5500]/10 flex items-center justify-center text-[#FF5500]">
+                <div className="w-10 h-10 rounded-full bg-brand/10 flex items-center justify-center text-brand">
                   ⚠️
                 </div>
                 <div>
-                  <span className="text-[10px] uppercase font-bold tracking-widest text-[#FF5500]">Action Confirmation</span>
+                  <span className="text-[10px] uppercase font-bold tracking-widest text-brand">Action Confirmation</span>
                   <h4 className={`text-sm font-black ${currentTheme === 'light' ? 'text-slate-900' : 'text-white'}`}>Please Verify Decision</h4>
                 </div>
               </div>
@@ -15485,7 +16058,7 @@ export default function App() {
                     activeConfirm.onConfirm();
                     setActiveConfirm(null);
                   }}
-                  className="px-5 py-2 rounded-lg bg-[#FF5500] hover:bg-[#FF4400] text-white font-extrabold uppercase tracking-wider text-[10px] shadow-lg cursor-pointer transition-all hover:scale-[1.02]"
+                  className="px-5 py-2 rounded-lg bg-brand hover:bg-brand-hover text-white font-extrabold uppercase tracking-wider text-[10px] shadow-lg cursor-pointer transition-all hover:scale-[1.02]"
                 >
                   Proceed Action
                 </button>
@@ -15555,7 +16128,13 @@ export default function App() {
             animate={{ opacity: 1, scale: 1 }}
             exit={{ opacity: 0, scale: 0.99 }}
             transition={{ duration: 0.2 }}
-            className="fixed inset-0 z-[100] overflow-y-auto bg-[#0a0b12]"
+            className={`fixed inset-0 z-[100] overflow-y-auto ${
+              currentTheme === 'light'
+                ? 'bg-[#FAF9F5]'
+                : currentTheme === 'mono'
+                  ? 'bg-black'
+                  : 'bg-[#0F0F13]'
+            }`}
           >
             <React.Suspense fallback={<ComponentLoader />}>
               <PixelFixVault

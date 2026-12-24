@@ -7,6 +7,7 @@ export interface VaultLink {
 export interface VaultFolder {
   id: string;
   name: string;
+  parentId?: string | null;
   color?: string;
   createdAt?: string;
   updatedAt?: string;
@@ -30,9 +31,104 @@ export interface VaultItem {
   folder?: string;
   fileDataUrl?: string;
   isProtected?: boolean;
+  checksum?: string;
+  encrypted?: boolean;
+  revision?: number;
+  deletedAt?: string | null;
+  originalFolder?: string;
+  trashedBy?: string;
 }
 
 export type SyncStatus = 'live' | 'syncing' | 'offline';
+export type SortField = 'updatedAt' | 'name' | 'sizeBytes' | 'fileType';
+export type SortDirection = 'asc' | 'desc';
+export type DuplicateMode = 'rename' | 'replace' | 'skip';
+
+export interface VaultSettings {
+  mainTimeoutMinutes: number;
+  secretTimeoutMinutes: number;
+  maxUploadMb: number;
+  defaultDuplicateMode: DuplicateMode;
+  recoveryEmail?: string;
+  maskedRecoveryEmail?: string;
+  updatedAt?: string;
+}
+
+export interface VaultAuditEvent {
+  id: string;
+  timestamp: string;
+  event: string;
+  scope: 'main' | 'secret' | 'system';
+  status: 'success' | 'warning' | 'failure';
+  message: string;
+  ipMasked: string;
+  device: string;
+}
+
+export interface VaultSessionInfo {
+  jti: string;
+  scope: 'main' | 'secret';
+  device: string;
+  ipMasked: string;
+  createdAt: number;
+  lastActiveAt: number;
+  expiresInSec: number;
+  isCurrent: boolean;
+}
+
+export interface VaultAdminOverview {
+  storage: {
+    mainBytes: number;
+    trashBytes: number;
+    secretBytes: number;
+    diskBytes: number;
+    totalLogicalBytes: number;
+  };
+  main: {
+    initialized: boolean;
+    activeFiles: number;
+    trashedFiles: number;
+    folders: number;
+    typeCounts: Record<string, number>;
+    lastUpdated: string | null;
+  };
+  secret: {
+    initialized: boolean;
+    activeFiles: number;
+    trashedFiles: number;
+    folders: number;
+    activeSessions: number;
+  };
+  security: {
+    encryptionActive: boolean;
+    encryptionAlgorithm: string;
+    passwordHashAlgorithm: string;
+    keySource: string;
+    failedAuthCount: number;
+    activeLockouts: number;
+  };
+  sessions: VaultSessionInfo[];
+  auditLogs: VaultAuditEvent[];
+  recentActivity: Array<{
+    id: string;
+    name: string;
+    folder: string;
+    fileType: string;
+    sizeBytes: number;
+    updatedAt: string;
+  }>;
+  settings: VaultSettings;
+}
+
+export interface QueuedOfflineOp {
+  id: string;
+  scope: 'main' | 'secret';
+  method: 'POST' | 'PATCH' | 'DELETE';
+  url: string;
+  body?: unknown;
+  label: string;
+  queuedAt: number;
+}
 
 export interface VaultBroadcastMessage {
   sourceId: string;
@@ -46,13 +142,15 @@ export interface VaultBroadcastMessage {
 }
 
 export const VAULT_INACTIVITY_TIMEOUT_MS = 5 * 60 * 1000;
-export const PRIVATE_FOLDER_KEY = '__PRIVATE_FOLDER__';
+export const SECRET_VAULT_KEY = '__SECRET_VAULT__';
+export const TRASH_VIEW_KEY = '__TRASH__';
+export const DASHBOARD_VIEW_KEY = '__DASHBOARD__';
 export const TECH_LINKS_KEY = '__TECH_LINKS__';
 export const DEFAULT_VAULT_FOLDER = '01 – Windows';
-export const DEFAULT_PRIVATE_SUBFOLDER = 'General Private';
-export const INVALID_PASSWORD_TEXT = 'Incorrect Password. Please Try Again.';
+export const DEFAULT_SECRET_FOLDER = 'General Private';
+export const INVALID_PASSWORD_TEXT = 'Incorrect password. Please check your credentials and try again.';
 export const MAX_UPLOAD_BYTES = 50 * 1024 * 1024;
-export const VAULT_BROADCAST_CHANNEL = 'techvanta_vault_sync_v2';
+export const VAULT_BROADCAST_CHANNEL = 'techvanta_vault_sync_v3';
 
 export function sanitizePasswordInput(raw: string): string {
   if (typeof raw !== 'string') return '';
@@ -87,8 +185,7 @@ export function formatShortDate(iso?: string): string {
   if (!iso) return '—';
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) return '—';
-  const now = Date.now();
-  const diffSec = Math.floor((now - date.getTime()) / 1000);
+  const diffSec = Math.floor((Date.now() - date.getTime()) / 1000);
   if (diffSec >= 0 && diffSec < 60) return 'Just now';
   if (diffSec >= 60 && diffSec < 3600) return `${Math.floor(diffSec / 60)}m ago`;
   if (diffSec >= 3600 && diffSec < 86400) return `${Math.floor(diffSec / 3600)}h ago`;
@@ -96,6 +193,19 @@ export function formatShortDate(iso?: string): string {
     month: 'short',
     day: 'numeric',
     year: date.getFullYear() !== new Date().getFullYear() ? 'numeric' : undefined
+  });
+}
+
+export function formatExactDate(iso?: string | number): string {
+  if (!iso) return '—';
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return '—';
+  return date.toLocaleString(undefined, {
+    month: 'short',
+    day: 'numeric',
+    year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit'
   });
 }
 
@@ -119,44 +229,76 @@ export function isSafeExternalUrl(rawUrl: string): boolean {
 
 export function isImageItem(item: VaultItem): boolean {
   if (['jpg', 'jpeg', 'png', 'webp'].includes(item.fileType)) return true;
-  if (item.mimeType && item.mimeType.toLowerCase().startsWith('image/')) return true;
-  return false;
+  return Boolean(item.mimeType && item.mimeType.toLowerCase().startsWith('image/'));
 }
 
 export function isPdfItem(item: VaultItem): boolean {
-  if (item.fileType === 'pdf') return true;
-  if (item.mimeType && item.mimeType.toLowerCase() === 'application/pdf') return true;
-  return false;
+  return item.fileType === 'pdf' || Boolean(item.mimeType && item.mimeType.toLowerCase() === 'application/pdf');
+}
+
+export function isMediaItem(item: VaultItem): boolean {
+  if (!item.mimeType) return false;
+  const lower = item.mimeType.toLowerCase();
+  return lower.startsWith('audio/') || lower.startsWith('video/');
 }
 
 export function isTextItem(item: VaultItem): boolean {
-  if (item.fileType === 'text') return true;
-  if (typeof item.content === 'string') return true;
-  return false;
+  return item.fileType === 'text' || typeof item.content === 'string';
 }
 
 export function getItemTypeLabel(item: VaultItem): string {
   switch (item.fileType) {
-    case 'text':
-      return 'Text';
-    case 'pdf':
-      return 'PDF';
+    case 'text': return 'Note';
+    case 'pdf': return 'PDF';
     case 'doc':
-    case 'docx':
-      return 'Doc';
+    case 'docx': return 'Document';
     case 'xls':
-    case 'xlsx':
-      return 'Sheet';
-    case 'zip':
-      return 'Archive';
+    case 'xlsx': return 'Spreadsheet';
+    case 'zip': return 'Archive';
     case 'jpg':
     case 'jpeg':
     case 'png':
-    case 'webp':
-      return 'Image';
-    default:
-      return 'File';
+    case 'webp': return 'Image';
+    default: return 'File';
   }
+}
+
+export function buildFolderBreadcrumbs(folders: VaultFolder[], targetFolderName: string): VaultFolder[] {
+  const target = folders.find((f) => f.name === targetFolderName);
+  if (!target) return [];
+  const trail: VaultFolder[] = [];
+  const visited = new Set<string>();
+  let curr: VaultFolder | undefined = target;
+  while (curr && !visited.has(curr.id)) {
+    visited.add(curr.id);
+    trail.unshift(curr);
+    curr = curr.parentId ? folders.find((f) => f.id === curr!.parentId) : undefined;
+  }
+  return trail;
+}
+
+export function buildFolderTree(folders: VaultFolder[]): Array<VaultFolder & { depth: number }> {
+  const ordered: Array<VaultFolder & { depth: number }> = [];
+  const visited = new Set<string>();
+
+  const visit = (parentId: string | null, depth: number) => {
+    const children = folders.filter((f) => {
+      if (visited.has(f.id)) return false;
+      const pId = f.parentId && folders.some((cand) => cand.id === f.parentId) ? f.parentId : null;
+      return pId === parentId;
+    });
+    for (const child of children) {
+      visited.add(child.id);
+      ordered.push({ ...child, depth });
+      visit(child.id, Math.min(4, depth + 1));
+    }
+  };
+
+  visit(null, 0);
+  for (const f of folders) {
+    if (!visited.has(f.id)) ordered.push({ ...f, depth: 0 });
+  }
+  return ordered;
 }
 
 export function createClientRequestId(prefix = 'req'): string {
@@ -174,7 +316,7 @@ export function publishVaultBroadcast(message: VaultBroadcastMessage): void {
     channel.postMessage(message);
     channel.close();
   } catch {
-    // BroadcastChannel unavailable in restricted contexts
+    // ignore
   }
 }
 
@@ -182,9 +324,7 @@ export function subscribeVaultBroadcast(
   sourceId: string,
   handler: (message: VaultBroadcastMessage) => void
 ): () => void {
-  if (typeof window === 'undefined' || typeof BroadcastChannel === 'undefined') {
-    return () => {};
-  }
+  if (typeof window === 'undefined' || typeof BroadcastChannel === 'undefined') return () => {};
   try {
     const channel = new BroadcastChannel(VAULT_BROADCAST_CHANNEL);
     channel.onmessage = (event: MessageEvent<VaultBroadcastMessage>) => {
@@ -193,11 +333,7 @@ export function subscribeVaultBroadcast(
       handler(msg);
     };
     return () => {
-      try {
-        channel.close();
-      } catch {
-        // ignore close error
-      }
+      try { channel.close(); } catch { /* ignore */ }
     };
   } catch {
     return () => {};

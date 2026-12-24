@@ -406,8 +406,8 @@ Please advise on matching cabinetry cable routing, custom cooling loop, and door
   const inputStyle = isMono
     ? 'bg-black border border-white/40 text-white rounded-lg p-2 text-xs focus:border-white font-mono outline-none'
     : isDark
-      ? 'bg-zinc-950 border border-zinc-800 text-zinc-200 rounded-lg p-2.5 text-xs focus:border-[#FF5500] focus:ring-1 focus:ring-[#FF5500] outline-none transition-colors'
-      : 'bg-white border border-slate-200 text-slate-800 rounded-lg p-2.5 text-xs focus:border-[#FF5500] focus:ring-1 focus:ring-[#FF5500] outline-none transition-colors shadow-sm';
+      ? 'bg-zinc-950 border border-zinc-800 text-zinc-200 rounded-lg p-2.5 text-xs focus:border-brand focus:ring-1 focus:ring-brand outline-none transition-colors'
+      : 'bg-white border border-slate-200 text-slate-800 rounded-lg p-2.5 text-xs focus:border-brand focus:ring-1 focus:ring-brand outline-none transition-colors shadow-sm';
 
   const counterBtnStyle = isMono
     ? 'p-1 rounded border border-white/40 text-white hover:border-white'
@@ -419,7 +419,7 @@ Please advise on matching cabinetry cable routing, custom cooling loop, and door
   const strokeColorPrimary = isMono ? 'rgba(255,255,255,0.15)' : isDark ? 'rgba(255,85,0,0.15)' : 'rgba(255,85,0,0.06)';
   const strokeColorSecondary = isMono ? 'rgba(255,255,255,0.1)' : isDark ? 'rgba(99,102,241,0.15)' : 'rgba(99,102,241,0.06)';
   const strokeColorGrid = isMono ? 'rgba(255,255,255,0.02)' : isDark ? 'rgba(255,255,255,0.02)' : 'rgba(0,0,0,0.02)';
-  const textColorAccent = isMono ? 'text-white/20' : isDark ? 'text-[#FF5500]/20' : 'text-[#FF5500]/15';
+  const textColorAccent = isMono ? 'text-white/20' : isDark ? 'text-brand/20' : 'text-brand/15';
   const textSecondaryAccent = isMono ? 'text-white/10' : isDark ? 'text-indigo-500/20' : 'text-indigo-500/15';
 
   return (
@@ -558,7 +558,7 @@ Please advise on matching cabinetry cable routing, custom cooling loop, and door
 
         {/* 4. Moving/Floating Energy Particles */}
         <div className="absolute inset-0">
-          <div className={`absolute w-1.5 h-1.5 rounded-full ${isMono ? 'bg-white' : 'bg-[#FF5500]'} blur-[1px] anim-particle-1`} />
+          <div className={`absolute w-1.5 h-1.5 rounded-full ${isMono ? 'bg-white' : 'bg-brand'} blur-[1px] anim-particle-1`} />
           <div className={`absolute w-2.5 h-2.5 rounded-full ${isMono ? 'bg-white/80' : 'bg-indigo-500'} blur-[1px] anim-particle-2`} />
           <div className={`absolute w-1 h-1 rounded-full ${isMono ? 'bg-white/60' : 'bg-amber-400'} blur-[0.5px] anim-particle-3`} />
           <div className={`absolute w-2 h-2 rounded-full ${isMono ? 'bg-white/70' : 'bg-indigo-400'} blur-[1.5px] anim-particle-4`} />
@@ -570,7 +570,7 @@ Please advise on matching cabinetry cable routing, custom cooling loop, and door
           <div>INPUT: AC 100-240V ~ 50-60Hz</div>
           <div>DC OUTPUT: +12V | +5V | +3.3V</div>
           <div className="flex items-center justify-end gap-1 font-bold text-[10px]">
-            <Zap className="w-3 h-3 text-[#FF5500] anim-pulse-glow" />
+            <Zap className="w-3 h-3 text-brand anim-pulse-glow" />
             <span>80 PLUS GOLD SIMULATION</span>
           </div>
         </div>
@@ -613,7 +613,7 @@ Please advise on matching cabinetry cable routing, custom cooling loop, and door
       <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4 border-b border-zinc-500/10 pb-6 mb-6 relative z-10">
         <div className="text-left space-y-1">
           <div className="flex items-center gap-2">
-            <Activity className="w-5 h-5 text-[#FF5500] animate-pulse" />
+            <Activity className="w-5 h-5 text-brand animate-pulse" />
             <h1 className={`text-xl md:text-2xl font-black uppercase tracking-tight ${isMono ? 'font-mono' : 'font-sans'}`}>
               SMPS PSU Power Calculator
             </h1>
@@ -628,7 +628,7 @@ Please advise on matching cabinetry cable routing, custom cooling loop, and door
           className={`flex items-center gap-1.5 py-1.5 px-3 rounded-lg text-xs font-bold transition-all border ${
             isMono 
               ? 'border-white text-white hover:bg-white hover:text-black font-mono' 
-              : 'border-[#FF5500]/20 bg-[#FF5500]/5 text-[#FF5500] hover:bg-[#FF5500]/10 active:scale-95'
+              : 'border-brand/20 bg-brand/5 text-brand hover:bg-brand/10 active:scale-95'
           }`}
         >
           <RotateCcw className="w-3.5 h-3.5" />
@@ -648,7 +648,7 @@ Please advise on matching cabinetry cable routing, custom cooling loop, and door
             id="silicon-core-engines-section"
           >
             <div className="flex items-center gap-2 border-b border-zinc-500/5 pb-2.5 mb-4">
-              <Cpu className="w-4 h-4 text-[#FF5500]" />
+              <Cpu className="w-4 h-4 text-brand" />
               <h3 className={`text-xs font-extrabold uppercase tracking-widest ${isMono ? 'font-mono' : 'font-sans'}`}>
                 1. Silicon Core Engines
               </h3>
@@ -660,7 +660,7 @@ Please advise on matching cabinetry cable routing, custom cooling loop, and door
               <div ref={cpuRef} className={`space-y-1.5 text-left relative ${isCpuOpen ? 'z-50' : 'z-20'}`}>
                 <label className="text-[10px] font-extrabold uppercase tracking-wide flex justify-between">
                   <span>Processor (CPU)</span>
-                  {selectedCpu && <span className="text-[9px] text-[#FF5500] font-mono">{selectedCpu.socket}</span>}
+                  {selectedCpu && <span className="text-[9px] text-brand font-mono">{selectedCpu.socket}</span>}
                 </label>
 
                 <div className="relative">
@@ -681,18 +681,18 @@ Please advise on matching cabinetry cable routing, custom cooling loop, and door
                       isMono 
                         ? 'bg-black border border-white/40 text-white font-mono focus:border-white outline-none' 
                         : isDark 
-                          ? 'bg-zinc-950 border border-zinc-800 text-zinc-200 focus:border-[#FF5500] focus:ring-1 focus:ring-[#FF5500] outline-none' 
-                          : 'bg-white border border-slate-200 text-slate-800 focus:border-[#FF5500] focus:ring-1 focus:ring-[#FF5500] outline-none shadow-sm'
-                    } text-left font-bold relative z-40 cursor-text hover:border-[#FF5500]/50`}
+                          ? 'bg-zinc-950 border border-zinc-800 text-zinc-200 focus:border-brand focus:ring-1 focus:ring-brand outline-none' 
+                          : 'bg-white border border-slate-200 text-slate-800 focus:border-brand focus:ring-1 focus:ring-brand outline-none shadow-sm'
+                    } text-left font-bold relative z-40 cursor-text hover:border-brand/50`}
                   />
                   {/* Cpu icon inside the input on the left */}
                   <div className="absolute left-3.5 top-1/2 -translate-y-1/2 text-zinc-500 pointer-events-none z-40">
-                    <Cpu className="w-4 h-4 text-[#FF5500]" />
+                    <Cpu className="w-4 h-4 text-brand" />
                   </div>
                   {/* Search / Chevron / Clear icon on the right */}
                   <div className="absolute right-3.5 top-1/2 -translate-y-1/2 flex items-center gap-1.5 z-40">
                     {selectedCpu && !isCpuOpen && (
-                      <span className="text-[9px] bg-[#FF5500]/10 border border-[#FF5500]/20 text-[#FF5500] px-1.5 py-0.5 rounded font-mono font-bold select-none">
+                      <span className="text-[9px] bg-brand/10 border border-brand/20 text-brand px-1.5 py-0.5 rounded font-mono font-bold select-none">
                         {selectedCpu.socket}
                       </span>
                     )}
@@ -710,7 +710,7 @@ Please advise on matching cabinetry cable routing, custom cooling loop, and door
                         }}
                         className="p-1 rounded-full hover:bg-zinc-500/10 text-zinc-400 cursor-pointer"
                       >
-                        <X className="w-3.5 h-3.5 text-zinc-500 hover:text-[#FF5500]" />
+                        <X className="w-3.5 h-3.5 text-zinc-500 hover:text-brand" />
                       </button>
                     ) : (
                       <Search className="w-3.5 h-3.5 text-zinc-500" />
@@ -757,7 +757,7 @@ Please advise on matching cabinetry cable routing, custom cooling loop, and door
                               }}
                               className={`text-[9px] font-bold px-2 py-1 rounded-md shrink-0 transition-colors uppercase tracking-wider ${
                                 cpuCategory === tab.id 
-                                  ? 'bg-[#FF5500] text-white shadow-sm' 
+                                  ? 'bg-brand text-white shadow-sm' 
                                   : isMono 
                                     ? 'hover:bg-neutral-800 border border-white/20 text-white font-mono' 
                                     : isDark 
@@ -784,7 +784,7 @@ Please advise on matching cabinetry cable routing, custom cooling loop, and door
                             }}
                             className={`w-full p-2.5 text-left text-xs rounded-xl flex items-center justify-between border transition-all ${
                               !selectedCpuId 
-                                ? 'border-[#FF5500] bg-[#FF5500]/10 text-[#FF5500] font-black' 
+                                ? 'border-brand bg-brand/10 text-brand font-black' 
                                 : isMono
                                   ? 'border-white/20 text-zinc-400 hover:border-white bg-black'
                                   : isDark
@@ -796,7 +796,7 @@ Please advise on matching cabinetry cable routing, custom cooling loop, and door
                               <span className="w-1.5 h-1.5 rounded-full bg-red-500 animate-pulse" />
                               <span className="font-semibold text-[11px]">None / Integrated Graphics Only</span>
                             </div>
-                            {!selectedCpuId && <Check className="w-3.5 h-3.5 text-[#FF5500]" />}
+                            {!selectedCpuId && <Check className="w-3.5 h-3.5 text-brand" />}
                           </button>
 
                           {Object.keys(groupedCpus).length === 0 ? (
@@ -824,7 +824,7 @@ Please advise on matching cabinetry cable routing, custom cooling loop, and door
                                       }}
                                       className={`w-full p-2.5 text-left rounded-lg transition-all flex items-center justify-between border ${
                                         selectedCpuId === cpu.id
-                                          ? 'border-[#FF5500] bg-[#FF5500]/10 text-[#FF5500] dark:text-[#FF5500] font-bold'
+                                          ? 'border-brand bg-brand/10 text-brand dark:text-brand font-bold'
                                           : isMono
                                             ? 'border-white/10 hover:border-white bg-neutral-950 text-white font-mono'
                                             : isDark
@@ -833,7 +833,7 @@ Please advise on matching cabinetry cable routing, custom cooling loop, and door
                                       }`}
                                     >
                                       <div className="flex flex-col text-left truncate pr-2">
-                                        <span className={`text-[11px] font-bold truncate ${selectedCpuId === cpu.id && !isMono ? 'text-[#FF5500]' : ''}`}>
+                                        <span className={`text-[11px] font-bold truncate ${selectedCpuId === cpu.id && !isMono ? 'text-brand' : ''}`}>
                                           {cpu.name}
                                         </span>
                                         <span className="text-[9px] text-zinc-500 truncate mt-0.5 font-medium">
@@ -842,7 +842,7 @@ Please advise on matching cabinetry cable routing, custom cooling loop, and door
                                       </div>
                                       <span className={`font-mono text-[9px] px-1.5 py-0.5 rounded shrink-0 font-bold ${
                                         selectedCpuId === cpu.id 
-                                          ? 'bg-[#FF5500] text-white' 
+                                          ? 'bg-brand text-white' 
                                           : 'bg-zinc-500/10 text-zinc-400'
                                       }`}>
                                         {cpu.peak}W Peak
@@ -867,9 +867,9 @@ Please advise on matching cabinetry cable routing, custom cooling loop, and door
                         type="checkbox"
                         checked={overclockCpu}
                         onChange={(e) => setOverclockCpu(e.target.checked)}
-                        className="rounded border-zinc-700 accent-[#FF5500] w-3 h-3 cursor-pointer"
+                        className="rounded border-zinc-700 accent-brand w-3 h-3 cursor-pointer"
                       />
-                      <span className="hover:text-[#FF5500] transition-colors select-none">
+                      <span className="hover:text-brand transition-colors select-none">
                         CPU Overclock (+50W)
                       </span>
                     </label>
@@ -881,7 +881,7 @@ Please advise on matching cabinetry cable routing, custom cooling loop, and door
               <div ref={gpuRef} className={`space-y-1.5 text-left relative ${isGpuOpen ? 'z-50' : 'z-10'}`}>
                 <label className="text-[10px] font-extrabold uppercase tracking-wide flex justify-between">
                   <span>Graphics (GPU)</span>
-                  {selectedGpu && <span className="text-[9px] text-[#FF5500] font-mono">{selectedGpu.vram} VRAM</span>}
+                  {selectedGpu && <span className="text-[9px] text-brand font-mono">{selectedGpu.vram} VRAM</span>}
                 </label>
 
                 <div className="relative">
@@ -1088,9 +1088,9 @@ Please advise on matching cabinetry cable routing, custom cooling loop, and door
                         type="checkbox"
                         checked={overclockGpu}
                         onChange={(e) => setOverclockGpu(e.target.checked)}
-                        className="rounded border-zinc-700 accent-[#FF5500] w-3 h-3 cursor-pointer"
+                        className="rounded border-zinc-700 accent-brand w-3 h-3 cursor-pointer"
                       />
-                      <span className="hover:text-[#FF5500] transition-colors select-none">
+                      <span className="hover:text-brand transition-colors select-none">
                         Turbo / OC (+80W)
                       </span>
                     </label>
@@ -1148,7 +1148,7 @@ Please advise on matching cabinetry cable routing, custom cooling loop, and door
                         onClick={() => setCustomFormFactor(ff)}
                         className={`py-1.5 text-[10px] font-bold uppercase rounded-lg border transition-all ${
                           activeFormFactor === ff
-                            ? 'border-[#FF5500] bg-[#FF5500]/10 text-[#FF5500] font-black'
+                            ? 'border-brand bg-brand/10 text-brand font-black'
                             : isMono
                               ? 'border-white/20 text-neutral-400 hover:border-white'
                               : 'border-zinc-800 hover:bg-zinc-500/5 text-zinc-400'
@@ -1191,7 +1191,7 @@ Please advise on matching cabinetry cable routing, custom cooling loop, and door
                         <button
                           type="button"
                           onClick={() => setRamSticks(Math.max(1, ramSticks - 1))}
-                          className="p-1 hover:text-[#FF5500] transition-colors"
+                          className="p-1 hover:text-brand transition-colors"
                         >
                           <Minus className="w-3 h-3" />
                         </button>
@@ -1199,7 +1199,7 @@ Please advise on matching cabinetry cable routing, custom cooling loop, and door
                         <button
                           type="button"
                           onClick={() => setRamSticks(Math.min(8, ramSticks + 1))}
-                          className="p-1 hover:text-[#FF5500] transition-colors"
+                          className="p-1 hover:text-brand transition-colors"
                         >
                           <Plus className="w-3 h-3" />
                         </button>
@@ -1223,7 +1223,7 @@ Please advise on matching cabinetry cable routing, custom cooling loop, and door
                           onClick={() => setRamProfile(prof.id as any)}
                           className={`py-1 text-[9px] font-extrabold uppercase rounded-lg border transition-all ${
                             ramProfile === prof.id
-                              ? 'border-[#FF5500] bg-[#FF5500]/10 text-[#FF5500]'
+                              ? 'border-brand bg-brand/10 text-brand'
                               : isMono
                                 ? 'border-white/20 text-neutral-400 hover:border-white'
                                 : 'border-zinc-800 text-zinc-400 hover:bg-zinc-500/5'
@@ -1462,7 +1462,7 @@ Please advise on matching cabinetry cable routing, custom cooling loop, and door
                       <button
                         type="button"
                         onClick={() => setCaseFans(Math.max(0, caseFans - 1))}
-                        className="p-1 hover:text-[#FF5500] transition-colors"
+                        className="p-1 hover:text-brand transition-colors"
                       >
                         <Minus className="w-3 h-3" />
                       </button>
@@ -1470,7 +1470,7 @@ Please advise on matching cabinetry cable routing, custom cooling loop, and door
                       <button
                         type="button"
                         onClick={() => setCaseFans(Math.min(18, caseFans + 1))}
-                        className="p-1 hover:text-[#FF5500] transition-colors"
+                        className="p-1 hover:text-brand transition-colors"
                       >
                         <Plus className="w-3 h-3" />
                       </button>
@@ -1555,7 +1555,7 @@ Please advise on matching cabinetry cable routing, custom cooling loop, and door
                     onClick={() => setRgbController(!rgbController)}
                     className={`px-3 py-1 text-[9px] font-black uppercase rounded-lg border transition-all active:scale-95 ${
                       rgbController
-                        ? 'bg-[#FF5500]/10 border-[#FF5500]/20 text-[#FF5500]'
+                        ? 'bg-brand/10 border-brand/20 text-brand'
                         : isMono
                           ? 'border-white/20 text-neutral-500'
                           : 'bg-zinc-500/5 border-zinc-800 text-zinc-500'
@@ -1579,7 +1579,7 @@ Please advise on matching cabinetry cable routing, custom cooling loop, and door
                         type="checkbox"
                         checked={hasSoundCard}
                         onChange={(e) => setHasSoundCard(e.target.checked)}
-                        className="rounded border-zinc-700 accent-[#FF5500] w-3.5 h-3.5 cursor-pointer"
+                        className="rounded border-zinc-700 accent-brand w-3.5 h-3.5 cursor-pointer"
                       />
                       <span className="text-xs">Professional PCIe Sound Card / DAC</span>
                     </div>
@@ -1592,7 +1592,7 @@ Please advise on matching cabinetry cable routing, custom cooling loop, and door
                         type="checkbox"
                         checked={hasCaptureCard}
                         onChange={(e) => setHasCaptureCard(e.target.checked)}
-                        className="rounded border-zinc-700 accent-[#FF5500] w-3.5 h-3.5 cursor-pointer"
+                        className="rounded border-zinc-700 accent-brand w-3.5 h-3.5 cursor-pointer"
                       />
                       <span className="text-xs">4K Video Capture card (Elgato)</span>
                     </div>
@@ -1605,7 +1605,7 @@ Please advise on matching cabinetry cable routing, custom cooling loop, and door
                         type="checkbox"
                         checked={hasWifiCard}
                         onChange={(e) => setHasWifiCard(e.target.checked)}
-                        className="rounded border-zinc-700 accent-[#FF5500] w-3.5 h-3.5 cursor-pointer"
+                        className="rounded border-zinc-700 accent-brand w-3.5 h-3.5 cursor-pointer"
                       />
                       <span className="text-xs">Wi-Fi 7 / 10G Super Network Card</span>
                     </div>
@@ -1631,7 +1631,7 @@ Please advise on matching cabinetry cable routing, custom cooling loop, and door
                 : 'bg-slate-50 border-slate-200/90 shadow-lg'
           } relative overflow-hidden flex flex-col items-center text-center`}>
             
-            <div className="absolute top-3 left-3 bg-[#FF5500]/10 text-[#FF5500] border border-[#FF5500]/20 rounded-lg py-0.5 px-2 text-[9px] font-mono uppercase tracking-widest">
+            <div className="absolute top-3 left-3 bg-brand/10 text-brand border border-brand/20 rounded-lg py-0.5 px-2 text-[9px] font-mono uppercase tracking-widest">
               Live Diagnostics Load HUD
             </div>
 
@@ -1695,7 +1695,7 @@ Please advise on matching cabinetry cable routing, custom cooling loop, and door
               <span className="text-[10px] font-black uppercase tracking-widest text-zinc-500 block">
                 Recommended Power Supply (SMPS)
               </span>
-              <div className="text-4xl font-black font-mono tracking-tighter text-[#FF5500]">
+              <div className="text-4xl font-black font-mono tracking-tighter text-brand">
                 {recommendedPower.suggestedPsuSize === 0 ? '0W' : `${recommendedPower.suggestedPsuSize}W`}
               </div>
               <p className="text-[10px] text-zinc-500 max-w-xs mx-auto leading-normal font-sans">
@@ -1713,7 +1713,7 @@ Please advise on matching cabinetry cable routing, custom cooling loop, and door
               <span className="text-[10px] font-extrabold uppercase tracking-widest">
                 Custom Overhead Safety Headroom
               </span>
-              <span className="text-xs font-black font-mono text-[#FF5500]">+{safetyMargin}%</span>
+              <span className="text-xs font-black font-mono text-brand">+{safetyMargin}%</span>
             </div>
             
             <input
@@ -1724,7 +1724,7 @@ Please advise on matching cabinetry cable routing, custom cooling loop, and door
               disabled={isFormEmpty}
               value={safetyMargin}
               onChange={(e) => setSafetyMargin(Number(e.target.value))}
-              className={`w-full h-1 bg-zinc-800 rounded-lg appearance-none cursor-pointer accent-[#FF5500] ${
+              className={`w-full h-1 bg-zinc-800 rounded-lg appearance-none cursor-pointer accent-brand ${
                 isFormEmpty ? 'opacity-35 cursor-not-allowed' : ''
               }`}
             />
@@ -1869,8 +1869,8 @@ Please advise on matching cabinetry cable routing, custom cooling loop, and door
           )}
 
           {/* Local Doorstep Integration Banner */}
-          <div className="p-4 rounded-2xl bg-gradient-to-br from-[#FF5500]/5 to-indigo-500/5 border border-[#FF5500]/15 text-left space-y-3">
-            <h4 className="text-[10px] font-extrabold uppercase text-[#FF5500] tracking-widest flex items-center gap-1">
+          <div className="p-4 rounded-2xl bg-gradient-to-br from-brand/5 to-indigo-500/5 border border-brand/15 text-left space-y-3">
+            <h4 className="text-[10px] font-extrabold uppercase text-brand tracking-widest flex items-center gap-1">
               <Sparkles className="w-3.5 h-3.5 shrink-0" />
               <span>Assam Doorstep Assembly Integration</span>
             </h4>
@@ -1884,7 +1884,7 @@ Please advise on matching cabinetry cable routing, custom cooling loop, and door
               className={`w-full py-2.5 px-4 rounded-xl text-[11px] font-extrabold uppercase tracking-wider flex items-center justify-center gap-2 text-center shadow-md transition-all ${
                 isFormEmpty 
                   ? 'opacity-40 cursor-not-allowed bg-zinc-800 text-zinc-500' 
-                  : 'bg-[#FF5500] hover:bg-[#FF4400] text-white hover:shadow-[#FF5500]/20 active:scale-98 cursor-pointer'
+                  : 'bg-brand hover:bg-brand-hover text-white hover:shadow-brand/20 active:scale-98 cursor-pointer'
               }`}
             >
               <WhatsAppIcon size={12} />

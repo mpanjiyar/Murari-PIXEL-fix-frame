@@ -7,22 +7,28 @@ interface PixelFixBackgroundProps {
 
 const THEME_STYLES = {
   normal: {
-    accentColor: 'text-indigo-500/10 dark:text-[#FF5500]/10',
-    primaryShape: 'border-[#FF5500]/10 bg-[#FF5500]/2',
+    accentColor: 'text-brand/10',
+    primaryShape: 'border-brand/10 bg-brand/2',
     gridColor: 'border-white/5',
-    circuitColor: 'stroke-indigo-500/10 dark:stroke-[#FF5500]/15',
+    circuitColor: 'stroke-brand/15',
+    nodeFill: 'fill-brand/30',
+    textAccent: 'text-brand',
   },
   mono: {
     accentColor: 'text-zinc-400/5',
     primaryShape: 'border-zinc-500/10 bg-zinc-500/1',
     gridColor: 'border-zinc-800/5 dark:border-white/5',
     circuitColor: 'stroke-zinc-500/5 dark:stroke-white/5',
+    nodeFill: 'fill-zinc-400/20',
+    textAccent: 'text-zinc-400',
   },
   light: {
-    accentColor: 'text-indigo-600/6',
+    accentColor: 'text-brand/8',
     primaryShape: 'border-slate-300/30 bg-slate-100/50',
     gridColor: 'border-slate-200/50',
-    circuitColor: 'stroke-slate-300/30',
+    circuitColor: 'stroke-brand/20',
+    nodeFill: 'fill-brand/25',
+    textAccent: 'text-brand',
   },
 };
 
@@ -50,8 +56,8 @@ export const PixelFixBackground: React.FC<PixelFixBackgroundProps> = React.memo(
             className={`${style.circuitColor} animate-flow-dash`}
             strokeWidth="1.5"
           />
-          <circle cx="50" cy="150" r="3" className="fill-indigo-500/30 dark:fill-[#FF5500]/30" />
-          <circle cx="190" cy="400" r="2.5" className="fill-indigo-500/30 dark:fill-[#FF5500]/30" />
+          <circle cx="50" cy="150" r="3" className={style.nodeFill} />
+          <circle cx="190" cy="400" r="2.5" className={style.nodeFill} />
 
           <path
             d="M 950 200 L 850 200 L 780 270 L 780 420 L 840 480"
@@ -59,8 +65,8 @@ export const PixelFixBackground: React.FC<PixelFixBackgroundProps> = React.memo(
             className={`${style.circuitColor} animate-flow-dash`}
             strokeWidth="1.5"
           />
-          <circle cx="950" cy="200" r="3" className="fill-indigo-500/30 dark:fill-[#FF5500]/30" />
-          <circle cx="840" cy="480" r="2.5" className="fill-indigo-500/30 dark:fill-[#FF5500]/30" />
+          <circle cx="950" cy="200" r="3" className={style.nodeFill} />
+          <circle cx="840" cy="480" r="2.5" className={style.nodeFill} />
 
           <path
             d="M 120 750 L 220 750 L 280 690 L 400 690"
@@ -68,8 +74,8 @@ export const PixelFixBackground: React.FC<PixelFixBackgroundProps> = React.memo(
             className={`${style.circuitColor} animate-flow-dash`}
             strokeWidth="1.5"
           />
-          <circle cx="120" cy="750" r="3" className="fill-[#FF5500]/30" />
-          <circle cx="400" cy="690" r="2.5" className="fill-[#FF5500]/30" />
+          <circle cx="120" cy="750" r="3" className={style.nodeFill} />
+          <circle cx="400" cy="690" r="2.5" className={style.nodeFill} />
         </svg>
 
         <div className="absolute top-[10%] left-[8%] animate-float-tech-1 opacity-70">
@@ -87,14 +93,14 @@ export const PixelFixBackground: React.FC<PixelFixBackgroundProps> = React.memo(
             <Cpu className={`w-16 h-16 ${style.accentColor}`} strokeWidth={0.8} />
             <div className="text-center">
               <span className="text-[10px] font-black uppercase tracking-wider block opacity-40">INTEL/AMD X64</span>
-              <span className="text-[7.5px] font-mono tracking-widest block opacity-30 text-[#FF5500]">DIAGNOSTIC ENG</span>
+              <span className={`text-[7.5px] font-mono tracking-widest block opacity-30 ${style.textAccent}`}>DIAGNOSTIC ENG</span>
             </div>
           </div>
         </div>
 
         <div className="absolute top-[40%] left-[5%] w-32 h-44 overflow-hidden border border-black/5 dark:border-white/5 rounded-xl bg-black/5 dark:bg-black/20 p-2.5 opacity-25">
           <div className="relative h-full overflow-hidden">
-            <div className="animate-ticker font-mono text-[6.5px] text-[#FF5500] leading-normal uppercase space-y-1 py-1">
+            <div className={`animate-ticker font-mono text-[6.5px] ${style.textAccent} leading-normal uppercase space-y-1 py-1`}>
               <p>&gt; sys_init init_process</p>
               <p>&gt; load windows_11_os</p>
               <p>&gt; check network_config</p>

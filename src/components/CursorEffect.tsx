@@ -146,7 +146,7 @@ export default function CursorEffect() {
         id="cursor-outer-halo"
         ref={outerCircleRef}
         aria-hidden="true"
-        className="fixed top-0 left-0 pointer-events-none z-[9999] w-8 h-8 rounded-full border-2 border-[#FF5500]/75 bg-[#FF5500]/5 shadow-[0_0_15px_rgba(255,85,0,0.35)]"
+        className="fixed top-0 left-0 pointer-events-none z-[9999] w-8 h-8 rounded-full border-2 border-brand/75 bg-brand/5 shadow-[0_0_15px_rgba(255,85,0,0.35)]"
         style={{
           display: 'none',
           opacity: 0,

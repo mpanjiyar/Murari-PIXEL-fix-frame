@@ -1041,7 +1041,7 @@ export const AdminPurchaseManager: React.FC<AdminPurchaseManagerProps> = ({
         isLight ? 'bg-white border-slate-200 shadow-sm' : 'bg-zinc-900/80 border-white/10'
       }`}>
         <div className="flex items-center gap-3.5">
-          <div className="w-12 h-12 rounded-xl bg-gradient-to-br from-amber-500 to-[#FF5500] text-black flex items-center justify-center shrink-0 shadow-sm">
+          <div className="w-12 h-12 rounded-xl bg-gradient-to-br from-amber-500 to-brand text-black flex items-center justify-center shrink-0 shadow-sm">
             <ShoppingBag size={24} className="fill-black/30" />
           </div>
           <div>
@@ -1609,7 +1609,7 @@ export const AdminPurchaseManager: React.FC<AdminPurchaseManagerProps> = ({
                 {/* 2. Customer Name (Fully visible, wraps naturally) */}
                 <div className="flex flex-wrap items-start justify-between gap-2 min-w-0">
                   <span className={`text-xs font-bold flex items-center gap-1.5 shrink-0 ${isLight ? 'text-slate-600' : 'text-zinc-400'}`}>
-                    <User size={13} className="text-[#FF5500] shrink-0" />
+                    <User size={13} className="text-brand shrink-0" />
                     <span>Customer Name:</span>
                   </span>
                   <span className={`font-bold text-right text-xs break-words min-w-0 max-w-full ${isLight ? 'text-slate-950 font-black' : 'text-white'}`}>
@@ -1944,7 +1944,7 @@ export const AdminPurchaseManager: React.FC<AdminPurchaseManagerProps> = ({
                       {/* Column 2: Customer Name (Natural wrapping inside cell) */}
                       <td className="py-3 px-2.5 lg:px-3 align-top overflow-hidden">
                         <div className="flex items-start gap-1.5 min-w-0">
-                          <User size={13} className="text-[#FF5500] shrink-0 mt-0.5" />
+                          <User size={13} className="text-brand shrink-0 mt-0.5" />
                           <span className={`font-bold break-words min-w-0 leading-snug ${isLight ? 'text-slate-950 font-black' : 'text-white'}`}>
                             {order.customerName || 'Customer'}
                           </span>
@@ -2177,7 +2177,7 @@ export const AdminPurchaseManager: React.FC<AdminPurchaseManagerProps> = ({
               isLight ? 'bg-slate-50 border-slate-200' : 'bg-zinc-900 border-white/10'
             }`}>
               <div className="flex items-center gap-3">
-                <div className="w-10 h-10 rounded-xl bg-[#FF5500]/20 text-[#FF5500] flex items-center justify-center shrink-0">
+                <div className="w-10 h-10 rounded-xl bg-brand/20 text-brand flex items-center justify-center shrink-0">
                   <ShieldCheck size={20} />
                 </div>
                 <div>
@@ -2735,7 +2735,7 @@ export const AdminPurchaseManager: React.FC<AdminPurchaseManagerProps> = ({
                 <button
                   type="submit"
                   disabled={isSavingEdit}
-                  className="py-2.5 px-5 rounded-xl font-bold bg-[#FF5500] hover:bg-orange-600 text-white cursor-pointer shadow-md inline-flex items-center gap-1.5"
+                  className="py-2.5 px-5 rounded-xl font-bold bg-brand hover:bg-orange-600 text-white cursor-pointer shadow-md inline-flex items-center gap-1.5"
                 >
                   {isSavingEdit && <RefreshCw size={13} className="animate-spin" />}
                   <span>{isSavingEdit ? 'Saving...' : 'Save Order Changes'}</span>

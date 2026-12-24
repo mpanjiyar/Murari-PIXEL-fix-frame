@@ -177,7 +177,7 @@ export const ReviewQRCode: React.FC<ReviewQRCodeProps> = ({
       >
         {/* Subtle background gradient glow for visual interest */}
         {!isLight && !isMono && (
-          <div className="absolute inset-0 bg-gradient-to-tr from-[#FF5500]/5 via-transparent to-indigo-500/5 rounded-full blur-2xl pointer-events-none z-0" />
+          <div className="absolute inset-0 bg-gradient-to-tr from-brand/5 via-transparent to-indigo-500/5 rounded-full blur-2xl pointer-events-none z-0" />
         )}
 
         {/* Headline Section */}
@@ -198,7 +198,7 @@ export const ReviewQRCode: React.FC<ReviewQRCodeProps> = ({
         <motion.div className="relative z-10 w-full flex flex-col items-center" variants={qrContainerVariants}>
           <motion.div 
             className={`relative p-3 rounded-2xl bg-white shadow-xl overflow-hidden border-2 transition-all ${
-              isLight ? 'border-slate-100' : 'border-white/5 hover:border-[#FF5500]/25'
+              isLight ? 'border-slate-100' : isMono ? 'border-zinc-700 hover:border-white/40' : 'border-white/5 hover:border-brand/25'
             }`}
             whileHover={{ scale: 1.02, y: -2 }}
             whileTap={{ scale: 0.98 }}
@@ -208,7 +208,7 @@ export const ReviewQRCode: React.FC<ReviewQRCodeProps> = ({
             title="Scan or click to open Google Business Review"
           >
             {/* Ambient sliding laser animation */}
-            <div className="absolute inset-x-0 h-0.5 bg-gradient-to-r from-transparent via-[#FF5500] to-transparent animate-pulse" style={{ animationDuration: '2.5s' }} />
+            <div className={`absolute inset-x-0 h-0.5 bg-gradient-to-r from-transparent ${isMono ? 'via-zinc-700' : 'via-brand'} to-transparent animate-pulse`} style={{ animationDuration: '2.5s' }} />
 
             {/* Scan guidance overlay */}
             <AnimatePresence>
@@ -219,7 +219,7 @@ export const ReviewQRCode: React.FC<ReviewQRCodeProps> = ({
                   exit={{ opacity: 0 }}
                   className="absolute inset-0 bg-black/80 flex flex-col items-center justify-center text-center p-3 z-20"
                 >
-                  <ExternalLink size={24} className="text-[#FF5500] mb-1.5 animate-bounce" />
+                  <ExternalLink size={24} className={`${isMono ? 'text-white' : 'text-brand'} mb-1.5 animate-bounce`} />
                   <span className="text-[9px] font-black tracking-widest text-white uppercase font-sans">OPEN REVIEW</span>
                 </motion.div>
               )}
@@ -238,7 +238,7 @@ export const ReviewQRCode: React.FC<ReviewQRCodeProps> = ({
             
             {/* Embedded Logo Badge in Center */}
             <div className="absolute inset-0 m-auto w-10 h-10 rounded-lg bg-white flex items-center justify-center shadow-md border border-slate-100 z-10 pointer-events-none">
-              <span className="font-black text-[7px] tracking-tighter text-[#FF5500] leading-none uppercase text-center font-sans">
+              <span className={`font-black text-[7px] tracking-tighter ${isMono ? 'text-zinc-900' : 'text-brand'} leading-none uppercase text-center font-sans`}>
                 TECH<br />VANTA
               </span>
             </div>
@@ -254,8 +254,10 @@ export const ReviewQRCode: React.FC<ReviewQRCodeProps> = ({
             variants={actionButtonVariants}
             className={`p-2.5 rounded-xl transition-all flex items-center justify-center hover:-translate-y-0.5 ${
               isLight 
-                ? 'bg-slate-100 hover:bg-[#FF5500] hover:text-white border border-slate-200 text-slate-700 shadow-sm' 
-                : 'bg-white/5 hover:bg-[#FF5500] hover:text-white border border-white/5 text-slate-200'
+                ? 'bg-slate-100 hover:bg-brand hover:text-white border border-slate-200 text-slate-700 shadow-sm' 
+                : isMono
+                  ? 'bg-white/5 hover:bg-white hover:text-black border border-zinc-700 text-zinc-200'
+                  : 'bg-white/5 hover:bg-brand hover:text-white border border-white/5 text-slate-200'
             }`}
             title="Open Review Link"
           >
@@ -268,8 +270,10 @@ export const ReviewQRCode: React.FC<ReviewQRCodeProps> = ({
             variants={actionButtonVariants}
             className={`p-2.5 rounded-xl transition-all flex items-center justify-center hover:-translate-y-0.5 cursor-pointer ${
               isLight 
-                ? 'bg-slate-100 hover:bg-[#FF5500] hover:text-white border border-slate-200 text-slate-700 shadow-sm' 
-                : 'bg-white/5 hover:bg-[#FF5500] hover:text-white border border-white/5 text-slate-200'
+                ? 'bg-slate-100 hover:bg-brand hover:text-white border border-slate-200 text-slate-700 shadow-sm' 
+                : isMono
+                  ? 'bg-white/5 hover:bg-white hover:text-black border border-zinc-700 text-zinc-200'
+                  : 'bg-white/5 hover:bg-brand hover:text-white border border-white/5 text-slate-200'
             }`}
             title="Download QR Code"
           >
@@ -282,8 +286,10 @@ export const ReviewQRCode: React.FC<ReviewQRCodeProps> = ({
             variants={actionButtonVariants}
             className={`p-2.5 rounded-xl transition-all flex items-center justify-center hover:-translate-y-0.5 cursor-pointer ${
               isLight 
-                ? 'bg-slate-100 hover:bg-[#FF5500] hover:text-white border border-slate-200 text-slate-700 shadow-sm' 
-                : 'bg-white/5 hover:bg-[#FF5500] hover:text-white border border-white/5 text-slate-200'
+                ? 'bg-slate-100 hover:bg-brand hover:text-white border border-slate-200 text-slate-700 shadow-sm' 
+                : isMono
+                  ? 'bg-white/5 hover:bg-white hover:text-black border border-zinc-700 text-zinc-200'
+                  : 'bg-white/5 hover:bg-brand hover:text-white border border-white/5 text-slate-200'
             }`}
             title="Copy Review Link"
           >
@@ -296,8 +302,10 @@ export const ReviewQRCode: React.FC<ReviewQRCodeProps> = ({
             variants={actionButtonVariants}
             className={`p-2.5 rounded-xl transition-all flex items-center justify-center hover:-translate-y-0.5 cursor-pointer ${
               isLight 
-                ? 'bg-slate-100 hover:bg-[#FF5500] hover:text-white border border-slate-200 text-slate-700 shadow-sm' 
-                : 'bg-white/5 hover:bg-[#FF5500] hover:text-white border border-white/5 text-slate-200'
+                ? 'bg-slate-100 hover:bg-brand hover:text-white border border-slate-200 text-slate-700 shadow-sm' 
+                : isMono
+                  ? 'bg-white/5 hover:bg-white hover:text-black border border-zinc-700 text-zinc-200'
+                  : 'bg-white/5 hover:bg-brand hover:text-white border border-white/5 text-slate-200'
             }`}
             title="Share"
           >

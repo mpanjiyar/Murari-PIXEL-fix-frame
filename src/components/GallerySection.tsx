@@ -212,8 +212,8 @@ export const GallerySection: React.FC<GallerySectionProps> = React.memo(
                 aria-label="Search gallery photos"
                 className={`w-full min-h-[42px] pl-10 pr-9 py-2 rounded-xl text-sm border outline-none transition-colors ${
                   currentTheme === 'light'
-                    ? 'bg-white border-slate-200 text-slate-900 placeholder:text-slate-400 focus:border-[#FF5500]'
-                    : 'bg-zinc-900/80 border-white/10 text-white placeholder:text-zinc-500 focus:border-[#FF5500]'
+                    ? 'bg-white border-slate-200 text-slate-900 placeholder:text-slate-400 focus:border-brand'
+                    : 'bg-zinc-900/80 border-white/10 text-white placeholder:text-zinc-500 focus:border-brand'
                 }`}
               />
               {gallerySearchQuery && (
@@ -267,9 +267,9 @@ export const GallerySection: React.FC<GallerySectionProps> = React.memo(
                   role="tab"
                   aria-selected={isActive}
                   onClick={() => setActiveGalleryFilter(filter.id)}
-                  className={`min-h-[40px] px-3.5 py-2 rounded-xl text-xs font-semibold whitespace-nowrap shrink-0 flex items-center gap-1.5 border transition-colors duration-150 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF5500] ${
+                  className={`min-h-[40px] px-3.5 py-2 rounded-xl text-xs font-semibold whitespace-nowrap shrink-0 flex items-center gap-1.5 border transition-colors duration-150 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand ${
                     isActive
-                      ? 'bg-[#FF5500] text-white border-[#FF5500] shadow-sm'
+                      ? 'bg-brand text-white border-brand shadow-sm'
                       : currentTheme === 'light'
                         ? 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50 hover:border-slate-300'
                         : 'bg-zinc-900/60 text-slate-300 border-white/10 hover:bg-zinc-800 hover:text-white'
@@ -320,7 +320,7 @@ export const GallerySection: React.FC<GallerySectionProps> = React.memo(
                         isActive
                           ? currentTheme === 'light'
                             ? 'bg-white text-slate-900 shadow-xs'
-                            : 'bg-[#FF5500] text-white shadow-xs'
+                            : 'bg-brand text-white shadow-xs'
                           : currentTheme === 'light'
                             ? 'text-slate-600 hover:text-slate-900'
                             : 'text-slate-400 hover:text-white'
@@ -337,7 +337,7 @@ export const GallerySection: React.FC<GallerySectionProps> = React.memo(
               <button
                 type="button"
                 onClick={handleResetFilters}
-                className="text-xs font-semibold text-[#FF5500] hover:underline whitespace-nowrap shrink-0 cursor-pointer"
+                className="text-xs font-semibold text-brand hover:underline whitespace-nowrap shrink-0 cursor-pointer"
               >
                 Reset filters
               </button>
@@ -392,7 +392,7 @@ export const GallerySection: React.FC<GallerySectionProps> = React.memo(
                 <button
                   type="button"
                   onClick={handleAddClick}
-                  className="bg-[#FF5500] hover:bg-[#FF4400] text-white px-4 py-2 rounded-xl text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+                  className="bg-brand hover:bg-brand-hover text-white px-4 py-2 rounded-xl text-xs font-bold flex items-center gap-1.5 cursor-pointer"
                 >
                   <Plus size={14} /> Add First Showcase
                 </button>
@@ -425,11 +425,11 @@ export const GallerySection: React.FC<GallerySectionProps> = React.memo(
                   onClick={handleAddClick}
                   className={`group rounded-2xl overflow-hidden min-h-[240px] border-2 border-dashed flex flex-col items-center justify-center gap-2 p-6 cursor-pointer transition-colors ${
                     currentTheme === 'light'
-                      ? 'border-slate-300 hover:border-[#FF5500] hover:bg-slate-50 text-slate-600'
-                      : 'border-white/15 hover:border-[#FF5500] hover:bg-white/5 text-slate-300'
+                      ? 'border-slate-300 hover:border-brand hover:bg-slate-50 text-slate-600'
+                      : 'border-white/15 hover:border-brand hover:bg-white/5 text-slate-300'
                   }`}
                 >
-                  <Plus size={26} className="text-[#FF5500]" />
+                  <Plus size={26} className="text-brand" />
                   <span className="text-xs font-bold text-center">Add New Showcase</span>
                 </button>
               )}

@@ -1,8 +1,15 @@
 @import "tailwindcss";
 @custom-variant dark (&:where(.dark, .dark *));
 
-@theme {
+:root {
+  --brand-accent: #E90005;
+  --brand-accent-hover: #C80004;
+}
+
+@theme inline {
   --breakpoint-xs: 480px;
+  --color-brand: var(--brand-accent);
+  --color-brand-hover: var(--brand-accent-hover);
 }
 
 /* 
@@ -39,6 +46,17 @@
   }
   100% {
     transform: translateX(100%);
+  }
+}
+
+@keyframes fadeIn {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
   }
 }
 

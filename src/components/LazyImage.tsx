@@ -294,7 +294,7 @@ export const LazyImage: React.FC<LazyImageProps> = React.memo(
             <button
               type="button"
               onClick={handleManualRetry}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-[11px] font-semibold bg-white dark:bg-zinc-800 text-slate-700 dark:text-zinc-200 border border-slate-200 dark:border-zinc-700 hover:border-[#FF5500] hover:text-[#FF5500] transition-colors cursor-pointer"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-[11px] font-semibold bg-white dark:bg-zinc-800 text-slate-700 dark:text-zinc-200 border border-slate-200 dark:border-zinc-700 hover:border-brand hover:text-brand transition-colors cursor-pointer"
             >
               <RefreshCw size={11} />
               <span>Retry</span>

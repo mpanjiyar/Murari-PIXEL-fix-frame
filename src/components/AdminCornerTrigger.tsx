@@ -28,7 +28,7 @@ export const AdminCornerTrigger: React.FC<AdminCornerTriggerProps> = ({
         onClick={onOpenAdmin}
         aria-label="Admin Portal"
         title={isAuthorized ? "Admin Portal (Authorized)" : "Admin Portal"}
-        className={`w-8 h-8 rounded-full flex items-center justify-center transition-all duration-200 cursor-pointer shadow-md focus:outline-none focus:ring-2 focus:ring-[#FF5500] focus:ring-offset-2 ${
+        className={`w-8 h-8 rounded-full flex items-center justify-center transition-all duration-200 cursor-pointer shadow-md focus:outline-none focus:ring-2 focus:ring-brand focus:ring-offset-2 ${
           isLight
             ? 'bg-slate-100/90 hover:bg-white text-slate-600 hover:text-slate-900 border border-slate-300/80 shadow-slate-300/50'
             : 'bg-zinc-900/90 hover:bg-zinc-800 text-zinc-400 hover:text-white border border-white/10 shadow-black/60'

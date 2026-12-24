@@ -138,17 +138,17 @@ export const MasterVaultCard: React.FC<MasterVaultCardProps> = ({
     >
       {/* Background radial glow accents */}
       <div className="absolute -top-24 -right-24 w-96 h-96 bg-teal-500/10 rounded-full blur-3xl pointer-events-none" />
-      <div className="absolute -bottom-24 -left-24 w-96 h-96 bg-[#FF5500]/10 rounded-full blur-3xl pointer-events-none" />
+      <div className="absolute -bottom-24 -left-24 w-96 h-96 bg-brand/10 rounded-full blur-3xl pointer-events-none" />
 
       <div className="relative z-10 space-y-6">
         {/* Top Branding Row */}
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/10 pb-4">
           <div className="flex items-center gap-3">
-            <div className="w-11 h-11 sm:w-12 sm:h-12 rounded-2xl bg-gradient-to-br from-[#FF5500] to-orange-600 text-white flex items-center justify-center font-black text-lg sm:text-xl shadow-lg shadow-orange-500/25 shrink-0">
+            <div className="w-11 h-11 sm:w-12 sm:h-12 rounded-2xl bg-gradient-to-br from-brand to-orange-600 text-white flex items-center justify-center font-black text-lg sm:text-xl shadow-lg shadow-orange-500/25 shrink-0">
               TV
             </div>
             <div>
-              <span className="text-[10px] font-mono tracking-widest text-[#FF5500] uppercase font-bold block">
+              <span className="text-[10px] font-mono tracking-widest text-brand uppercase font-bold block">
                 TECHVANTA • DIGITAL CREATOR RESOURCES
               </span>
               <span className="text-xs font-mono text-zinc-400">

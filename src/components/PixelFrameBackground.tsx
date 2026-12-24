@@ -7,22 +7,25 @@ interface PixelFrameBackgroundProps {
 
 const THEME_STYLES = {
   normal: {
-    accentColor: 'text-[#FF5500]/10',
-    primaryShape: 'border-[#FF5500]/10 bg-[#FF5500]/2',
-    textColor: 'text-[#FF5500]/30',
+    accentColor: 'text-brand/10',
+    primaryShape: 'border-brand/10 bg-brand/2',
+    textColor: 'text-brand/30',
     gridColor: 'border-white/5',
+    badgeAccent: 'text-brand',
   },
   mono: {
     accentColor: 'text-zinc-400/5',
     primaryShape: 'border-zinc-500/10 bg-zinc-500/1',
     textColor: 'text-zinc-400/30',
     gridColor: 'border-zinc-800/5 dark:border-white/5',
+    badgeAccent: 'text-zinc-400',
   },
   light: {
-    accentColor: 'text-[#FF5500]/6',
+    accentColor: 'text-brand/6',
     primaryShape: 'border-slate-300/30 bg-slate-100/50',
-    textColor: 'text-[#FF5500]/20',
+    textColor: 'text-brand/20',
     gridColor: 'border-slate-200/50',
+    badgeAccent: 'text-brand',
   },
 };
 
@@ -74,8 +77,8 @@ export const PixelFrameBackground: React.FC<PixelFrameBackgroundProps> = React.m
           <div className={`w-36 h-44 p-2.5 rounded-xl border ${style.primaryShape} flex flex-col justify-between shadow-xs`}>
             <div className="relative flex-1 rounded-lg border border-dashed border-slate-300 dark:border-zinc-700/40 flex items-center justify-center bg-black/5 dark:bg-white/1">
               <Image className={`w-8 h-8 ${style.accentColor}`} strokeWidth={1} />
-              <Focus className="absolute top-1 left-1 w-3.5 h-3.5 text-orange-500/20" />
-              <Focus className="absolute bottom-1 right-1 w-3.5 h-3.5 text-orange-500/20 rotate-180" />
+              <Focus className={`absolute top-1 left-1 w-3.5 h-3.5 ${style.textColor}`} />
+              <Focus className={`absolute bottom-1 right-1 w-3.5 h-3.5 ${style.textColor} rotate-180`} />
             </div>
             <div className="pt-2 text-center">
               <div className="h-1 w-10 bg-slate-300 dark:bg-zinc-700/40 mx-auto rounded-full" />
@@ -106,10 +109,10 @@ export const PixelFrameBackground: React.FC<PixelFrameBackgroundProps> = React.m
 
         <div className="absolute top-[4%] left-1/2 -translate-x-1/2 flex items-center gap-4 py-1.5 px-3 bg-black/5 dark:bg-white/1 border border-black/5 dark:border-white/5 rounded-full opacity-40">
           <div className="flex items-center gap-1.5">
-            <Crop className="w-3.5 h-3.5 text-[#FF5500]" strokeWidth={1.5} />
+            <Crop className={`w-3.5 h-3.5 ${style.badgeAccent}`} strokeWidth={1.5} />
             <span className="text-[8.5px] font-mono tracking-widest uppercase text-slate-500 dark:text-zinc-400 font-extrabold">CROP 3:2</span>
           </div>
-          <span className="text-[8.5px] font-mono tracking-widest text-[#FF5500] font-black uppercase">GRID: ACTIVE</span>
+          <span className={`text-[8.5px] font-mono tracking-widest ${style.badgeAccent} font-black uppercase`}>GRID: ACTIVE</span>
         </div>
 
         <div className="absolute inset-x-0 top-1/3 h-px border-t border-dashed border-slate-400/10 dark:border-white/5" />

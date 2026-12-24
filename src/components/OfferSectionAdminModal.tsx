@@ -131,7 +131,7 @@ export const OfferSectionAdminModal: React.FC<OfferSectionAdminModalProps> = ({
   const themeOptions: { id: FestivalThemeType; name: string; gradient: string }[] = [
     { id: 'durga', name: 'Puja Offer Festive', gradient: 'from-red-600 via-amber-500 to-orange-500' },
     { id: 'diwali', name: 'Diwali Spark', gradient: 'from-amber-400 via-yellow-500 to-red-500' },
-    { id: 'orange', name: 'TechVanta Signature Neon', gradient: 'from-[#FF5500] via-orange-500 to-amber-500' },
+    { id: 'orange', name: 'TechVanta Signature Neon', gradient: 'from-brand via-orange-500 to-amber-500' },
     { id: 'emerald', name: 'Prosperity Emerald', gradient: 'from-emerald-500 via-teal-400 to-cyan-500' },
     { id: 'purple', name: 'Creator Royal Purple', gradient: 'from-purple-600 via-fuchsia-500 to-pink-500' },
     { id: 'gold', name: 'Golden Luxe VIP', gradient: 'from-amber-300 via-yellow-500 to-amber-700' },
@@ -196,7 +196,7 @@ export const OfferSectionAdminModal: React.FC<OfferSectionAdminModalProps> = ({
             isLight ? 'bg-amber-50/60 border-slate-200 text-slate-900' : 'bg-black/30 border-white/10 text-white'
           }`}>
             <div className="flex items-center gap-3">
-              <div className="p-2.5 rounded-2xl bg-gradient-to-br from-[#FF5500] to-amber-500 text-white shadow-md">
+              <div className="p-2.5 rounded-2xl bg-gradient-to-br from-brand to-amber-500 text-white shadow-md">
                 <Sparkles size={20} />
               </div>
               <div>

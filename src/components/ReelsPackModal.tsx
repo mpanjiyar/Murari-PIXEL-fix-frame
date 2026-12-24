@@ -1218,10 +1218,10 @@ export const ReelsPackModal: React.FC<ReelsPackModalProps> = ({
                 className={`py-2 px-3 sm:px-3.5 rounded-xl text-xs font-mono font-bold whitespace-nowrap transition-all cursor-pointer flex items-center gap-1.5 shrink-0 ${
                   isActive
                     ? isLight
-                      ? 'bg-gradient-to-r from-[#FF5500] to-amber-600 text-white font-black shadow-md shadow-[#FF5500]/25 ring-2 ring-[#FF5500]/40 scale-[1.02]'
-                      : 'bg-gradient-to-r from-[#FF5500] to-amber-500 text-white font-black shadow-lg shadow-[#FF5500]/30 ring-2 ring-[#FF5500]/40 scale-[1.02]'
+                      ? 'bg-gradient-to-r from-brand to-amber-600 text-white font-black shadow-md shadow-brand/25 ring-2 ring-brand/40 scale-[1.02]'
+                      : 'bg-gradient-to-r from-brand to-amber-500 text-white font-black shadow-lg shadow-brand/30 ring-2 ring-brand/40 scale-[1.02]'
                     : isLight
-                      ? 'bg-white hover:bg-slate-50 text-slate-800 hover:text-slate-950 border border-slate-200/90 shadow-xs hover:border-[#FF5500]/30'
+                      ? 'bg-white hover:bg-slate-50 text-slate-800 hover:text-slate-950 border border-slate-200/90 shadow-xs hover:border-brand/30'
                       : 'bg-zinc-900/80 hover:bg-zinc-800 text-zinc-300 hover:text-white border border-white/10 hover:border-white/20'
                 }`}
               >
@@ -2563,7 +2563,7 @@ export const ReelsPackModal: React.FC<ReelsPackModalProps> = ({
                 isLight ? 'bg-white border-slate-200 text-slate-900' : 'bg-zinc-900/80 border-white/10'
               }`}>
                 <div className="flex items-center gap-2">
-                  <MessageSquare size={16} className="text-[#FF5500]" />
+                  <MessageSquare size={16} className="text-brand" />
                   <h5 className={`font-bold text-sm ${isLight ? "text-slate-950 font-black" : "text-white"}`}>
                     Contact Murari Panjiyar for Assistance
                   </h5>
@@ -2617,7 +2617,7 @@ export const ReelsPackModal: React.FC<ReelsPackModalProps> = ({
                     <button
                       type="submit"
                       disabled={isSendingSupport}
-                      className="py-2.5 px-5 rounded-xl font-bold bg-[#FF5500] hover:bg-orange-600 text-white cursor-pointer shadow-md inline-flex items-center gap-2 active:scale-95 disabled:opacity-50"
+                      className="py-2.5 px-5 rounded-xl font-bold bg-brand hover:bg-orange-600 text-white cursor-pointer shadow-md inline-flex items-center gap-2 active:scale-95 disabled:opacity-50"
                     >
                       <Send size={13} />
                       <span>{isSendingSupport ? 'Sending...' : 'Send Inquiry to Murari'}</span>
