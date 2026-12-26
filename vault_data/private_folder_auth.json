@@ -1,6 +1,6 @@
 {
-  "salt": "bf7cf513eb4139e93e9c538466a78430",
-  "hash": "19febf77441af285cf3032d53d1fdea084313a3eeb58cc5f7f9c75a2e7b1dc8b14928815750fc4d5151d707d6b59de3e5a31dffb4be223f133b9262bbb263a4b",
+  "salt": "ad9292eb2afdba40ecbf77a0517fcf36",
+  "hash": "fed6d74470c1d4c2d13ff3a721cf4a0c77e531dd1b00a86127c030c6e0662a027b81c34826434a536b4b3cd8f762698d427f3c7786e46af09cf0df3ba27e4751",
   "algorithm": "scrypt",
   "params": {
     "N": 16384,
@@ -8,5 +8,6 @@
     "p": 1,
     "keylen": 64
   },
-  "lastUpdated": "2026-11-28T09:15:03.412Z"
+  "lastUpdated": "2026-12-24T16:07:52.425Z",
+  "userUpdated": true
 }

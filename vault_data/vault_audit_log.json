@@ -1,5 +1,115 @@
 [
   {
+    "id": "evt_1798128651382_b4d33d",
+    "timestamp": "2026-12-24T16:10:51.382Z",
+    "event": "session_locked",
+    "scope": "main",
+    "status": "success",
+    "message": "Main Vault locked by user.",
+    "ipMasked": "Localhost",
+    "device": "Desktop · Browser"
+  },
+  {
+    "id": "evt_1798128651361_089833",
+    "timestamp": "2026-12-24T16:10:51.361Z",
+    "event": "session_locked",
+    "scope": "secret",
+    "status": "success",
+    "message": "Secret Vault locked.",
+    "ipMasked": "Localhost",
+    "device": "Desktop · Browser"
+  },
+  {
+    "id": "evt_1798128651344_216013",
+    "timestamp": "2026-12-24T16:10:51.344Z",
+    "event": "auth_success",
+    "scope": "secret",
+    "status": "success",
+    "message": "Secret Vault unlocked.",
+    "ipMasked": "Localhost",
+    "device": "Desktop · Browser"
+  },
+  {
+    "id": "evt_1798128651238_a0e057",
+    "timestamp": "2026-12-24T16:10:51.239Z",
+    "event": "auth_failed",
+    "scope": "secret",
+    "status": "failure",
+    "message": "Failed Secret Vault unlock attempt.",
+    "ipMasked": "Localhost",
+    "device": "Desktop · Browser"
+  },
+  {
+    "id": "evt_1798128651078_0797c7",
+    "timestamp": "2026-12-24T16:10:51.078Z",
+    "event": "auth_success",
+    "scope": "main",
+    "status": "success",
+    "message": "Main Vault opened.",
+    "ipMasked": "Localhost",
+    "device": "Desktop · Browser"
+  },
+  {
+    "id": "evt_1798128453196_90c14b",
+    "timestamp": "2026-12-24T16:07:33.196Z",
+    "event": "auth_success",
+    "scope": "main",
+    "status": "success",
+    "message": "Main Vault opened.",
+    "ipMasked": "2405:201:••••",
+    "device": "Windows · Chrome"
+  },
+  {
+    "id": "evt_1798127996252_5a71ff",
+    "timestamp": "2026-12-24T15:59:56.252Z",
+    "event": "session_locked",
+    "scope": "main",
+    "status": "success",
+    "message": "Main Vault locked by user.",
+    "ipMasked": "Localhost",
+    "device": "Desktop · Browser"
+  },
+  {
+    "id": "evt_1798127996246_c9e887",
+    "timestamp": "2026-12-24T15:59:56.246Z",
+    "event": "session_locked",
+    "scope": "secret",
+    "status": "success",
+    "message": "Secret Vault locked.",
+    "ipMasked": "Localhost",
+    "device": "Desktop · Browser"
+  },
+  {
+    "id": "evt_1798127996216_f13fcf",
+    "timestamp": "2026-12-24T15:59:56.216Z",
+    "event": "auth_success",
+    "scope": "secret",
+    "status": "success",
+    "message": "Secret Vault opened.",
+    "ipMasked": "Localhost",
+    "device": "Desktop · Browser"
+  },
+  {
+    "id": "evt_1798127996168_5fa01e",
+    "timestamp": "2026-12-24T15:59:56.168Z",
+    "event": "auth_success",
+    "scope": "main",
+    "status": "success",
+    "message": "Main Vault opened.",
+    "ipMasked": "Localhost",
+    "device": "Desktop · Browser"
+  },
+  {
+    "id": "evt_1798127996118_4490ac",
+    "timestamp": "2026-12-24T15:59:56.118Z",
+    "event": "auth_success",
+    "scope": "main",
+    "status": "success",
+    "message": "Main Vault opened.",
+    "ipMasked": "Localhost",
+    "device": "Desktop · Browser"
+  },
+  {
     "id": "evt_1798125349795_e17314",
     "timestamp": "2026-12-24T15:15:49.795Z",
     "event": "session_locked",

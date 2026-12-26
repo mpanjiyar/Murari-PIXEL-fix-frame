@@ -89,21 +89,32 @@ export const AdminVaultManager: React.FC<AdminVaultManagerProps> = ({ adminKey, 
 
   useEffect(() => { tokenRef.current = vaultToken; }, [vaultToken]);
 
-  useEffect(() => {
-    void vaultRequest('/api/vault/auth-status', { retry: true }).then((res) => {
-      if (res.ok && res.data) {
-        setInitialized(Boolean(res.data.initialized));
-        setAdminResetAvailable(Boolean(res.data.adminResetAvailable));
-        setOwnerGoogleResetAvailable(res.data.ownerGoogleResetAvailable !== false);
-        setVaultSettings({
-          mainTimeoutMinutes: Number(res.data.mainTimeoutMinutes) || 5,
-          secretTimeoutMinutes: Number(res.data.secretTimeoutMinutes) || 5,
-          maxUploadMb: Number(res.data.maxUploadMb) || 50,
-          defaultDuplicateMode: res.data.defaultDuplicateMode || 'rename'
-        });
-      }
-    });
+  const openAdminVaultSession = useCallback(async (silent = false) => {
+    if (!silent) setAuthError(null);
+    const res = await vaultRequest('/api/vault/open', { method: 'POST', retry: true });
+    if (res.ok && res.data?.success && res.data?.token) {
+      setVaultToken(res.data.token);
+      tokenRef.current = res.data.token;
+      const exp = typeof res.data.expiresAt === 'number'
+        ? res.data.expiresAt
+        : Date.now() + ((Number(res.data.expiresIn) || 300) * 1000);
+      setExpiresAt(exp);
+      setRemainingSec(Math.max(0, Math.round((exp - Date.now()) / 1000)));
+      setAuthError(null);
+      setAuthNeedsReload(false);
+      setInitialized(true);
+      if (Array.isArray(res.data.items)) setItems(res.data.items);
+      if (Array.isArray(res.data.folders)) setFolders(res.data.folders);
+      if (res.data.settings) setVaultSettings((prev) => ({ ...prev, ...res.data.settings }));
+    } else if (!silent) {
+      setAuthError(res.errorMessage || 'Unable to load Vault Admin right now. Please try again.');
+      setAuthNeedsReload(Boolean(res.needsPageReload));
+    }
   }, []);
+
+  useEffect(() => {
+    void openAdminVaultSession(false);
+  }, [openAdminVaultSession]);
 
   const clearSession = useCallback((reason?: string) => {
     setVaultToken(null);
@@ -136,12 +147,14 @@ export const AdminVaultManager: React.FC<AdminVaultManagerProps> = ({ adminKey, 
     const tick = () => {
       const left = Math.max(0, Math.round((expiresAt - Date.now()) / 1000));
       setRemainingSec(left);
-      if (left <= 0) clearSession('Session locked after inactivity.');
+      if (left <= 60) {
+        void openAdminVaultSession(true);
+      }
     };
     tick();
     const t = setInterval(tick, 1000);
     return () => clearInterval(t);
-  }, [vaultToken, expiresAt, clearSession]);
+  }, [vaultToken, expiresAt, openAdminVaultSession]);
 
   const refreshFiles = useCallback(async () => {
     if (!tokenRef.current) return;
@@ -149,14 +162,14 @@ export const AdminVaultManager: React.FC<AdminVaultManagerProps> = ({ adminKey, 
     const res = await vaultRequest('/api/vault/items', { token: tokenRef.current, retry: true });
     setRefreshing(false);
     if (res.status === 401) {
-      clearSession('Session expired.');
+      void openAdminVaultSession(true);
       return;
     }
     if (res.ok && res.data) {
       if (Array.isArray(res.data.items)) setItems(res.data.items);
       if (Array.isArray(res.data.folders)) setFolders(res.data.folders);
     }
-  }, [clearSession]);
+  }, [openAdminVaultSession]);
 
   const handleUnlock = async (password: string) => {
     const res = await vaultRequest('/api/vault/auth', { method: 'POST', body: { password }, retry: true });
@@ -331,21 +344,28 @@ export const AdminVaultManager: React.FC<AdminVaultManagerProps> = ({ adminKey, 
 
   if (!vaultToken) {
     return (
-      <div className={`rounded-2xl border overflow-hidden ${p.panel}`}>
-        <VaultAuthGate
-          key="admin-vault-gate"
-          mode="vault"
-          currentTheme={currentTheme}
-          initialized={initialized}
-          adminResetAvailable={adminResetAvailable}
-          ownerGoogleResetAvailable={ownerGoogleResetAvailable}
-          externalError={authError}
-          externalNeedsReload={authNeedsReload}
-          onUnlock={handleUnlock}
-          onAdminResetPassword={handleAdminReset}
-          onOwnerGoogleReset={handleOwnerGoogleReset}
-          embedded={true}
-        />
+      <div className={`rounded-2xl border p-12 text-center space-y-4 ${p.panel}`}>
+        {authError ? (
+          <>
+            <AlertCircle size={26} className={`mx-auto ${p.accentText}`} />
+            <div className="space-y-1">
+              <h3 className={`text-base font-semibold ${p.heading}`}>Unable to load Vault Admin</h3>
+              <p className={`text-xs ${p.muted}`}>{authError}</p>
+            </div>
+            <button
+              type="button"
+              onClick={() => (authNeedsReload ? window.location.reload() : void openAdminVaultSession(false))}
+              className={`h-10 px-4 rounded-xl text-xs font-semibold inline-flex items-center gap-2 cursor-pointer ${p.primaryBtn}`}
+            >
+              <RefreshCw size={14} /> {authNeedsReload ? 'Reload Page' : 'Retry'}
+            </button>
+          </>
+        ) : (
+          <>
+            <RefreshCw size={22} className={`mx-auto animate-spin ${p.accentText}`} />
+            <p className={`text-sm ${p.muted}`}>Opening TechVanta Vault Admin...</p>
+          </>
+        )}
       </div>
     );
   }
@@ -360,26 +380,16 @@ export const AdminVaultManager: React.FC<AdminVaultManagerProps> = ({ adminKey, 
           </div>
           <div>
             <h2 className={`text-base font-semibold ${p.heading}`}>TechVanta Vault Admin</h2>
-            <p className={`text-xs ${p.muted}`}>Security overview, session control, and Main Vault management.</p>
+            <p className={`text-xs ${p.muted}`}>Storage overview, activity logs, and Main Vault management.</p>
           </div>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          <span className={`inline-flex items-center gap-1.5 h-9 px-3 rounded-lg border text-xs font-mono tabular-nums ${p.border} ${p.subtleSurface} ${p.text}`}>
-            <Clock size={12} className={p.accentText} /> {formatCountdown(remainingSec)}
-          </span>
           <button
             type="button"
-            onClick={() => setPwOpen(true)}
+            onClick={() => void refreshFiles()}
             className={`h-9 px-3 rounded-lg text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer ${p.secondaryBtn}`}
           >
-            <KeyRound size={13} /> Password
-          </button>
-          <button
-            type="button"
-            onClick={() => void handleLock()}
-            className={`h-9 px-3 rounded-lg text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer ${p.secondaryBtn} hover:text-rose-500`}
-          >
-            <LogOut size={13} /> Lock
+            <RefreshCw size={13} className={refreshing ? 'animate-spin' : ''} /> Refresh
           </button>
         </div>
       </div>
@@ -426,7 +436,7 @@ export const AdminVaultManager: React.FC<AdminVaultManagerProps> = ({ adminKey, 
           vaultToken={vaultToken}
           currentTheme={currentTheme}
           onSettingsUpdated={(s) => setVaultSettings((prev) => ({ ...prev, ...s }))}
-          onSessionExpired={() => clearSession('Session expired. Sign in again.')}
+          onSessionExpired={() => void openAdminVaultSession(true)}
           onNotify={notify}
         />
       ) : (

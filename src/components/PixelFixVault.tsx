@@ -270,27 +270,76 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
   const p = getVaultPalette(currentTheme, isSecretView);
   const pMain = getVaultPalette(currentTheme, false);
 
-  const fetchAuthStatus = useCallback(async () => {
-    const res = await vaultRequest('/api/vault/auth-status', { retry: true });
-    if (res.ok && res.data) {
-      setMainInitialized(Boolean(res.data.initialized));
-      setSecretInitialized(Boolean(res.data.secretInitialized ?? res.data.privateInitialized));
-      setAdminResetAvailable(Boolean(res.data.adminResetAvailable));
-      setOwnerGoogleResetAvailable(res.data.ownerGoogleResetAvailable !== false);
-      setVaultSettings({
-        mainTimeoutMinutes: Number(res.data.mainTimeoutMinutes) || 5,
-        secretTimeoutMinutes: Number(res.data.secretTimeoutMinutes) || 5,
-        maxUploadMb: Number(res.data.maxUploadMb) || 50,
-        defaultDuplicateMode: res.data.defaultDuplicateMode || 'rename'
-      });
+  const openMainVaultSession = useCallback(async (silent = false) => {
+    if (!silent) {
+      setBootLoading(true);
+      setMainAuthError(null);
+    }
+    const res = await vaultRequest('/api/vault/open', { method: 'POST', retry: true });
+    if (res.ok && res.data?.success && res.data?.token) {
+      setMainInitialized(true);
+      setSecretInitialized(true);
+      setVaultToken(res.data.token);
+      vaultTokenRef.current = res.data.token;
+      const exp = typeof res.data.expiresAt === 'number'
+        ? res.data.expiresAt
+        : Date.now() + ((Number(res.data.expiresIn) || 300) * 1000);
+      setVaultExpiresAt(exp);
+      setMainRemainingSec(Math.max(0, Math.round((exp - Date.now()) / 1000)));
+      setMainAuthError(null);
+      setMainNeedsReload(false);
+      if (Array.isArray(res.data.items)) setMainItems(res.data.items);
+      if (Array.isArray(res.data.folders)) setMainFolders(res.data.folders);
+      if (typeof res.data.revision === 'number') setMainRevision(res.data.revision);
+      if (res.data.settings) setVaultSettings((prev) => ({ ...prev, ...res.data.settings }));
+      setSyncStatus('live');
+    } else if (!silent) {
+      setMainAuthError(res.errorMessage || 'Unable to load the Vault right now. Please try again.');
+      setMainNeedsReload(Boolean(res.needsPageReload));
     }
     setBootLoading(false);
   }, []);
 
+  const openSecretVaultSession = useCallback(async (silent = false) => {
+    const token = vaultTokenRef.current;
+    if (!token) return false;
+    if (!silent) setSecretAuthError(null);
+    const res = await vaultRequest('/api/vault/private-folder/open', {
+      method: 'POST',
+      token,
+      retry: true
+    });
+    if (res.ok && res.data?.success && res.data?.privateToken) {
+      setPrivateToken(res.data.privateToken);
+      privateTokenRef.current = res.data.privateToken;
+      const exp = typeof res.data.expiresAt === 'number'
+        ? res.data.expiresAt
+        : Date.now() + ((Number(res.data.expiresIn) || 300) * 1000);
+      setPrivateExpiresAt(exp);
+      setSecretRemainingSec(Math.max(0, Math.round((exp - Date.now()) / 1000)));
+      setSecretInitialized(true);
+      setSecretAuthError(null);
+      setSecretNeedsReload(false);
+      if (Array.isArray(res.data.items)) setSecretItems(res.data.items);
+      if (Array.isArray(res.data.folders)) setSecretFolders(res.data.folders);
+      if (typeof res.data.revision === 'number') setSecretRevision(res.data.revision);
+      return true;
+    }
+    if (!silent) {
+      setSecretAuthError(res.errorMessage || 'Unable to load Secret Vault right now. Please try again.');
+      setSecretNeedsReload(Boolean(res.needsPageReload));
+    }
+    return false;
+  }, []);
+
+  const fetchAuthStatus = useCallback(async () => {
+    await openMainVaultSession(false);
+  }, [openMainVaultSession]);
+
   useEffect(() => {
     if (!isOpen && !isEmbeddedTab && !isFullScreenPage) return;
-    void fetchAuthStatus();
-  }, [fetchAuthStatus, isEmbeddedTab, isFullScreenPage, isOpen]);
+    void openMainVaultSession(false);
+  }, [openMainVaultSession, isEmbeddedTab, isFullScreenPage, isOpen]);
 
   const clearSecretSession = useCallback((reason?: string, notify = false) => {
     setPrivateToken(null);
@@ -374,7 +423,7 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
     const res = await vaultRequest(url, { token, retry: true });
     setIsSyncing(false);
     if (res.status === 401) {
-      clearMainSession('Your session expired. Sign in again to continue.', true);
+      void openMainVaultSession(true);
       return;
     }
     if (!res.ok || !res.data) {
@@ -387,7 +436,7 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
     }
     if (typeof res.data.revision === 'number') setMainRevision(res.data.revision);
     setSyncStatus('live');
-  }, [clearMainSession, mainRevision]);
+  }, [openMainVaultSession, mainRevision]);
 
   const syncSecretVault = useCallback(async (forceFull = false) => {
     const token = vaultTokenRef.current;
@@ -399,9 +448,9 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
     const res = await vaultRequest(url, { token, privateToken: sToken, retry: true });
     if (res.status === 401) {
       if (res.code === 'VAULT_AUTH_REQUIRED') {
-        clearMainSession('Session expired. Sign in again.', true);
+        void openMainVaultSession(true);
       } else {
-        clearSecretSession('Secret Vault session expired. Re-enter password to continue.', true);
+        clearSecretSession('Secret Vault session expired. Enter password to unlock.', true);
       }
       return;
     }
@@ -412,7 +461,7 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
       }
       if (typeof res.data.revision === 'number') setSecretRevision(res.data.revision);
     }
-  }, [clearMainSession, clearSecretSession, secretRevision]);
+  }, [openMainVaultSession, clearSecretSession, secretRevision]);
 
   const flushOfflineQueue = useCallback(async () => {
     const pending = offlineQueueRef.current;
@@ -467,8 +516,8 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
       const now = Date.now();
       const mLeft = Math.max(0, Math.round((vaultExpiresAt - now) / 1000));
       setMainRemainingSec(mLeft);
-      if (mLeft <= 0) {
-        clearMainSession('Vault locked automatically after inactivity.', true);
+      if (mLeft <= 60) {
+        void openMainVaultSession(true);
         return;
       }
       if (privateTokenRef.current && privateExpiresAt) {
@@ -482,7 +531,7 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
     tick();
     const interval = setInterval(tick, 1000);
     return () => clearInterval(interval);
-  }, [vaultToken, vaultExpiresAt, privateExpiresAt, clearMainSession, clearSecretSession]);
+  }, [vaultToken, vaultExpiresAt, privateExpiresAt, openMainVaultSession, clearSecretSession]);
 
   const lastPingRef = useRef<number>(0);
   useEffect(() => {
@@ -499,7 +548,7 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
         retry: false
       });
       if (res.status === 401) {
-        clearMainSession('Your session expired. Please sign in again.', true);
+        void openMainVaultSession(true);
         return;
       }
       if (res.ok && res.data) {
@@ -523,7 +572,7 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
     return () => {
       events.forEach((ev) => window.removeEventListener(ev, sendPing));
     };
-  }, [vaultToken, clearMainSession, clearSecretSession]);
+  }, [vaultToken, openMainVaultSession, clearSecretSession]);
 
   useEffect(() => {
     if (!vaultToken) return;
@@ -571,7 +620,7 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
         } catch { /* ignore */ }
       });
       es.addEventListener('session_locked', () => {
-        clearMainSession('Your Vault session was locked.', true);
+        void openMainVaultSession(true);
       });
       es.onerror = () => {
         if (typeof navigator !== 'undefined' && navigator.onLine === false) setSyncStatus('offline');
@@ -588,7 +637,7 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
       es?.close();
       if (pollTimer) clearInterval(pollTimer);
     };
-  }, [vaultToken, clearMainSession, syncMainVault]);
+  }, [vaultToken, openMainVaultSession, syncMainVault]);
 
   useEffect(() => {
     if (!vaultToken || !privateToken) return;
@@ -1235,24 +1284,35 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
 
   if (!vaultToken) {
     return (
-      <div className={isEmbeddedTab ? `rounded-2xl overflow-hidden border ${p.border}` : 'min-h-screen'}>
-        <VaultAuthGate
-          key="main-vault-gate"
-          mode="vault"
-          currentTheme={currentTheme}
-          initialized={mainInitialized}
-          adminResetAvailable={adminResetAvailable}
-          ownerGoogleResetAvailable={ownerGoogleResetAvailable}
-          externalError={mainAuthError}
-          externalNeedsReload={mainNeedsReload}
-          onUnlock={handleMainUnlock}
-          onSetupPassword={handleMainSetup}
-          onAdminResetPassword={(key, pw) => handleAdminReset('vault', key, pw)}
-          onOwnerGoogleReset={(pw) => handleOwnerGoogleReset('vault', pw)}
-          onBack={onBackToWebsite || onClose}
-          onClose={isFullScreenPage ? onClose : undefined}
-          embedded={isEmbeddedTab}
-        />
+      <div className={`${shellClass} ${p.shellBg} flex items-center justify-center p-6`}>
+        <div className={`max-w-sm w-full rounded-2xl border p-6 text-center space-y-4 ${p.panel}`}>
+          <AlertCircle size={28} className={`mx-auto ${p.accentText}`} />
+          <div className="space-y-1">
+            <h3 className={`text-base font-semibold ${p.heading}`}>Unable to open Vault</h3>
+            <p className={`text-xs ${p.muted}`}>
+              {mainAuthError || 'Could not reach the Vault server right now.'}
+            </p>
+          </div>
+          <div className="flex items-center justify-center gap-2">
+            <button
+              type="button"
+              onClick={() => (mainNeedsReload ? window.location.reload() : void openMainVaultSession(false))}
+              className={`h-10 px-4 rounded-xl text-xs font-semibold inline-flex items-center gap-2 cursor-pointer ${p.primaryBtn}`}
+            >
+              <RefreshCw size={14} />
+              <span>{mainNeedsReload ? 'Reload Page' : 'Retry'}</span>
+            </button>
+            {(onBackToWebsite || onClose) && (
+              <button
+                type="button"
+                onClick={onBackToWebsite || onClose}
+                className={`h-10 px-4 rounded-xl text-xs font-medium cursor-pointer ${p.secondaryBtn}`}
+              >
+                Back
+              </button>
+            )}
+          </div>
+        </div>
       </div>
     );
   }
@@ -1418,7 +1478,11 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
         <div className={`pt-3 border-t ${p.border}`}>
           <button
             type="button"
-            onClick={() => { setActiveView(SECRET_VAULT_KEY); setSecretTrashMode(false); setSidebarOpen(false); }}
+            onClick={() => {
+              setActiveView(SECRET_VAULT_KEY);
+              setSecretTrashMode(false);
+              setSidebarOpen(false);
+            }}
             className={`w-full h-10 px-3 rounded-xl border flex items-center justify-between text-xs font-semibold transition-all cursor-pointer ${
               isSecretView ? p.secretNavActive : p.secretNavIdle
             }`}
@@ -1491,28 +1555,16 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
 
       {/* Footer Controls */}
       <div className={`p-3 border-t space-y-2 shrink-0 ${p.border}`}>
-        <div className={`px-3 py-2 rounded-lg flex items-center justify-between text-[11px] ${p.subtleSurface} ${p.muted}`}>
-          <span className="flex items-center gap-1.5">
-            <Clock size={12} className={p.accentText} /> Auto-lock
-          </span>
-          <span className={`font-mono tabular-nums font-medium ${p.heading}`}>{formatCountdown(mainRemainingSec)}</span>
-        </div>
-        <div className="grid grid-cols-2 gap-1.5">
-          <button
-            type="button"
-            onClick={() => setPasswordModalMode('vault')}
-            className={`h-9 rounded-lg text-xs font-medium inline-flex items-center justify-center gap-1.5 cursor-pointer ${p.secondaryBtn}`}
-          >
-            <KeyRound size={13} /> Password
-          </button>
-          <button
-            type="button"
-            onClick={() => void handleLockMain()}
-            className={`h-9 rounded-lg border text-xs font-medium inline-flex items-center justify-center gap-1.5 cursor-pointer ${p.secondaryBtn} hover:text-rose-500`}
-          >
-            <LogOut size={13} /> Lock
-          </button>
-        </div>
+        <button
+          type="button"
+          onClick={() => {
+            void syncMainVault(true);
+            if (privateTokenRef.current) void syncSecretVault(true);
+          }}
+          className={`w-full h-9 rounded-lg text-xs font-medium inline-flex items-center justify-center gap-1.5 cursor-pointer ${p.secondaryBtn}`}
+        >
+          <RefreshCw size={13} className={isSyncing ? 'animate-spin' : ''} /> Sync Now
+        </button>
         {(onBackToWebsite || isFullScreenPage) && (
           <button
             type="button"
@@ -1686,7 +1738,7 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
               vaultToken={vaultToken}
               currentTheme={currentTheme}
               onSettingsUpdated={(s) => setVaultSettings((prev) => ({ ...prev, ...s }))}
-              onSessionExpired={() => clearMainSession('Your session expired. Sign in again.', true)}
+              onSessionExpired={() => void openMainVaultSession(true)}
               onNotify={showToast}
             />
           ) : isLinksView ? (

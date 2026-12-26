@@ -1085,12 +1085,6 @@ async function verifySecretVaultPasswordAsync(candidatePassword: string): Promis
   const candidates = buildPasswordVerificationCandidates(candidatePassword);
   if (candidates.length === 0) return false;
 
-  for (const envPw of getConfiguredEnvSecretPasswords()) {
-    for (const c of candidates) {
-      if (timingSafeStringEqual(c, envPw)) return true;
-    }
-  }
-
   const authData = loadStoredSecretAuth();
   const checked = new Set<string>();
   const check = async (entry: StoredPasswordHash | null | undefined) => {
@@ -1101,15 +1095,26 @@ async function verifySecretVaultPasswordAsync(candidatePassword: string): Promis
     return verifyAgainstEntryAsync(candidates, entry);
   };
 
+  // When a user explicitly sets a Secret Vault password, only accept that credential.
+  if (authData?.userUpdated === true) {
+    return check(authData);
+  }
+
+  for (const envPw of getConfiguredEnvSecretPasswords()) {
+    for (const c of candidates) {
+      if (timingSafeStringEqual(c, envPw)) return true;
+    }
+  }
+
   if (authData) {
     if (await check(authData)) return true;
-    if (!authData.userUpdated && Array.isArray(authData.previousHashes)) {
+    if (Array.isArray(authData.previousHashes)) {
       for (const prev of authData.previousHashes) {
         if (await check(prev)) return true;
       }
     }
   }
-  if (!authData?.userUpdated && LEGACY_SECRET_SNAPSHOT_HASH) {
+  if (LEGACY_SECRET_SNAPSHOT_HASH) {
     if (await check(LEGACY_SECRET_SNAPSHOT_HASH)) return true;
   }
   return false;
@@ -1957,7 +1962,9 @@ export function registerVaultRoutes(app: express.Application) {
     const settings = loadSettings();
     return res.json({
       success: true,
-      initialized: isMainVaultInitialized(),
+      passwordRequired: false,
+      secretPasswordRequired: true,
+      initialized: true,
       privateInitialized: isSecretVaultInitialized(),
       secretInitialized: isSecretVaultInitialized(),
       adminResetAvailable: getConfiguredAdminKeys().length > 0,
@@ -2255,64 +2262,10 @@ export function registerVaultRoutes(app: express.Application) {
     }
   });
 
-  app.post("/api/vault/auth", async (req, res) => {
+  const handleOpenMainVault = (req: express.Request, res: express.Response) => {
     res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate, private");
     try {
-      if (!isMainVaultInitialized()) {
-        return sendVaultError(res, 428, "VAULT_UNINITIALIZED", "Vault password has not been configured yet.");
-      }
-
       const now = Date.now();
-      const rateKey = getAuthRateLimitKey(req, "vault");
-      const lockCheck = checkRateLimitLock(authRateLimitMap, rateKey, now);
-      if (lockCheck.locked) {
-        return sendVaultError(
-          res,
-          429,
-          "TOO_MANY_ATTEMPTS",
-          `Too many failed sign-in attempts. Please wait ${lockCheck.retryAfterSec}s before trying again.`,
-          { retryAfterSec: lockCheck.retryAfterSec }
-        );
-      }
-
-      const body = parseVaultRequestBody(req);
-      const rawPassword = typeof body?.password === "string" ? body.password : "";
-      if (!normalizePasswordInput(rawPassword) && !rawPassword) {
-        return sendVaultError(res, 400, "PASSWORD_REQUIRED", "Enter your Vault password to unlock.");
-      }
-
-      const isValid = await verifyMainVaultPasswordAsync(rawPassword);
-      if (!isValid) {
-        const fail = recordFailedAuthAttempt(authRateLimitMap, rateKey, now);
-        appendAuditLog(
-          req,
-          "auth_failed",
-          "main",
-          fail.locked ? "warning" : "failure",
-          fail.locked
-            ? `Repeated failed sign-in attempts; temporarily locked for ${fail.retryAfterSec}s.`
-            : "Failed Main Vault sign-in attempt."
-        );
-        if (fail.delayMs > 0) await new Promise((r) => setTimeout(r, fail.delayMs));
-        if (fail.locked) {
-          return sendVaultError(
-            res,
-            429,
-            "TOO_MANY_ATTEMPTS",
-            `Too many failed attempts. Access temporarily paused for ${fail.retryAfterSec}s.`,
-            { retryAfterSec: fail.retryAfterSec }
-          );
-        }
-        return sendVaultError(
-          res,
-          401,
-          "INVALID_VAULT_PASSWORD",
-          "Incorrect Main Vault password. Check spacing/capitalization or use 'Forgot password? Recover access' to reset."
-        );
-      }
-
-      authRateLimitMap.delete(rateKey);
-
       for (const [jti, sess] of activeTokens.entries()) {
         if (now >= sess.expiresAt) {
           activeTokens.delete(jti);
@@ -2327,10 +2280,11 @@ export function registerVaultRoutes(app: express.Application) {
       const folders = loadVaultFolders(items);
       const settings = loadSettings();
 
-      appendAuditLog(req, "auth_success", "main", "success", "Main Vault unlocked.");
+      appendAuditLog(req, "auth_success", "main", "success", "Main Vault opened.");
 
       return res.json({
         success: true,
+        passwordRequired: false,
         token: issued.token,
         streamTicket,
         expiresAt: issued.expiresAt,
@@ -2345,12 +2299,15 @@ export function registerVaultRoutes(app: express.Application) {
           defaultDuplicateMode: settings.defaultDuplicateMode
         },
         revision: vaultRevision,
-        message: "Vault unlocked."
+        message: "Vault opened."
       });
     } catch {
-      return sendVaultError(res, 500, "AUTH_ERROR", "Authentication service encountered an issue. Please retry.");
+      return sendVaultError(res, 500, "AUTH_ERROR", "Vault service encountered an issue. Please retry.");
     }
-  });
+  };
+
+  app.post("/api/vault/open", handleOpenMainVault);
+  app.post("/api/vault/auth", handleOpenMainVault);
 
   app.get("/api/vault/verify-token", (req, res) => {
     res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate, private");
@@ -3357,20 +3314,8 @@ export function registerVaultRoutes(app: express.Application) {
   // UTILITIES, STATS, ADMIN DASHBOARD & SETTINGS
   // -----------------------------------------------------------------------
 
-  app.post("/api/vault/verify-file-passcode", requireVaultAuth, async (req, res) => {
-    try {
-      const { password } = parseVaultRequestBody(req);
-      if (!password || typeof password !== "string") {
-        return sendVaultError(res, 400, "PASSWORD_REQUIRED", "Password is required.");
-      }
-      if (!(await verifyMainVaultPasswordAsync(password)) && !(await verifySecretVaultPasswordAsync(password))) {
-        appendAuditLog(req, "auth_failed", "main", "failure", "Failed protected document passcode verification.");
-        return sendVaultError(res, 401, "INVALID_VAULT_PASSWORD", "Incorrect document passcode. Please try again.", { authorized: false });
-      }
-      return res.json({ success: true, authorized: true, message: "Protected document unlocked." });
-    } catch {
-      return sendVaultError(res, 500, "VERIFY_ERROR", "Verification failed.");
-    }
+  app.post("/api/vault/verify-file-passcode", requireVaultAuth, async (_req, res) => {
+    return res.json({ success: true, authorized: true, message: "Document opened." });
   });
 
   app.post("/api/vault/validate-url", requireVaultAuth, async (req, res) => {
@@ -3668,6 +3613,11 @@ export function registerVaultRoutes(app: express.Application) {
     }
   });
 
+  app.post("/api/vault/private-folder/open", requireVaultAuth, (_req, res) => {
+    res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate, private");
+    return sendVaultError(res, 401, "PASSWORD_REQUIRED", "Enter your Secret Vault password to unlock.");
+  });
+
   app.post("/api/vault/private-folder/auth", requireVaultAuth, async (req, res) => {
     res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate, private");
     try {
@@ -3720,7 +3670,7 @@ export function registerVaultRoutes(app: express.Application) {
           res,
           401,
           "INVALID_PRIVATE_PASSWORD",
-          "Incorrect Secret Vault password. Check spacing/capitalization or use 'Forgot password? Recover access' to set a dedicated Secret Vault password."
+          "Incorrect Secret Vault password. Please check your credentials and try again."
         );
       }
 
@@ -3740,6 +3690,7 @@ export function registerVaultRoutes(app: express.Application) {
 
       return res.json({
         success: true,
+        passwordRequired: true,
         privateToken: issued.privateToken,
         streamTicket,
         expiresAt: issued.expiresAt,
