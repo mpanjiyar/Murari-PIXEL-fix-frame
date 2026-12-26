@@ -25,6 +25,7 @@ process.on('uncaughtException', (err) => {
 });
 
 const app = express();
+app.set("trust proxy", 1);
 const PORT = process.env.PORT ? parseInt(process.env.PORT, 10) : 3000;
 
 // Request logging middleware for API requests
@@ -114,6 +115,9 @@ app.use((req, res, next) => {
   const directHost = typeof req.headers.host === "string" ? req.headers.host.trim() : "";
 
   if (isVaultRoute) {
+    res.header("X-Content-Type-Options", "nosniff");
+    res.header("Referrer-Policy", "strict-origin-when-cross-origin");
+    res.header("X-DNS-Prefetch-Control", "off");
     // Allow strict same-origin requests only on authenticated Vault routes (including proxied X-Forwarded-Host & configured app hosts)
     if (requestOrigin && (forwardedHosts.length > 0 || directHost || CONFIGURED_APP_HOSTS.length > 0)) {
       try {

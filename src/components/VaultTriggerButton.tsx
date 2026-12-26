@@ -60,27 +60,33 @@ export const VaultTriggerButton: React.FC<VaultTriggerButtonProps> = ({
     ? 'text-slate-700 group-hover:text-slate-900'
     : 'text-slate-300 group-hover:text-white';
 
+  const triggerToneClass = isMono
+    ? 'vault-spring-trigger--mono'
+    : 'vault-spring-trigger--brand';
+
   return (
     <button
       type="button"
       onClick={onClick}
       aria-label={ariaLabel}
+      aria-pressed={isActive}
+      data-active={isActive ? 'true' : 'false'}
       title={ariaLabel}
-      className={`group relative inline-flex items-center justify-center shrink-0 border cursor-pointer select-none focus:outline-none focus-visible:ring-2 ${
+      className={`group vault-spring-trigger vault-spring-trigger--icon ${triggerToneClass} inline-flex items-center justify-center shrink-0 border cursor-pointer select-none focus:outline-none focus-visible:ring-2 ${
         isMono ? 'focus-visible:ring-white' : 'focus-visible:ring-brand'
       } focus-visible:ring-offset-1 ${
         isLight ? 'focus-visible:ring-offset-white' : 'focus-visible:ring-offset-[#0a0b12]'
-      } transform-gpu transition-[transform,border-color,box-shadow,background-color,color] duration-200 ease-out hover:-translate-y-0.5 active:scale-95 ${dimensions} ${surfaceClasses} ${className}`}
+      } ${dimensions} ${surfaceClasses} ${className}`}
     >
-      {/* Subtle inner ambient sheen on hover */}
+      {/* Subtle inner ambient sheen on hover/active */}
       <span
         aria-hidden="true"
-        className={`pointer-events-none absolute inset-0 rounded-[inherit] opacity-0 group-hover:opacity-100 transition-opacity duration-200 ${
+        className={`pointer-events-none absolute inset-0 rounded-[inherit] transition-opacity duration-250 ${
           isActive
-            ? 'bg-white/10'
+            ? 'opacity-100 bg-white/10'
             : isMono
-            ? 'bg-gradient-to-br from-white/10 to-transparent'
-            : 'bg-gradient-to-br from-brand/12 via-transparent to-transparent'
+            ? 'opacity-0 group-hover:opacity-100 bg-gradient-to-br from-white/12 to-transparent'
+            : 'opacity-0 group-hover:opacity-100 bg-gradient-to-br from-brand/15 via-transparent to-transparent'
         }`}
       />
 
@@ -90,7 +96,7 @@ export const VaultTriggerButton: React.FC<VaultTriggerButtonProps> = ({
         fill="none"
         xmlns="http://www.w3.org/2000/svg"
         aria-hidden="true"
-        className={`relative z-10 ${iconSize} transition-transform duration-200 ease-out group-hover:scale-105`}
+        className={`relative z-10 ${iconSize} transition-transform duration-300 ease-[cubic-bezier(0.34,1.56,0.64,1)] group-hover:scale-110`}
       >
         {/* Outer Reinforced Safe Chassis */}
         <rect
@@ -128,7 +134,9 @@ export const VaultTriggerButton: React.FC<VaultTriggerButtonProps> = ({
 
         {/* Rotating Mechanical Combination Dial & Spokes */}
         <g
-          className={`${dialAccentClass} origin-center transition-transform duration-300 ease-out group-hover:rotate-45`}
+          className={`${dialAccentClass} origin-center transition-transform duration-500 ease-[cubic-bezier(0.34,1.56,0.64,1)] ${
+            isActive ? 'rotate-90' : 'group-hover:rotate-45'
+          }`}
           style={{ transformBox: 'view-box', transformOrigin: '12px 12px' }}
         >
           {/* Outer Combination Ring */}

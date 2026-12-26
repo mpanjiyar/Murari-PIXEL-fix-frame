@@ -76,6 +76,22 @@ export interface VaultSessionInfo {
   isCurrent: boolean;
 }
 
+export type VaultRole = 'admin' | 'viewer';
+
+export interface VaultSessionPermissions {
+  canWrite: boolean;
+  canDelete: boolean;
+  canManageSettings: boolean;
+  canAccessSecretVault: boolean;
+  allowDownload: boolean;
+}
+
+export interface VaultPermissionsSummary {
+  allowViewerDownloads: boolean;
+  viewerPasswordEnabled: boolean;
+  updatedAt?: string;
+}
+
 export interface VaultAdminOverview {
   storage: {
     mainBytes: number;
@@ -106,6 +122,13 @@ export interface VaultAdminOverview {
     keySource: string;
     failedAuthCount: number;
     activeLockouts: number;
+  };
+  permissions?: VaultPermissionsSummary;
+  sync?: {
+    mainRevision: number;
+    secretRevision: number;
+    connectedClients: number;
+    serverTime: number;
   };
   sessions: VaultSessionInfo[];
   auditLogs: VaultAuditEvent[];

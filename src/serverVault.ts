@@ -99,9 +99,19 @@ export interface VaultSettings {
   updatedAt: string;
 }
 
+export type VaultRole = "admin" | "viewer";
+
+export interface VaultPermissionsConfig {
+  allowViewerDownloads: boolean;
+  viewerPasswordEnabled: boolean;
+  viewerAuth: VaultAuthData | null;
+  updatedAt: string;
+}
+
 interface ActiveSessionMeta {
   jti: string;
   scope: "main" | "secret";
+  role?: VaultRole;
   vaultJti?: string;
   createdAt: number;
   lastActiveAt: number;
@@ -119,6 +129,7 @@ interface RateLimitEntry {
 interface SignedTokenPayload {
   typ: "v" | "p" | "vt" | "pt" | "vd" | "pd";
   jti: string;
+  role?: VaultRole;
   vJti?: string;
   pJti?: string;
   itemId?: string;
@@ -289,6 +300,7 @@ const FOLDERS_FILE = path.resolve(VAULT_DIR, "vault_folders.json");
 const RESTORE_MARKER_FILE = path.resolve(VAULT_DIR, ".vault_kb_restored_v2");
 const AUDIT_LOG_FILE = path.resolve(VAULT_DIR, "vault_audit_log.json");
 const SETTINGS_FILE = path.resolve(VAULT_DIR, "vault_settings.json");
+const PERMISSIONS_FILE = path.resolve(VAULT_DIR, "vault_permissions.json");
 
 // Strictly isolated Secret Vault paths (preserves legacy private_folder_* files with zero loss)
 const SECRET_FILES_DIR = path.resolve(VAULT_DIR, "private_files");
@@ -367,6 +379,8 @@ let cachedSecretAuth: VaultAuthData | null = null;
 let cachedSecretAuthMtime = -1;
 let cachedSettings: VaultSettings | null = null;
 let cachedSettingsMtime = -1;
+let cachedPermissions: VaultPermissionsConfig | null = null;
+let cachedPermissionsMtime = -1;
 let cachedAuditLogs: VaultAuditEvent[] | null = null;
 
 // =========================================================================
@@ -646,6 +660,68 @@ function saveSettings(next: VaultSettings): VaultSettings {
   cachedSettings = updated;
   cachedSettingsMtime = getFileMtimeMs(SETTINGS_FILE);
   return { ...updated };
+}
+
+function loadPermissions(): VaultPermissionsConfig {
+  const mtime = getFileMtimeMs(PERMISSIONS_FILE);
+  if (cachedPermissions && mtime > 0 && mtime === cachedPermissionsMtime) {
+    return { ...cachedPermissions, viewerAuth: cachedPermissions.viewerAuth ? { ...cachedPermissions.viewerAuth } : null };
+  }
+  const { data } = readJsonWithBackup<Partial<VaultPermissionsConfig>>(PERMISSIONS_FILE);
+  const viewerAuth =
+    data?.viewerAuth &&
+    typeof data.viewerAuth.salt === "string" &&
+    typeof data.viewerAuth.hash === "string" &&
+    data.viewerAuth.salt.length >= 16 &&
+    data.viewerAuth.hash.length >= 64
+      ? data.viewerAuth
+      : null;
+  const merged: VaultPermissionsConfig = {
+    allowViewerDownloads: typeof data?.allowViewerDownloads === "boolean" ? data.allowViewerDownloads : true,
+    viewerPasswordEnabled: Boolean(data?.viewerPasswordEnabled && viewerAuth),
+    viewerAuth,
+    updatedAt: typeof data?.updatedAt === "string" ? data.updatedAt : new Date().toISOString()
+  };
+  cachedPermissions = merged;
+  cachedPermissionsMtime = mtime;
+  return { ...merged, viewerAuth: merged.viewerAuth ? { ...merged.viewerAuth } : null };
+}
+
+function savePermissions(next: VaultPermissionsConfig): VaultPermissionsConfig {
+  const updated: VaultPermissionsConfig = {
+    allowViewerDownloads: Boolean(next.allowViewerDownloads),
+    viewerPasswordEnabled: Boolean(next.viewerPasswordEnabled && next.viewerAuth),
+    viewerAuth: next.viewerAuth || null,
+    updatedAt: new Date().toISOString()
+  };
+  atomicWriteJson(PERMISSIONS_FILE, updated, true);
+  cachedPermissions = updated;
+  cachedPermissionsMtime = getFileMtimeMs(PERMISSIONS_FILE);
+  return { ...updated, viewerAuth: updated.viewerAuth ? { ...updated.viewerAuth } : null };
+}
+
+function isViewerPasswordConfigured(): boolean {
+  const perms = loadPermissions();
+  return Boolean(perms.viewerPasswordEnabled && perms.viewerAuth);
+}
+
+async function verifyViewerPasswordAsync(candidatePassword: string): Promise<boolean> {
+  if (typeof candidatePassword !== "string") return false;
+  const perms = loadPermissions();
+  if (!perms.viewerPasswordEnabled || !perms.viewerAuth) return false;
+  const candidates = buildPasswordVerificationCandidates(candidatePassword);
+  if (candidates.length === 0) return false;
+  return verifyAgainstEntryAsync(candidates, perms.viewerAuth);
+}
+
+function revokeAllViewerSessions(reason = "Read-only viewer access updated."): void {
+  for (const [jti, sess] of activeTokens.entries()) {
+    if (sess.role === "viewer") {
+      activeTokens.delete(jti);
+      revokeJti(jti);
+      closeAllStreamsForVaultJti(jti, reason);
+    }
+  }
 }
 
 function getMainTimeoutMs(): number {
@@ -1050,12 +1126,6 @@ async function verifyMainVaultPasswordAsync(candidatePassword: string): Promise<
   const candidates = buildPasswordVerificationCandidates(candidatePassword);
   if (candidates.length === 0) return false;
 
-  for (const envPw of getConfiguredEnvVaultPasswords()) {
-    for (const c of candidates) {
-      if (timingSafeStringEqual(c, envPw)) return true;
-    }
-  }
-
   const authData = loadStoredVaultAuth();
   const checked = new Set<string>();
   const check = async (entry: StoredPasswordHash | null | undefined) => {
@@ -1066,15 +1136,26 @@ async function verifyMainVaultPasswordAsync(candidatePassword: string): Promise<
     return verifyAgainstEntryAsync(candidates, entry);
   };
 
+  // Respect an explicitly updated Main Vault password so stale env vars cannot override it.
+  if (authData?.userUpdated === true) {
+    return check(authData);
+  }
+
+  for (const envPw of getConfiguredEnvVaultPasswords()) {
+    for (const c of candidates) {
+      if (timingSafeStringEqual(c, envPw)) return true;
+    }
+  }
+
   if (authData) {
     if (await check(authData)) return true;
-    if (!authData.userUpdated && Array.isArray(authData.previousHashes)) {
+    if (Array.isArray(authData.previousHashes)) {
       for (const prev of authData.previousHashes) {
         if (await check(prev)) return true;
       }
     }
   }
-  if (!authData?.userUpdated && LEGACY_VAULT_SNAPSHOT_HASH) {
+  if (LEGACY_VAULT_SNAPSHOT_HASH) {
     if (await check(LEGACY_VAULT_SNAPSHOT_HASH)) return true;
   }
   return false;
@@ -1141,18 +1222,26 @@ function getSecretPasswordVersion(): string {
 function getSessionSigningKey(): Buffer {
   const envSecret = process.env.VAULT_SESSION_SECRET || process.env.SESSION_SECRET;
   if (typeof envSecret === "string" && envSecret.trim().length >= 16) {
-    return crypto.createHash("sha256").update(`tv-vault-sign-v3:${envSecret.trim()}`).digest();
+    return crypto.createHash("sha256").update(`tv-vault-sign-v4:${envSecret.trim()}`).digest();
   }
   const vaultAuth = loadStoredVaultAuth();
   const secretAuth = loadStoredSecretAuth();
+  const masterKeyHex = (() => {
+    try {
+      return loadOrCreateMasterKey(VAULT_DIR).toString("hex");
+    } catch {
+      return "";
+    }
+  })();
   const material = [
+    masterKeyHex ? `mk:${masterKeyHex}` : "",
     vaultAuth ? `${vaultAuth.salt}:${vaultAuth.hash}` : "",
     secretAuth ? `${secretAuth.salt}:${secretAuth.hash}` : "",
     process.env.VAULT_PASSWORD || "",
     process.env.SECRET_VAULT_PASSWORD || "",
     process.env.PRIVATE_FOLDER_PASSWORD || ""
   ].filter(Boolean).join("|");
-  return crypto.createHash("sha256").update(`tv-vault-sign-v3:${material || EPHEMERAL_FALLBACK_SECRET}`).digest();
+  return crypto.createHash("sha256").update(`tv-vault-sign-v4:${material || EPHEMERAL_FALLBACK_SECRET}`).digest();
 }
 
 function signTokenPayload(payload: SignedTokenPayload): string {
@@ -1204,15 +1293,18 @@ function revokeJti(jti: string): void {
 function issueMainSessionToken(
   req: express.Request | null,
   now = Date.now(),
-  existingJti?: string
-): { token: string; jti: string; expiresAt: number; expiresIn: number } {
+  existingJti?: string,
+  role: VaultRole = "admin"
+): { token: string; jti: string; role: VaultRole; expiresAt: number; expiresIn: number } {
   const timeoutMs = getMainTimeoutMs();
   const jti = existingJti || crypto.randomBytes(16).toString("hex");
   const expiresAt = now + timeoutMs;
   const prev = activeTokens.get(jti);
+  const resolvedRole: VaultRole = role === "admin" ? "admin" : "viewer";
   activeTokens.set(jti, {
     jti,
     scope: "main",
+    role: resolvedRole,
     createdAt: prev?.createdAt || now,
     lastActiveAt: now,
     expiresAt,
@@ -1222,11 +1314,12 @@ function issueMainSessionToken(
   const token = signTokenPayload({
     typ: "v",
     jti,
+    role: resolvedRole,
     iat: now,
     exp: expiresAt,
     pv: getVaultPasswordVersion()
   });
-  return { token, jti, expiresAt, expiresIn: Math.round(timeoutMs / 1000) };
+  return { token, jti, role: resolvedRole, expiresAt, expiresIn: Math.round(timeoutMs / 1000) };
 }
 
 function issueSecretSessionToken(
@@ -1261,11 +1354,11 @@ function issueSecretSessionToken(
   return { privateToken, jti, expiresAt, expiresIn: Math.round(timeoutMs / 1000) };
 }
 
-function issueVaultStreamTicket(vaultJti: string, now = Date.now()): string {
+function issueVaultStreamTicket(vaultJti: string, now = Date.now(), role: VaultRole = "viewer"): string {
   const jti = crypto.randomBytes(12).toString("hex");
   const expiresAt = now + STREAM_TICKET_TTL_MS;
   vaultStreamTickets.set(jti, { vaultJti, expiresAt });
-  return signTokenPayload({ typ: "vt", jti, vJti: vaultJti, iat: now, exp: expiresAt, pv: getVaultPasswordVersion() });
+  return signTokenPayload({ typ: "vt", jti, role, vJti: vaultJti, iat: now, exp: expiresAt, pv: getVaultPasswordVersion() });
 }
 
 function issueSecretStreamTicket(vaultJti: string, secretJti: string, now = Date.now()): string {
@@ -1284,12 +1377,19 @@ function issueSecretStreamTicket(vaultJti: string, secretJti: string, now = Date
   });
 }
 
-function issueDownloadTicket(scope: "main" | "secret", itemId: string, vaultJti: string, secretJti?: string): string {
+function issueDownloadTicket(
+  scope: "main" | "secret",
+  itemId: string,
+  vaultJti: string,
+  secretJti?: string,
+  role: VaultRole = "admin"
+): string {
   const now = Date.now();
   const expiresAt = now + DOWNLOAD_TICKET_TTL_MS;
   return signTokenPayload({
     typ: scope === "secret" ? "pd" : "vd",
     jti: crypto.randomBytes(10).toString("hex"),
+    role,
     vJti: vaultJti,
     ...(scope === "secret" && secretJti ? { pJti: secretJti } : {}),
     itemId,
@@ -1300,7 +1400,11 @@ function issueDownloadTicket(scope: "main" | "secret", itemId: string, vaultJti:
   });
 }
 
-function verifyMainTokenString(rawToken: string, now = Date.now(), req?: express.Request): { valid: boolean; jti?: string; expiresAt?: number } {
+function verifyMainTokenString(
+  rawToken: string,
+  now = Date.now(),
+  req?: express.Request
+): { valid: boolean; jti?: string; role?: VaultRole; expiresAt?: number } {
   if (!rawToken) return { valid: false };
   const payload = verifySignedTokenPayload(rawToken, "v");
   if (!payload) return { valid: false };
@@ -1313,17 +1417,25 @@ function verifyMainTokenString(rawToken: string, now = Date.now(), req?: express
     return { valid: false };
   }
 
+  // Strictly fail-closed: only explicitly signed admin tokens receive admin permissions.
+  const resolvedRole: VaultRole = payload.role === "admin" ? "admin" : "viewer";
+  if (resolvedRole === "viewer" && !isViewerPasswordConfigured()) {
+    activeTokens.delete(payload.jti);
+    return { valid: false };
+  }
+
   const nextExp = now + getMainTimeoutMs();
   activeTokens.set(payload.jti, {
     jti: payload.jti,
     scope: "main",
+    role: resolvedRole,
     createdAt: local?.createdAt || payload.iat,
     lastActiveAt: now,
     expiresAt: nextExp,
     ipMasked: local?.ipMasked || (req ? maskIp(getClientIp(req)) : "Hidden"),
     device: local?.device || (req ? summarizeDevice(req) : "Unknown device")
   });
-  return { valid: true, jti: payload.jti, expiresAt: nextExp };
+  return { valid: true, jti: payload.jti, role: resolvedRole, expiresAt: nextExp };
 }
 
 function verifySecretTokenString(
@@ -1485,17 +1597,19 @@ export function verifyVaultSession(req: express.Request): {
   isAuthorized: boolean;
   token?: string;
   jti?: string;
+  role?: VaultRole;
   expiresAt?: number;
   expiresIn?: number;
 } {
   const token = extractSessionToken(req);
   const now = Date.now();
   const verified = verifyMainTokenString(token, now, req);
-  if (!verified.valid || !verified.jti || !verified.expiresAt) return { isAuthorized: false };
+  if (!verified.valid || !verified.jti || !verified.expiresAt || !verified.role) return { isAuthorized: false };
   return {
     isAuthorized: true,
     token,
     jti: verified.jti,
+    role: verified.role,
     expiresAt: verified.expiresAt,
     expiresIn: Math.max(0, Math.round((verified.expiresAt - now) / 1000))
   };
@@ -1510,6 +1624,20 @@ const requireVaultAuth: express.RequestHandler = (req, res, next) => {
     return next();
   }
   return sendVaultError(res, 401, "VAULT_AUTH_REQUIRED", "Your Vault session has locked. Please sign in to continue.");
+};
+
+const requireVaultAdmin: express.RequestHandler = (req, res, next) => {
+  res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate, private");
+  res.setHeader("Pragma", "no-cache");
+  const session = ((req as any).vaultSession as { isAuthorized?: boolean; role?: VaultRole } | undefined) || verifyVaultSession(req);
+  if (!session?.isAuthorized) {
+    return sendVaultError(res, 401, "VAULT_AUTH_REQUIRED", "Your Vault session has locked. Please sign in to continue.");
+  }
+  if (session.role !== "admin") {
+    appendAuditLog(req, "admin_action_denied", "main", "warning", `Blocked read-only viewer attempt on ${req.method} ${req.path}.`);
+    return sendVaultError(res, 403, "ADMIN_REQUIRED", "Administrator privileges are required for this action.");
+  }
+  return next();
 };
 
 const requireSecretVaultAuth: express.RequestHandler = (req, res, next) => {
@@ -1960,13 +2088,16 @@ export function registerVaultRoutes(app: express.Application) {
   app.get("/api/vault/auth-status", (_req, res) => {
     res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate, private");
     const settings = loadSettings();
+    const perms = loadPermissions();
     return res.json({
       success: true,
-      passwordRequired: false,
+      passwordRequired: true,
       secretPasswordRequired: true,
-      initialized: true,
+      initialized: isMainVaultInitialized(),
       privateInitialized: isSecretVaultInitialized(),
       secretInitialized: isSecretVaultInitialized(),
+      viewerAccessEnabled: Boolean(perms.viewerPasswordEnabled && perms.viewerAuth),
+      allowViewerDownloads: perms.allowViewerDownloads,
       adminResetAvailable: getConfiguredAdminKeys().length > 0,
       ownerGoogleResetAvailable: Boolean(FIREBASE_PROJECT_ID && VAULT_OWNER_EMAIL),
       mainTimeoutMinutes: settings.mainTimeoutMinutes,
@@ -2262,10 +2393,74 @@ export function registerVaultRoutes(app: express.Application) {
     }
   });
 
-  const handleOpenMainVault = (req: express.Request, res: express.Response) => {
+  app.post("/api/vault/open", (_req, res) => {
+    res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate, private");
+    return sendVaultError(res, 401, "PASSWORD_REQUIRED", "Enter your Vault password to unlock.");
+  });
+
+  app.post("/api/vault/auth", async (req, res) => {
     res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate, private");
     try {
+      if (!isMainVaultInitialized()) {
+        return sendVaultError(res, 428, "VAULT_UNINITIALIZED", "Vault password has not been configured yet.");
+      }
+
       const now = Date.now();
+      const rateKey = getAuthRateLimitKey(req, "main");
+      const lockCheck = checkRateLimitLock(authRateLimitMap, rateKey, now);
+      if (lockCheck.locked) {
+        return sendVaultError(
+          res,
+          429,
+          "TOO_MANY_ATTEMPTS",
+          `Too many failed attempts. Please wait ${lockCheck.retryAfterSec}s before trying again.`,
+          { retryAfterSec: lockCheck.retryAfterSec }
+        );
+      }
+
+      const body = parseVaultRequestBody(req);
+      const rawPassword = typeof body?.password === "string" ? body.password : "";
+      if (!normalizePasswordInput(rawPassword) && !rawPassword) {
+        return sendVaultError(res, 400, "PASSWORD_REQUIRED", "Enter your Vault password.");
+      }
+
+      let resolvedRole: VaultRole | null = null;
+      if (await verifyMainVaultPasswordAsync(rawPassword)) {
+        resolvedRole = "admin";
+      } else if (await verifyViewerPasswordAsync(rawPassword)) {
+        resolvedRole = "viewer";
+      }
+
+      if (!resolvedRole) {
+        const fail = recordFailedAuthAttempt(authRateLimitMap, rateKey, now);
+        appendAuditLog(
+          req,
+          "auth_failed",
+          "main",
+          fail.locked ? "warning" : "failure",
+          fail.locked
+            ? `Repeated failed Main Vault attempts; temporarily paused for ${fail.retryAfterSec}s.`
+            : "Failed Main Vault sign-in attempt."
+        );
+        if (fail.delayMs > 0) await new Promise((r) => setTimeout(r, fail.delayMs));
+        if (fail.locked) {
+          return sendVaultError(
+            res,
+            429,
+            "TOO_MANY_ATTEMPTS",
+            `Too many failed attempts. Access paused for ${fail.retryAfterSec}s.`,
+            { retryAfterSec: fail.retryAfterSec }
+          );
+        }
+        return sendVaultError(
+          res,
+          401,
+          "INVALID_VAULT_PASSWORD",
+          "Incorrect password. Please check your credentials and try again."
+        );
+      }
+
+      authRateLimitMap.delete(rateKey);
       for (const [jti, sess] of activeTokens.entries()) {
         if (now >= sess.expiresAt) {
           activeTokens.delete(jti);
@@ -2274,17 +2469,32 @@ export function registerVaultRoutes(app: express.Application) {
         }
       }
 
-      const issued = issueMainSessionToken(req, now);
-      const streamTicket = issueVaultStreamTicket(issued.jti, now);
+      const issued = issueMainSessionToken(req, now, undefined, resolvedRole);
+      const streamTicket = issueVaultStreamTicket(issued.jti, now, resolvedRole);
       const items = loadVaultItems();
       const folders = loadVaultFolders(items);
       const settings = loadSettings();
+      const perms = loadPermissions();
 
-      appendAuditLog(req, "auth_success", "main", "success", "Main Vault opened.");
+      appendAuditLog(
+        req,
+        "auth_success",
+        "main",
+        "success",
+        resolvedRole === "admin" ? "Main Vault unlocked (Administrator)." : "Main Vault unlocked (Read-only Viewer)."
+      );
 
       return res.json({
         success: true,
-        passwordRequired: false,
+        passwordRequired: true,
+        role: resolvedRole,
+        permissions: {
+          canWrite: resolvedRole === "admin",
+          canDelete: resolvedRole === "admin",
+          canManageSettings: resolvedRole === "admin",
+          canAccessSecretVault: resolvedRole === "admin",
+          allowDownload: resolvedRole === "admin" || perms.allowViewerDownloads
+        },
         token: issued.token,
         streamTicket,
         expiresAt: issued.expiresAt,
@@ -2299,21 +2509,25 @@ export function registerVaultRoutes(app: express.Application) {
           defaultDuplicateMode: settings.defaultDuplicateMode
         },
         revision: vaultRevision,
-        message: "Vault opened."
+        message: resolvedRole === "admin" ? "Vault unlocked." : "Vault opened in read-only mode."
       });
     } catch {
-      return sendVaultError(res, 500, "AUTH_ERROR", "Vault service encountered an issue. Please retry.");
+      return sendVaultError(res, 500, "AUTH_ERROR", "Vault authentication failed. Please retry.");
     }
-  };
-
-  app.post("/api/vault/open", handleOpenMainVault);
-  app.post("/api/vault/auth", handleOpenMainVault);
+  });
 
   app.get("/api/vault/verify-token", (req, res) => {
     res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate, private");
     const session = verifyVaultSession(req);
-    if (session.isAuthorized) {
-      return res.json({ valid: true, expiresIn: session.expiresIn, serverTime: Date.now() });
+    if (session.isAuthorized && session.role) {
+      const perms = loadPermissions();
+      return res.json({
+        valid: true,
+        role: session.role,
+        allowDownload: session.role === "admin" || perms.allowViewerDownloads,
+        expiresIn: session.expiresIn,
+        serverTime: Date.now()
+      });
     }
     return sendVaultError(res, 401, "VAULT_AUTH_REQUIRED", "Session expired or invalid.");
   });
@@ -2324,6 +2538,7 @@ export function registerVaultRoutes(app: express.Application) {
     return res.json({
       success: true,
       isApproved: session.isAuthorized,
+      role: session.role || null,
       status: session.isAuthorized ? "unlocked" : "locked",
       expiresIn: session.expiresIn ?? 0
     });
@@ -2331,34 +2546,41 @@ export function registerVaultRoutes(app: express.Application) {
 
   app.post("/api/vault/session/ping", requireVaultAuth, (req, res) => {
     const now = Date.now();
-    const vaultJti = (req as any).vaultSession.jti as string;
-    const refreshedVault = issueMainSessionToken(req, now, vaultJti);
+    const vaultSession = (req as any).vaultSession as { jti: string; role: VaultRole };
+    const vaultJti = vaultSession.jti;
+    const role: VaultRole = vaultSession.role === "admin" ? "admin" : "viewer";
+    const refreshedVault = issueMainSessionToken(req, now, vaultJti, role);
+    const perms = loadPermissions();
 
     let privateActive = false;
     let privateExpiresAt: number | null = null;
     let privateExpiresIn = 0;
     let refreshedPrivateToken: string | undefined;
 
-    const secretTok = extractSecretTokenHeader(req);
-    if (secretTok) {
-      const secretVerified = verifySecretTokenString(secretTok, vaultJti, now, req);
-      if (secretVerified.valid && secretVerified.jti) {
-        const refreshedSecret = issueSecretSessionToken(req, vaultJti, now, secretVerified.jti);
-        privateActive = true;
-        privateExpiresAt = refreshedSecret.expiresAt;
-        privateExpiresIn = refreshedSecret.expiresIn;
-        refreshedPrivateToken = refreshedSecret.privateToken;
-      } else {
-        const decoded = verifySignedTokenPayload(secretTok, "p");
-        if (decoded?.jti) {
-          activeSecretTokens.delete(decoded.jti);
-          closeSecretStreamsForJti(decoded.jti, "Secret Vault session expired.");
+    if (role === "admin") {
+      const secretTok = extractSecretTokenHeader(req);
+      if (secretTok) {
+        const secretVerified = verifySecretTokenString(secretTok, vaultJti, now, req);
+        if (secretVerified.valid && secretVerified.jti) {
+          const refreshedSecret = issueSecretSessionToken(req, vaultJti, now, secretVerified.jti);
+          privateActive = true;
+          privateExpiresAt = refreshedSecret.expiresAt;
+          privateExpiresIn = refreshedSecret.expiresIn;
+          refreshedPrivateToken = refreshedSecret.privateToken;
+        } else {
+          const decoded = verifySignedTokenPayload(secretTok, "p");
+          if (decoded?.jti) {
+            activeSecretTokens.delete(decoded.jti);
+            closeSecretStreamsForJti(decoded.jti, "Secret Vault session expired.");
+          }
         }
       }
     }
 
     return res.json({
       success: true,
+      role,
+      allowDownload: role === "admin" || perms.allowViewerDownloads,
       token: refreshedVault.token,
       ...(refreshedPrivateToken ? { privateToken: refreshedPrivateToken } : {}),
       serverTime: now,
@@ -2389,7 +2611,7 @@ export function registerVaultRoutes(app: express.Application) {
   app.post("/api/vault/lock", handleLock);
   app.post("/api/vault/auth/lock", handleLock);
 
-  app.post("/api/vault/change-password", requireVaultAuth, async (req, res) => {
+  app.post("/api/vault/change-password", requireVaultAuth, requireVaultAdmin, async (req, res) => {
     try {
       const { currentPassword, newPassword } = parseVaultRequestBody(req);
       const normalizedCurrent = normalizePasswordInput(String(currentPassword || ""));
@@ -2402,6 +2624,9 @@ export function registerVaultRoutes(app: express.Application) {
       }
       if (await verifySecretVaultPasswordAsync(normalizedNew)) {
         return sendVaultError(res, 400, "PASSWORD_REUSE_BLOCKED", "Main Vault password must be different from the Secret Vault password.");
+      }
+      if (await verifyViewerPasswordAsync(normalizedNew)) {
+        return sendVaultError(res, 400, "PASSWORD_REUSE_BLOCKED", "Main Vault Admin password must differ from the Viewer password.");
       }
 
       saveVaultAuthData({
@@ -2428,8 +2653,8 @@ export function registerVaultRoutes(app: express.Application) {
   // -----------------------------------------------------------------------
 
   app.post("/api/vault/stream-ticket", requireVaultAuth, (req, res) => {
-    const vaultJti = (req as any).vaultSession.jti as string;
-    const ticket = issueVaultStreamTicket(vaultJti, Date.now());
+    const sess = (req as any).vaultSession as { jti: string; role: VaultRole };
+    const ticket = issueVaultStreamTicket(sess.jti, Date.now(), sess.role);
     return res.json({ success: true, ticket, expiresIn: Math.round(STREAM_TICKET_TTL_MS / 1000) });
   });
 
@@ -2453,6 +2678,7 @@ export function registerVaultRoutes(app: express.Application) {
               activeTokens.set(vaultJti, {
                 jti: vaultJti,
                 scope: "main",
+                role: payload.role === "admin" ? "admin" : "viewer",
                 createdAt: payload.iat,
                 lastActiveAt: now,
                 expiresAt: sessionExpiresAt,
@@ -2535,6 +2761,7 @@ export function registerVaultRoutes(app: express.Application) {
     prefix: string;
     scope: "main" | "secret";
     middlewares: express.RequestHandler[];
+    writeMiddlewares: express.RequestHandler[];
     defaultFolder: string;
     loadItems: () => VaultItem[];
     saveItems: (items: VaultItem[], delta?: { type: "upsert"; item: VaultItem } | { type: "delete"; id: string } | { type: "sync" }) => number;
@@ -2548,6 +2775,7 @@ export function registerVaultRoutes(app: express.Application) {
       prefix,
       scope,
       middlewares,
+      writeMiddlewares,
       defaultFolder,
       loadItems,
       saveItems,
@@ -2589,7 +2817,7 @@ export function registerVaultRoutes(app: express.Application) {
     });
 
     // POST Create Folder (supports nested parentId)
-    app.post(`${prefix}/folders`, ...middlewares, (req, res) => {
+    app.post(`${prefix}/folders`, ...writeMiddlewares, (req, res) => {
       try {
         const cached = getIdempotentResponse(`${scope}:folder`, req);
         if (cached) return res.status(cached.status).json(cached.body);
@@ -2631,7 +2859,7 @@ export function registerVaultRoutes(app: express.Application) {
     });
 
     // PATCH Rename / Recolor / Move Folder
-    app.patch(`${prefix}/folders/:id`, ...middlewares, (req, res) => {
+    app.patch(`${prefix}/folders/:id`, ...writeMiddlewares, (req, res) => {
       try {
         const { id } = req.params;
         const { name, color, parentId } = parseVaultRequestBody(req);
@@ -2700,7 +2928,7 @@ export function registerVaultRoutes(app: express.Application) {
     });
 
     // DELETE Folder (moves contained items & child folders safely to default/parent)
-    app.delete(`${prefix}/folders/:id`, ...middlewares, (req, res) => {
+    app.delete(`${prefix}/folders/:id`, ...writeMiddlewares, (req, res) => {
       try {
         const { id } = req.params;
         const folders = loadFolders();
@@ -2748,6 +2976,9 @@ export function registerVaultRoutes(app: express.Application) {
     // GET Download Folder as ZIP archive
     app.get(`${prefix}/folders/:id/download`, ...middlewares, (req, res) => {
       try {
+        if (scope === "main" && (req as any).vaultSession?.role !== "admin" && !loadPermissions().allowViewerDownloads) {
+          return sendVaultError(res, 403, "DOWNLOAD_DISABLED", "Downloads are disabled for read-only viewers.");
+        }
         const { id } = req.params;
         const folders = loadFolders();
         const rootFolder = folders.find((f) => f.id === id);
@@ -2801,7 +3032,7 @@ export function registerVaultRoutes(app: express.Application) {
     });
 
     // POST Create / Update Text Document (with optimistic conflict protection)
-    app.post(`${prefix}/document`, ...middlewares, async (req, res) => {
+    app.post(`${prefix}/document`, ...writeMiddlewares, async (req, res) => {
       try {
         const cached = getIdempotentResponse(`${scope}:doc`, req);
         if (cached) return res.status(cached.status).json(cached.body);
@@ -2929,7 +3160,7 @@ export function registerVaultRoutes(app: express.Application) {
     });
 
     // PATCH Rename / Move / Update Item Metadata
-    app.patch(`${prefix}/items/:id`, ...middlewares, (req, res) => {
+    app.patch(`${prefix}/items/:id`, ...writeMiddlewares, (req, res) => {
       try {
         const { id } = req.params;
         const { name, folder, description, isProtected } = parseVaultRequestBody(req);
@@ -2962,7 +3193,7 @@ export function registerVaultRoutes(app: express.Application) {
     });
 
     // POST Upload File (AES-256-GCM encrypted at rest, SHA-256 checksum, validation, duplicate handling)
-    app.post(`${prefix}/upload`, ...middlewares, async (req, res) => {
+    app.post(`${prefix}/upload`, ...writeMiddlewares, async (req, res) => {
       try {
         const cached = getIdempotentResponse(`${scope}:upload`, req);
         if (cached) return res.status(cached.status).json(cached.body);
@@ -3101,12 +3332,16 @@ export function registerVaultRoutes(app: express.Application) {
 
     // POST Short-Lived Signed Download Ticket
     app.post(`${prefix}/download-ticket/:id`, ...middlewares, (req, res) => {
+      const role: VaultRole = (req as any).vaultSession?.role === "admin" ? "admin" : "viewer";
+      if (scope === "main" && role !== "admin" && !loadPermissions().allowViewerDownloads) {
+        return sendVaultError(res, 403, "DOWNLOAD_DISABLED", "Downloads are disabled for read-only viewers.");
+      }
       const { id } = req.params;
       const items = loadItems();
       if (!items.some((i) => i.id === id)) return sendVaultError(res, 404, "NOT_FOUND", "File not found.");
       const vaultJti = (req as any).vaultSession.jti as string;
       const secretJti = (req as any).secretVaultJti as string | undefined;
-      const ticket = issueDownloadTicket(scope, id, vaultJti, secretJti);
+      const ticket = issueDownloadTicket(scope, id, vaultJti, secretJti, role);
       return res.json({
         success: true,
         ticket,
@@ -3135,16 +3370,29 @@ export function registerVaultRoutes(app: express.Application) {
             !isJtiRevoked(payload.vJti, now) &&
             (scope !== "secret" || (payload.pJti && !isJtiRevoked(payload.pJti, now)))
           ) {
+            const ticketRole: VaultRole = payload.role === "admin" ? "admin" : activeTokens.get(payload.vJti)?.role === "admin" ? "admin" : "viewer";
+            if (scope === "secret" && ticketRole !== "admin") {
+              return sendVaultError(res, 403, "ADMIN_REQUIRED", "Administrator privileges are required.");
+            }
+            if (scope === "main" && ticketRole !== "admin" && !loadPermissions().allowViewerDownloads) {
+              return sendVaultError(res, 403, "DOWNLOAD_DISABLED", "Downloads are disabled for read-only viewers.");
+            }
             authorized = true;
           }
         } else {
           const vSess = verifyVaultSession(req);
           if (vSess.isAuthorized && vSess.jti) {
             if (scope === "secret") {
+              if (vSess.role !== "admin") {
+                return sendVaultError(res, 403, "ADMIN_REQUIRED", "Administrator privileges are required.");
+              }
               const sTok = extractSecretTokenHeader(req);
               const sVer = verifySecretTokenString(sTok, vSess.jti, Date.now(), req);
               authorized = Boolean(sVer.valid);
             } else {
+              if (vSess.role !== "admin" && !loadPermissions().allowViewerDownloads) {
+                return sendVaultError(res, 403, "DOWNLOAD_DISABLED", "Downloads are disabled for read-only viewers.");
+              }
               authorized = true;
             }
           }
@@ -3198,7 +3446,7 @@ export function registerVaultRoutes(app: express.Application) {
     });
 
     // DELETE Item -> Moves to Trash by default; ?permanent=true permanently deletes
-    app.delete(`${prefix}/items/:id`, ...middlewares, (req, res) => {
+    app.delete(`${prefix}/items/:id`, ...writeMiddlewares, (req, res) => {
       try {
         const { id } = req.params;
         const permanent = req.query.permanent === "true" || req.query.permanent === "1";
@@ -3233,7 +3481,7 @@ export function registerVaultRoutes(app: express.Application) {
     });
 
     // POST Restore Item from Trash
-    app.post(`${prefix}/items/:id/restore`, ...middlewares, (req, res) => {
+    app.post(`${prefix}/items/:id/restore`, ...writeMiddlewares, (req, res) => {
       try {
         const { id } = req.params;
         const items = loadItems();
@@ -3265,7 +3513,7 @@ export function registerVaultRoutes(app: express.Application) {
     });
 
     // POST Empty Trash
-    app.post(`${prefix}/trash/empty`, ...middlewares, (req, res) => {
+    app.post(`${prefix}/trash/empty`, ...writeMiddlewares, (req, res) => {
       try {
         const items = loadItems();
         const remaining: VaultItem[] = [];
@@ -3295,11 +3543,12 @@ export function registerVaultRoutes(app: express.Application) {
     });
   }
 
-  // Register Main Vault CRUD
+  // Register Main Vault CRUD (reads open to authorized viewers, writes strictly admin-only)
   registerVaultCrudRoutes({
     prefix: "/api/vault",
     scope: "main",
     middlewares: [requireVaultAuth],
+    writeMiddlewares: [requireVaultAuth, requireVaultAdmin],
     defaultFolder: DEFAULT_MAIN_FOLDER,
     loadItems: loadVaultItems,
     saveItems: saveVaultItems,
@@ -3354,8 +3603,8 @@ export function registerVaultRoutes(app: express.Application) {
     }
   });
 
-  // Comprehensive Admin Dashboard Overview (ZERO Secret Vault item names or metadata leaked!)
-  app.get("/api/vault/admin/overview", requireVaultAuth, (req, res) => {
+  // Comprehensive Admin Dashboard Overview (Admin-only; ZERO Secret Vault item names or metadata leaked!)
+  app.get("/api/vault/admin/overview", requireVaultAuth, requireVaultAdmin, (req, res) => {
     try {
       const currentVaultJti = (req as any).vaultSession.jti as string;
       const mainItems = loadVaultItems();
@@ -3424,6 +3673,7 @@ export function registerVaultRoutes(app: express.Application) {
       const logs = loadAuditLogs();
       const failedAuthCount = logs.filter((e) => e.event.includes("auth_failed") || e.event.includes("reset_failed")).length;
       const settings = loadSettings();
+      const perms = loadPermissions();
       const keyStatus = getMasterKeyStatus();
 
       return res.json({
@@ -3461,9 +3711,20 @@ export function registerVaultRoutes(app: express.Application) {
               Array.from(authRateLimitMap.values()).filter((r) => r.lockedUntil > now).length +
               Array.from(secretAuthRateLimitMap.values()).filter((r) => r.lockedUntil > now).length
           },
+          permissions: {
+            allowViewerDownloads: perms.allowViewerDownloads,
+            viewerPasswordEnabled: Boolean(perms.viewerPasswordEnabled && perms.viewerAuth),
+            updatedAt: perms.updatedAt
+          },
+          sync: {
+            mainRevision: vaultRevision,
+            secretRevision,
+            connectedClients: sseClients.size + secretSseClients.size,
+            serverTime: now
+          },
           sessions,
-          auditLogs: logs.slice(0, 60),
-          recentActivity: activeMainItems.slice(0, 8).map((it) => ({
+          auditLogs: logs.slice(0, 80),
+          recentActivity: activeMainItems.slice(0, 10).map((it) => ({
             id: it.id,
             name: it.name,
             folder: it.folder || DEFAULT_MAIN_FOLDER,
@@ -3482,7 +3743,7 @@ export function registerVaultRoutes(app: express.Application) {
     }
   });
 
-  app.post("/api/vault/admin/sessions/:jti/revoke", requireVaultAuth, (req, res) => {
+  app.post("/api/vault/admin/sessions/:jti/revoke", requireVaultAuth, requireVaultAdmin, (req, res) => {
     const targetJti = req.params.jti;
     if (!targetJti || targetJti.length < 8) {
       return sendVaultError(res, 400, "INVALID_SESSION", "Invalid session identifier.");
@@ -3505,7 +3766,7 @@ export function registerVaultRoutes(app: express.Application) {
     return sendVaultError(res, 404, "SESSION_NOT_FOUND", "Session was already closed or expired.");
   });
 
-  app.post("/api/vault/admin/settings", requireVaultAuth, (req, res) => {
+  app.post("/api/vault/admin/settings", requireVaultAuth, requireVaultAdmin, (req, res) => {
     try {
       const body = parseVaultRequestBody(req);
       const current = loadSettings();
@@ -3541,7 +3802,141 @@ export function registerVaultRoutes(app: express.Application) {
     }
   });
 
-  app.get("/api/vault/recovery-info", requireVaultAuth, (_req, res) => {
+  app.get("/api/vault/admin/permissions", requireVaultAuth, requireVaultAdmin, (_req, res) => {
+    const perms = loadPermissions();
+    return res.json({
+      success: true,
+      permissions: {
+        allowViewerDownloads: perms.allowViewerDownloads,
+        viewerPasswordEnabled: Boolean(perms.viewerPasswordEnabled && perms.viewerAuth),
+        updatedAt: perms.updatedAt
+      }
+    });
+  });
+
+  app.post("/api/vault/admin/permissions", requireVaultAuth, requireVaultAdmin, async (req, res) => {
+    try {
+      const body = parseVaultRequestBody(req);
+      const current = loadPermissions();
+      let nextViewerAuth = current.viewerAuth;
+      let nextViewerEnabled = current.viewerPasswordEnabled;
+      let revokeViewers = false;
+
+      if (body.disableViewerAccess === true) {
+        nextViewerAuth = null;
+        nextViewerEnabled = false;
+        revokeViewers = true;
+      } else if (typeof body.viewerPassword === "string" && body.viewerPassword.trim().length > 0) {
+        const normalized = normalizePasswordInput(body.viewerPassword);
+        if (normalized.length < 8) {
+          return sendVaultError(res, 400, "WEAK_PASSWORD", "Viewer password must be at least 8 characters long.");
+        }
+        if (await verifyMainVaultPasswordAsync(normalized)) {
+          return sendVaultError(res, 400, "PASSWORD_REUSE_BLOCKED", "Viewer password must differ from the Admin Vault password.");
+        }
+        if (await verifySecretVaultPasswordAsync(normalized)) {
+          return sendVaultError(res, 400, "PASSWORD_REUSE_BLOCKED", "Viewer password must differ from the Secret Vault password.");
+        }
+        nextViewerAuth = {
+          ...hashPasswordScrypt(normalized),
+          lastUpdated: new Date().toISOString(),
+          userUpdated: true
+        };
+        nextViewerEnabled = true;
+        revokeViewers = true;
+      }
+
+      const saved = savePermissions({
+        allowViewerDownloads: typeof body.allowViewerDownloads === "boolean" ? body.allowViewerDownloads : current.allowViewerDownloads,
+        viewerPasswordEnabled: nextViewerEnabled,
+        viewerAuth: nextViewerAuth,
+        updatedAt: new Date().toISOString()
+      });
+
+      if (revokeViewers) {
+        revokeAllViewerSessions("Read-only viewer credentials updated by administrator.");
+      }
+
+      appendAuditLog(
+        req,
+        "permissions_updated",
+        "system",
+        "success",
+        `Updated access policy (viewer access: ${saved.viewerPasswordEnabled ? "enabled" : "disabled"}, viewer downloads: ${saved.allowViewerDownloads ? "allowed" : "blocked"}).`
+      );
+
+      return res.json({
+        success: true,
+        permissions: {
+          allowViewerDownloads: saved.allowViewerDownloads,
+          viewerPasswordEnabled: saved.viewerPasswordEnabled,
+          updatedAt: saved.updatedAt
+        },
+        message: "Access permissions updated."
+      });
+    } catch {
+      return sendVaultError(res, 500, "PERMISSIONS_ERROR", "Could not update access permissions.");
+    }
+  });
+
+  app.post("/api/vault/admin/elevate", requireVaultAuth, async (req, res) => {
+    try {
+      const vaultSession = (req as any).vaultSession as { jti: string; role: VaultRole };
+      const now = Date.now();
+      const rateKey = getAuthRateLimitKey(req, "elevate");
+      const lockCheck = checkRateLimitLock(authRateLimitMap, rateKey, now);
+      if (lockCheck.locked) {
+        return sendVaultError(res, 429, "TOO_MANY_ATTEMPTS", `Too many failed attempts. Wait ${lockCheck.retryAfterSec}s.`, {
+          retryAfterSec: lockCheck.retryAfterSec
+        });
+      }
+
+      const body = parseVaultRequestBody(req);
+      let verified = false;
+      if (typeof body.password === "string" && body.password.trim()) {
+        verified = await verifyMainVaultPasswordAsync(body.password);
+      } else if (typeof body.adminKey === "string" && body.adminKey.trim()) {
+        const keys = getConfiguredAdminKeys();
+        const cands = buildPasswordVerificationCandidates(body.adminKey);
+        verified = keys.some((k) => cands.some((c) => timingSafeStringEqual(c, k)));
+      } else if (typeof body.idToken === "string" && body.idToken.trim()) {
+        const owner = await verifyOwnerFirebaseIdToken(body.idToken.trim());
+        verified = owner.valid;
+      }
+
+      if (!verified) {
+        const fail = recordFailedAuthAttempt(authRateLimitMap, rateKey, now);
+        appendAuditLog(req, "elevation_failed", "main", "warning", "Failed administrator elevation attempt.");
+        if (fail.delayMs > 0) await new Promise((r) => setTimeout(r, fail.delayMs));
+        return sendVaultError(res, 401, "INVALID_ADMIN_CREDENTIALS", "Administrator verification failed.");
+      }
+
+      authRateLimitMap.delete(rateKey);
+      const issued = issueMainSessionToken(req, now, vaultSession.jti, "admin");
+      const streamTicket = issueVaultStreamTicket(issued.jti, now, "admin");
+      appendAuditLog(req, "admin_elevated", "main", "success", "Session elevated to Administrator.");
+      return res.json({
+        success: true,
+        role: "admin",
+        token: issued.token,
+        streamTicket,
+        expiresAt: issued.expiresAt,
+        expiresIn: issued.expiresIn,
+        permissions: {
+          canWrite: true,
+          canDelete: true,
+          canManageSettings: true,
+          canAccessSecretVault: true,
+          allowDownload: true
+        },
+        message: "Administrator access granted."
+      });
+    } catch {
+      return sendVaultError(res, 500, "ELEVATE_ERROR", "Could not verify administrator access.");
+    }
+  });
+
+  app.get("/api/vault/recovery-info", requireVaultAuth, requireVaultAdmin, (_req, res) => {
     const settings = loadSettings();
     return res.json({
       success: true,
@@ -3550,7 +3945,7 @@ export function registerVaultRoutes(app: express.Application) {
     });
   });
 
-  app.post("/api/vault/recovery-email", requireVaultAuth, (req, res) => {
+  app.post("/api/vault/recovery-email", requireVaultAuth, requireVaultAdmin, (req, res) => {
     const { newEmail } = parseVaultRequestBody(req);
     if (!newEmail || typeof newEmail !== "string" || !newEmail.includes("@") || !newEmail.includes(".")) {
       return sendVaultError(res, 400, "INVALID_EMAIL", "Enter a valid recovery email address.");
@@ -3569,7 +3964,7 @@ export function registerVaultRoutes(app: express.Application) {
   // SECRET VAULT ROUTES (Completely Isolated Second Security Layer)
   // =========================================================================
 
-  app.post("/api/vault/private-folder/setup-password", requireVaultAuth, async (req, res) => {
+  app.post("/api/vault/private-folder/setup-password", requireVaultAuth, requireVaultAdmin, async (req, res) => {
     res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate, private");
     try {
       if (isSecretVaultInitialized()) {
@@ -3613,12 +4008,12 @@ export function registerVaultRoutes(app: express.Application) {
     }
   });
 
-  app.post("/api/vault/private-folder/open", requireVaultAuth, (_req, res) => {
+  app.post("/api/vault/private-folder/open", requireVaultAuth, requireVaultAdmin, (_req, res) => {
     res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate, private");
     return sendVaultError(res, 401, "PASSWORD_REQUIRED", "Enter your Secret Vault password to unlock.");
   });
 
-  app.post("/api/vault/private-folder/auth", requireVaultAuth, async (req, res) => {
+  app.post("/api/vault/private-folder/auth", requireVaultAuth, requireVaultAdmin, async (req, res) => {
     res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate, private");
     try {
       if (!isSecretVaultInitialized()) {
@@ -3748,6 +4143,10 @@ export function registerVaultRoutes(app: express.Application) {
 
     const existingVault = activeTokens.get(payload.vJti);
     const existingSecret = activeSecretTokens.get(payload.pJti);
+    if (existingVault?.role === "viewer") {
+      secretStreamTickets.delete(payload.jti);
+      return sendVaultError(res, 403, "ADMIN_REQUIRED", "Administrator access is required for Secret Vault.");
+    }
     if ((existingVault && now >= existingVault.expiresAt) || (existingSecret && now >= existingSecret.expiresAt)) {
       secretStreamTickets.delete(payload.jti);
       return sendVaultError(res, 401, "SECRET_VAULT_LOCKED", "Secret Vault session expired.");
@@ -3836,7 +4235,7 @@ export function registerVaultRoutes(app: express.Application) {
     });
   });
 
-  app.post("/api/vault/private-folder/change-password", requireVaultAuth, requireSecretVaultAuth, async (req, res) => {
+  app.post("/api/vault/private-folder/change-password", requireVaultAuth, requireVaultAdmin, requireSecretVaultAuth, async (req, res) => {
     try {
       const { currentPassword, newPassword } = parseVaultRequestBody(req);
       const normalizedCurrent = normalizePasswordInput(String(currentPassword || ""));
@@ -3867,11 +4266,12 @@ export function registerVaultRoutes(app: express.Application) {
     }
   });
 
-  // Register Secret Vault CRUD (Strictly Dual-Layer Isolated)
+  // Register Secret Vault CRUD (Strictly Dual-Layer & Admin-Only)
   registerVaultCrudRoutes({
     prefix: "/api/vault/private-folder",
     scope: "secret",
-    middlewares: [requireVaultAuth, requireSecretVaultAuth],
+    middlewares: [requireVaultAuth, requireVaultAdmin, requireSecretVaultAuth],
+    writeMiddlewares: [requireVaultAuth, requireVaultAdmin, requireSecretVaultAuth],
     defaultFolder: DEFAULT_SECRET_FOLDER,
     loadItems: loadSecretItems,
     saveItems: saveSecretItems,

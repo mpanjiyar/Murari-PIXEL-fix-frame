@@ -411,3 +411,412 @@ html, body {
 .leaflet-touch-scroll-safe {
   touch-action: pan-y !important;
 }
+
+/* Vault GPU-composited spring scaling & glowing neon border transitions */
+@keyframes vaultShake {
+  0%, 100% { transform: translate3d(0, 0, 0); }
+  20% { transform: translate3d(-6px, 0, 0); }
+  40% { transform: translate3d(6px, 0, 0); }
+  60% { transform: translate3d(-4px, 0, 0); }
+  80% { transform: translate3d(4px, 0, 0); }
+}
+
+@keyframes vaultFadeUp {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 8px, 0) scale(0.99);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+.vault-shake {
+  animation: vaultShake 0.36s cubic-bezier(0.36, 0.07, 0.19, 0.97) both;
+}
+
+.vault-fade-up {
+  animation: vaultFadeUp 0.24s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.vault-card-opt {
+  contain: layout style;
+}
+
+.vault-spring-trigger {
+  --vault-glow-rgb: 233, 0, 5;
+  position: relative;
+  transform: translate3d(0, 0, 0) scale(1);
+  transition:
+    transform 0.38s cubic-bezier(0.34, 1.56, 0.64, 1),
+    border-color 0.22s ease,
+    background-color 0.22s ease,
+    color 0.22s ease,
+    box-shadow 0.28s ease;
+  will-change: transform;
+}
+
+.vault-spring-trigger::before {
+  content: '';
+  position: absolute;
+  inset: -1.5px;
+  border-radius: inherit;
+  padding: 1.5px;
+  background: conic-gradient(
+    from 130deg,
+    rgba(var(--vault-glow-rgb), 0.15),
+    rgba(var(--vault-glow-rgb), 0.95),
+    rgba(255, 255, 255, 0.85),
+    rgba(var(--vault-glow-rgb), 0.95),
+    rgba(var(--vault-glow-rgb), 0.15)
+  );
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask-composite: exclude;
+  opacity: 0;
+  transform: scale(0.985);
+  transition: opacity 0.26s ease, transform 0.38s cubic-bezier(0.34, 1.56, 0.64, 1);
+  pointer-events: none;
+  z-index: 2;
+}
+
+.vault-spring-trigger::after {
+  content: '';
+  position: absolute;
+  inset: -4px;
+  border-radius: inherit;
+  box-shadow:
+    0 0 14px -1px rgba(var(--vault-glow-rgb), 0.52),
+    0 0 28px -4px rgba(var(--vault-glow-rgb), 0.32);
+  opacity: 0;
+  transition: opacity 0.28s ease;
+  pointer-events: none;
+  z-index: 0;
+}
+
+.vault-spring-trigger:hover,
+.vault-spring-trigger:focus-visible {
+  transform: translate3d(0, -1px, 0) scale(1.03);
+}
+
+.vault-spring-trigger:hover::before,
+.vault-spring-trigger:focus-visible::before,
+.vault-spring-trigger[data-active='true']::before {
+  opacity: 1;
+  transform: scale(1);
+}
+
+.vault-spring-trigger:hover::after,
+.vault-spring-trigger:focus-visible::after,
+.vault-spring-trigger[data-active='true']::after {
+  opacity: 1;
+}
+
+.vault-spring-trigger:active {
+  transform: translate3d(0, 0, 0) scale(0.96);
+  transition-duration: 0.12s;
+}
+
+.vault-spring-trigger--icon:hover,
+.vault-spring-trigger--icon:focus-visible {
+  transform: translate3d(0, -1.5px, 0) scale(1.075);
+}
+
+.vault-spring-trigger--icon:active {
+  transform: translate3d(0, 0, 0) scale(0.93);
+}
+
+.vault-spring-trigger--secret {
+  --vault-glow-rgb: 139, 92, 246;
+}
+
+.vault-spring-trigger--secret-light {
+  --vault-glow-rgb: 124, 58, 237;
+}
+
+.vault-spring-trigger--mono {
+  --vault-glow-rgb: 255, 255, 255;
+}
+
+.vault-spring-trigger--brand {
+  --vault-glow-rgb: 233, 0, 5;
+}
+
+.vault-spring-trigger--electric {
+  --vault-glow-rgb: 59, 130, 246;
+}
+
+@supports (color: color-mix(in srgb, red 50%, blue)) {
+  .vault-spring-trigger--brand::before {
+    background: conic-gradient(
+      from 130deg,
+      color-mix(in srgb, var(--brand-accent) 20%, transparent),
+      var(--brand-accent),
+      rgba(255, 255, 255, 0.9),
+      var(--brand-accent),
+      color-mix(in srgb, var(--brand-accent) 20%, transparent)
+    );
+  }
+  .vault-spring-trigger--brand::after {
+    box-shadow:
+      0 0 14px -1px color-mix(in srgb, var(--brand-accent) 55%, transparent),
+      0 0 28px -4px color-mix(in srgb, var(--brand-accent) 34%, transparent);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .vault-spring-trigger,
+  .vault-spring-trigger::before,
+  .vault-spring-trigger::after,
+  .vault-shake,
+  .vault-fade-up,
+  .vault-modal-enter,
+  .vault-card-verified,
+  .vault-pw-toggle,
+  .vault-pw-icon,
+  .vault-morph-icon,
+  .vault-check-circle,
+  .vault-check-stroke,
+  .vault-burst-particle,
+  .vault-burst-ring,
+  .vault-check-pop,
+  .vault-confetti-piece {
+    animation: none !important;
+    transition: none !important;
+  }
+  .vault-spring-trigger:hover,
+  .vault-spring-trigger:focus-visible,
+  .vault-spring-trigger:active,
+  .vault-pw-toggle:hover,
+  .vault-pw-toggle:active {
+    transform: none !important;
+  }
+}
+
+/* Smooth spring password input visibility toggle */
+.vault-pw-toggle {
+  transform: translate3d(0, -50%, 0) scale(1);
+  transition:
+    transform 0.34s cubic-bezier(0.34, 1.56, 0.64, 1),
+    background-color 0.2s ease,
+    color 0.2s ease,
+    box-shadow 0.24s ease;
+  will-change: transform;
+}
+
+.vault-pw-toggle:hover {
+  transform: translate3d(0, -50%, 0) scale(1.12);
+}
+
+.vault-pw-toggle:active {
+  transform: translate3d(0, -50%, 0) scale(0.86);
+  transition-duration: 0.1s;
+}
+
+.vault-pw-icon {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition:
+    transform 0.36s cubic-bezier(0.34, 1.56, 0.64, 1),
+    opacity 0.2s ease;
+  will-change: transform, opacity;
+}
+
+.vault-pw-icon[data-shown='true'] {
+  opacity: 1;
+  transform: scale(1) rotate(0deg);
+}
+
+.vault-pw-icon[data-shown='false'] {
+  opacity: 0;
+  transform: scale(0.45) rotate(-28deg);
+  pointer-events: none;
+}
+
+/* Interactive verification particle burst */
+@keyframes vaultParticleBurst {
+  0% {
+    opacity: 0;
+    transform: translate3d(-50%, -50%, 0) scale(0.2);
+  }
+  16% {
+    opacity: 1;
+    transform: translate3d(calc(-50% + var(--px) * 0.28), calc(-50% + var(--py) * 0.28), 0) scale(var(--ps, 1.15));
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(calc(-50% + var(--px)), calc(-50% + var(--py)), 0) scale(0.18);
+  }
+}
+
+@keyframes vaultShockwave {
+  0% {
+    opacity: 0.9;
+    transform: translate3d(-50%, -50%, 0) scale(0.25);
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(-50%, -50%, 0) scale(2.85);
+  }
+}
+
+@keyframes vaultCheckPop {
+  0% {
+    opacity: 0;
+    transform: scale(0.45) rotate(-18deg);
+  }
+  58% {
+    opacity: 1;
+    transform: scale(1.18) rotate(4deg);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1) rotate(0deg);
+  }
+}
+
+.vault-burst-particle {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  border-radius: 9999px;
+  pointer-events: none;
+  will-change: transform, opacity;
+  animation: vaultParticleBurst var(--pd, 640ms) cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.vault-burst-ring {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 72px;
+  height: 72px;
+  border-radius: 9999px;
+  pointer-events: none;
+  will-change: transform, opacity;
+  animation: vaultShockwave 580ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.vault-check-pop {
+  animation: vaultCheckPop 380ms cubic-bezier(0.34, 1.56, 0.64, 1) both;
+}
+
+/* Smooth modal entry scale with subtle spring settle */
+@keyframes vaultModalScaleIn {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 14px, 0) scale(0.92);
+  }
+  64% {
+    opacity: 1;
+    transform: translate3d(0, -1px, 0) scale(1.015);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+.vault-modal-enter {
+  will-change: transform, opacity;
+  animation: vaultModalScaleIn 340ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.vault-card-verified {
+  transform: translate3d(0, -2px, 0) scale(1.018);
+  transition:
+    transform 420ms cubic-bezier(0.34, 1.56, 0.64, 1),
+    box-shadow 360ms ease,
+    border-color 300ms ease;
+}
+
+/* Lock/Shield -> Checkmark SVG morph transition */
+.vault-morph-icon {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition:
+    transform 360ms cubic-bezier(0.34, 1.56, 0.64, 1),
+    opacity 220ms ease;
+  will-change: transform, opacity;
+}
+
+.vault-morph-icon[data-active='true'] {
+  opacity: 1;
+  transform: scale(1) rotate(0deg);
+}
+
+.vault-morph-icon[data-active='false'] {
+  opacity: 0;
+  transform: scale(0.4) rotate(22deg);
+  pointer-events: none;
+}
+
+@keyframes vaultCheckDraw {
+  from {
+    stroke-dashoffset: 24;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+@keyframes vaultCircleDraw {
+  from {
+    stroke-dashoffset: 63;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+.vault-check-circle {
+  stroke-dasharray: 63;
+  stroke-dashoffset: 63;
+  animation: vaultCircleDraw 360ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.vault-check-stroke {
+  stroke-dasharray: 24;
+  stroke-dashoffset: 24;
+  animation: vaultCheckDraw 300ms cubic-bezier(0.34, 1.56, 0.64, 1) 120ms forwards;
+}
+
+/* Lightweight GPU-composited unlock confetti */
+@keyframes vaultConfettiFall {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 0, 0) scale(0.35) rotate3d(0.4, 1, 0.2, 0deg);
+  }
+  12% {
+    opacity: 1;
+    transform: translate3d(calc(var(--cx, 0px) * 0.28), calc(var(--cy, -120px) * 0.72), 0) scale(1) rotate3d(1, 0.4, 0.3, 140deg);
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(var(--cx, 0px), var(--cfall, 260px), 0) scale(0.82) rotate3d(0.6, 1, 0.5, var(--crot, 540deg));
+  }
+}
+
+.vault-confetti-piece {
+  position: fixed;
+  pointer-events: none;
+  will-change: transform, opacity;
+  border-radius: 2px;
+  animation: vaultConfettiFall var(--cdur, 1100ms) cubic-bezier(0.16, 1, 0.3, 1) var(--cdelay, 0ms) forwards;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .vault-confetti-piece {
+    display: none !important;
+  }
+}
+
+
+

@@ -116,7 +116,7 @@ export function getMasterKeyStatus(): { source: "env" | "keyfile" | "ephemeral";
 }
 
 export function loadOrCreateMasterKey(vaultDir: string): Buffer {
-  const envKey = (process.env.VAULT_ENCRYPTION_KEY || "").trim();
+  const envKey = (process.env.VAULT_ENCRYPTION_KEY || process.env.VAULT_MASTER_KEY || "").trim();
   if (envKey.length >= 16) {
     cachedMasterKey = crypto.createHash("sha256").update(`tv-master-v3:${envKey}`).digest();
     cachedMasterKeySource = "env";

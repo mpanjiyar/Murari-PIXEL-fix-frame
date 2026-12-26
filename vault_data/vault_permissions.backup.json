@@ -1,0 +1,18 @@
+{
+  "allowViewerDownloads": false,
+  "viewerPasswordEnabled": true,
+  "viewerAuth": {
+    "salt": "4d1a55a4d6c88dc74cf6ee3468a23f4b",
+    "hash": "3d8ee5f4500d0eda84f6788c8b557c5d0fa1c6e6d6ac2e42c013aa1d8bb8d158d97d30448be66c4440efb1d09c774e41a53838216454b76e21852e0fddc5b455",
+    "algorithm": "scrypt",
+    "params": {
+      "N": 16384,
+      "r": 8,
+      "p": 1,
+      "keylen": 64
+    },
+    "lastUpdated": "2026-12-26T14:23:47.072Z",
+    "userUpdated": true
+  },
+  "updatedAt": "2026-12-26T14:23:47.073Z"
+}

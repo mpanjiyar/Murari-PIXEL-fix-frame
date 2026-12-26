@@ -8,8 +8,6 @@ import {
   Trash2,
   FolderOpen,
   Lock,
-  Eye,
-  EyeOff,
   Copy,
   Check,
   ExternalLink,
@@ -22,6 +20,7 @@ import {
   AlertTriangle,
   Link as LinkIcon
 } from 'lucide-react';
+import { PasswordToggleButton } from './PasswordToggleButton';
 import {
   VaultItem,
   VaultFolder,
@@ -88,7 +87,7 @@ const ModalFrame: React.FC<{
       <div
         role="dialog"
         aria-modal="true"
-        className={`w-full ${maxWidth} max-h-[92vh] flex flex-col rounded-t-2xl sm:rounded-2xl border overflow-hidden ${p.modalBg} ${p.monoFont}`}
+        className={`vault-modal-enter w-full ${maxWidth} max-h-[92vh] flex flex-col rounded-t-2xl sm:rounded-2xl border overflow-hidden ${p.modalBg} ${p.monoFont}`}
       >
         {children}
       </div>
@@ -174,6 +173,7 @@ export interface ItemPreviewModalProps {
   vaultToken: string;
   privateToken?: string | null;
   currentTheme?: string;
+  allowDownload?: boolean;
   onClose: () => void;
   onDownload: (item: VaultItem) => void;
   onEdit?: (item: VaultItem) => void;
@@ -189,6 +189,7 @@ export const ItemPreviewModal: React.FC<ItemPreviewModalProps> = ({
   vaultToken,
   privateToken,
   currentTheme = 'normal',
+  allowDownload = true,
   onClose,
   onDownload,
   onEdit,
@@ -449,14 +450,16 @@ export const ItemPreviewModal: React.FC<ItemPreviewModalProps> = ({
               <span>Edit</span>
             </button>
           )}
-          <button
-            type="button"
-            onClick={() => onDownload(item)}
-            className={`h-10 px-4 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer transition-colors ${p.primaryBtn}`}
-          >
-            <Download size={14} />
-            <span>Download</span>
-          </button>
+          {allowDownload && (
+            <button
+              type="button"
+              onClick={() => onDownload(item)}
+              className={`h-10 px-4 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer transition-colors ${p.primaryBtn}`}
+            >
+              <Download size={14} />
+              <span>Download</span>
+            </button>
+          )}
         </div>
       </div>
     </ModalFrame>
@@ -1369,16 +1372,15 @@ export const PasswordSettingsModal: React.FC<PasswordSettingsModalProps> = ({
               onChange={(e) => setCurrentPassword(e.target.value)}
               autoComplete="current-password"
               required
-              className={`w-full h-11 rounded-xl border pl-3.5 pr-11 text-sm outline-none ${p.input}`}
+              className={`w-full h-11 rounded-xl border pl-3.5 pr-12 text-sm outline-none ${p.input}`}
             />
-            <button
-              type="button"
-              onClick={() => setShowPw((v) => !v)}
-              aria-label={showPw ? 'Hide passwords' : 'Show passwords'}
-              className={`absolute right-1 top-1/2 -translate-y-1/2 w-9 h-9 flex items-center justify-center cursor-pointer ${p.muted}`}
-            >
-              {showPw ? <EyeOff size={16} /> : <Eye size={16} />}
-            </button>
+            <PasswordToggleButton
+              visible={showPw}
+              onToggle={() => setShowPw((v) => !v)}
+              ariaLabel={showPw ? 'Hide passwords' : 'Show passwords'}
+              accent={p.isMono ? 'mono' : isSecret ? 'secret' : 'brand'}
+              isLight={p.isLight}
+            />
           </div>
         </div>
         <div>

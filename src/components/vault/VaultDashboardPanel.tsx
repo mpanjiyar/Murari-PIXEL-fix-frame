@@ -12,11 +12,16 @@ import {
   Check,
   FolderOpen,
   Clock,
-  SlidersHorizontal
+  SlidersHorizontal,
+  Users,
+  Radio,
+  KeyRound,
+  Shield
 } from 'lucide-react';
 import {
   VaultAdminOverview,
   VaultSettings,
+  VaultPermissionsSummary,
   DuplicateMode,
   formatBytes,
   formatCountdown,
@@ -25,6 +30,7 @@ import {
 } from './vaultTypes';
 import { vaultRequest } from './vaultApi';
 import { getVaultPalette } from './vaultTheme';
+import { PasswordToggleButton } from './PasswordToggleButton';
 
 export interface VaultDashboardPanelProps {
   vaultToken: string;
@@ -59,6 +65,12 @@ export const VaultDashboardPanel: React.FC<VaultDashboardPanelProps> = ({
   const [savingSettings, setSavingSettings] = useState(false);
   const [settingsSaved, setSettingsSaved] = useState(false);
 
+  const [allowViewerDownloads, setAllowViewerDownloads] = useState(true);
+  const [viewerPasswordEnabled, setViewerPasswordEnabled] = useState(false);
+  const [viewerPwInput, setViewerPwInput] = useState('');
+  const [showViewerPw, setShowViewerPw] = useState(false);
+  const [savingPermissions, setSavingPermissions] = useState(false);
+
   const loadOverview = useCallback(
     async (silent = false) => {
       if (silent) setRefreshing(true);
@@ -82,6 +94,10 @@ export const VaultDashboardPanel: React.FC<VaultDashboardPanelProps> = ({
         setMaxUploadMb(data.settings.maxUploadMb);
         setDefaultDuplicateMode(data.settings.defaultDuplicateMode);
         setRecoveryEmail(data.settings.recoveryEmail || '');
+        if (data.permissions) {
+          setAllowViewerDownloads(Boolean(data.permissions.allowViewerDownloads));
+          setViewerPasswordEnabled(Boolean(data.permissions.viewerPasswordEnabled));
+        }
       }
       setLoading(false);
       setRefreshing(false);
@@ -152,6 +168,52 @@ export const VaultDashboardPanel: React.FC<VaultDashboardPanelProps> = ({
     void loadOverview(true);
   };
 
+  const handleSavePermissions = async (options: {
+    toggleDownloads?: boolean;
+    setViewerPassword?: string;
+    disableViewerPassword?: boolean;
+  }) => {
+    setSavingPermissions(true);
+    const body: Record<string, unknown> = {};
+    if (typeof options.toggleDownloads === 'boolean') {
+      body.allowViewerDownloads = options.toggleDownloads;
+    }
+    if (options.disableViewerPassword) {
+      body.disableViewerPassword = true;
+    } else if (typeof options.setViewerPassword === 'string') {
+      const trimmed = options.setViewerPassword.trim();
+      if (trimmed.length < 8) {
+        setSavingPermissions(false);
+        onNotify?.('error', 'Viewer password must be at least 8 characters long.');
+        return;
+      }
+      body.viewerPassword = trimmed;
+    }
+    const res = await vaultRequest<{ success: boolean; permissions?: VaultPermissionsSummary; message?: string }>(
+      '/api/vault/admin/permissions',
+      { method: 'POST', token: vaultToken, body, retry: false }
+    );
+    setSavingPermissions(false);
+    if (res.status === 401) {
+      onSessionExpired?.();
+      return;
+    }
+    if (!res.ok) {
+      onNotify?.('error', res.errorMessage || 'Could not update access permissions.');
+      return;
+    }
+    if (res.data?.permissions) {
+      setAllowViewerDownloads(Boolean(res.data.permissions.allowViewerDownloads));
+      setViewerPasswordEnabled(Boolean(res.data.permissions.viewerPasswordEnabled));
+    }
+    if (options.setViewerPassword || options.disableViewerPassword) {
+      setViewerPwInput('');
+      setShowViewerPw(false);
+    }
+    onNotify?.('success', res.data?.message || 'Access permissions updated.');
+    void loadOverview(true);
+  };
+
   if (loading) {
     return (
       <div className="space-y-5 motion-safe:animate-pulse">
@@ -196,7 +258,7 @@ export const VaultDashboardPanel: React.FC<VaultDashboardPanelProps> = ({
   );
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-6 vault-fade-up">
       {/* Header */}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
@@ -209,7 +271,7 @@ export const VaultDashboardPanel: React.FC<VaultDashboardPanelProps> = ({
           type="button"
           onClick={() => void loadOverview(true)}
           disabled={refreshing}
-          className={`h-9 px-3.5 rounded-xl text-xs font-medium inline-flex items-center gap-2 cursor-pointer disabled:opacity-50 ${p.secondaryBtn}`}
+          className={`h-9 px-3.5 rounded-xl text-xs font-medium inline-flex items-center gap-2 cursor-pointer disabled:opacity-50 whitespace-nowrap shrink-0 ${p.secondaryBtn}`}
         >
           <RefreshCw size={13} className={refreshing ? 'animate-spin' : ''} />
           <span>Refresh</span>
@@ -218,7 +280,7 @@ export const VaultDashboardPanel: React.FC<VaultDashboardPanelProps> = ({
 
       {/* KPI Row */}
       <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
-        <div className={`rounded-2xl border p-5 space-y-3 ${p.panel}`}>
+        <div className={`vault-card-opt rounded-2xl border p-5 space-y-3 ${p.panel}`}>
           <div className={`flex items-center justify-between text-xs ${p.muted}`}>
             <span>Encrypted Storage</span>
             <HardDrive size={15} className={p.accentText} />
@@ -283,6 +345,127 @@ export const VaultDashboardPanel: React.FC<VaultDashboardPanelProps> = ({
         </div>
       </div>
 
+      {/* Live Sync & Read-Only Access Permissions */}
+      <div className="grid grid-cols-1 lg:grid-cols-5 gap-5">
+        <section className={`lg:col-span-3 rounded-2xl border overflow-hidden ${p.panel}`}>
+          <div className={`px-5 py-4 border-b flex flex-wrap items-center justify-between gap-2 ${p.border}`}>
+            <div className="flex items-center gap-2">
+              <Users size={15} className={p.accentText} />
+              <h3 className={`text-sm font-semibold ${p.heading}`}>Access & Permissions</h3>
+            </div>
+            <span className={`text-[11px] font-medium ${viewerPasswordEnabled ? (p.isMono ? 'text-white' : 'text-emerald-400') : p.muted}`}>
+              {viewerPasswordEnabled ? 'Read-only access active' : 'Admin-only access'}
+            </span>
+          </div>
+          <div className="p-5 space-y-4">
+            <div className={`flex flex-wrap items-center justify-between gap-3 p-3.5 rounded-xl border ${p.panelAlt}`}>
+              <div className="min-w-0">
+                <div className={`text-xs font-semibold ${p.heading}`}>Viewer File Downloads</div>
+                <div className={`text-[11px] mt-0.5 ${p.muted}`}>
+                  Enforced on the server for read-only viewer sessions. Admins always keep full control.
+                </div>
+              </div>
+              <button
+                type="button"
+                disabled={savingPermissions}
+                onClick={() => void handleSavePermissions({ toggleDownloads: !allowViewerDownloads })}
+                className={`h-8 px-3.5 rounded-lg text-xs font-semibold transition-colors cursor-pointer disabled:opacity-50 shrink-0 ${
+                  allowViewerDownloads ? p.primaryBtn : p.secondaryBtn
+                }`}
+              >
+                {allowViewerDownloads ? 'Allowed' : 'Blocked'}
+              </button>
+            </div>
+
+            <div className="space-y-2.5">
+              <label className={`flex items-center gap-1.5 text-xs font-medium ${p.text}`}>
+                <KeyRound size={13} className={p.accentText} />
+                <span>{viewerPasswordEnabled ? 'Rotate Read-Only Viewer Password' : 'Enable Read-Only Viewer Password'}</span>
+              </label>
+              <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5">
+                <div className="relative flex-1">
+                  <input
+                    type={showViewerPw ? 'text' : 'password'}
+                    value={viewerPwInput}
+                    onChange={(e) => setViewerPwInput(e.target.value)}
+                    placeholder="Minimum 8 characters (separate from Admin)"
+                    autoComplete="new-password"
+                    className={`w-full h-10 rounded-xl border pl-3.5 pr-11 text-xs outline-none ${p.input}`}
+                  />
+                  <PasswordToggleButton
+                    visible={showViewerPw}
+                    onToggle={() => setShowViewerPw((v) => !v)}
+                    ariaLabel={showViewerPw ? 'Hide viewer password' : 'Show viewer password'}
+                    accent={p.isMono ? 'mono' : 'brand'}
+                    isLight={p.isLight}
+                  />
+                </div>
+                <button
+                  type="button"
+                  disabled={savingPermissions || viewerPwInput.trim().length < 8}
+                  onClick={() => void handleSavePermissions({ setViewerPassword: viewerPwInput })}
+                  className={`h-10 px-4 rounded-xl text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-45 shrink-0 ${p.primaryBtn}`}
+                >
+                  {savingPermissions ? <Loader2 size={13} className="animate-spin" /> : <Shield size={13} />}
+                  <span>{viewerPasswordEnabled ? 'Update' : 'Enable'}</span>
+                </button>
+                {viewerPasswordEnabled && (
+                  <button
+                    type="button"
+                    disabled={savingPermissions}
+                    onClick={() => void handleSavePermissions({ disableViewerPassword: true })}
+                    className={`h-10 px-3.5 rounded-xl border text-xs font-medium cursor-pointer disabled:opacity-50 shrink-0 ${p.dangerTextBtn}`}
+                  >
+                    Disable
+                  </button>
+                )}
+              </div>
+              <p className={`text-[11px] leading-relaxed ${p.subtle}`}>
+                Viewer sessions can browse synced files (and download if enabled) but are blocked server-side from editing, moving, deleting, Secret Vault, and Admin actions.
+              </p>
+            </div>
+          </div>
+        </section>
+
+        <section className={`lg:col-span-2 rounded-2xl border overflow-hidden flex flex-col ${p.panel}`}>
+          <div className={`px-5 py-4 border-b flex items-center justify-between gap-2 ${p.border}`}>
+            <div className="flex items-center gap-2">
+              <Radio size={15} className={p.isMono ? 'text-white' : 'text-emerald-400'} />
+              <h3 className={`text-sm font-semibold ${p.heading}`}>Real-Time Sync</h3>
+            </div>
+            <span className={`text-[11px] font-medium ${p.isMono ? 'text-white' : 'text-emerald-400'}`}>
+              Live SSE
+            </span>
+          </div>
+          <div className="p-5 grid grid-cols-2 gap-3 flex-1">
+            <div className={`rounded-xl border p-3 ${p.panelAlt}`}>
+              <div className={`text-[11px] ${p.muted}`}>Main Revision</div>
+              <div className={`text-lg font-semibold tabular-nums mt-0.5 ${p.heading}`}>
+                #{overview.sync?.mainRevision ?? 0}
+              </div>
+            </div>
+            <div className={`rounded-xl border p-3 ${p.panelAlt}`}>
+              <div className={`text-[11px] ${p.muted}`}>Secret Revision</div>
+              <div className={`text-lg font-semibold tabular-nums mt-0.5 ${p.heading}`}>
+                #{overview.sync?.secretRevision ?? 0}
+              </div>
+            </div>
+            <div className={`rounded-xl border p-3 ${p.panelAlt}`}>
+              <div className={`text-[11px] ${p.muted}`}>Connected Streams</div>
+              <div className={`text-lg font-semibold tabular-nums mt-0.5 ${p.heading}`}>
+                {overview.sync?.connectedClients ?? 0}
+              </div>
+            </div>
+            <div className={`rounded-xl border p-3 ${p.panelAlt}`}>
+              <div className={`text-[11px] ${p.muted}`}>Server Clock</div>
+              <div className={`text-xs font-semibold tabular-nums mt-1.5 ${p.heading}`}>
+                {overview.sync?.serverTime ? formatExactDate(overview.sync.serverTime) : '—'}
+              </div>
+            </div>
+          </div>
+        </section>
+      </div>
+
       {/* Sessions + Policy Settings */}
       <div className="grid grid-cols-1 lg:grid-cols-5 gap-5">
         <section className={`lg:col-span-3 rounded-2xl border overflow-hidden flex flex-col ${p.panel}`}>
@@ -302,6 +485,11 @@ export const VaultDashboardPanel: React.FC<VaultDashboardPanelProps> = ({
                   <div className="min-w-0">
                     <div className="flex flex-wrap items-center gap-2">
                       <span className={`text-sm font-medium truncate ${p.heading}`}>{s.device}</span>
+                      {(s as { role?: 'admin' | 'viewer' }).role === 'viewer' ? (
+                        <span className={`text-[10px] font-semibold uppercase tracking-wide ${p.muted}`}>Viewer</span>
+                      ) : (
+                        <span className={`text-[10px] font-semibold uppercase tracking-wide ${p.accentText}`}>Admin</span>
+                      )}
                       {s.isCurrent && (
                         <span className={`text-[11px] font-medium ${p.isMono ? 'text-white underline' : 'text-emerald-500'}`}>
                           This device

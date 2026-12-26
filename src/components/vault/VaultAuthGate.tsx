@@ -2,8 +2,6 @@ import React, { useState, useRef, useEffect } from 'react';
 import {
   Lock,
   ShieldAlert,
-  Eye,
-  EyeOff,
   ArrowLeft,
   KeyRound,
   AlertCircle,
@@ -15,6 +13,115 @@ import {
 import { sanitizePasswordInput } from './vaultTypes';
 import { extractVaultErrorMessage } from './vaultApi';
 import { getVaultPalette } from './vaultTheme';
+import { PasswordToggleButton } from './PasswordToggleButton';
+
+const MorphCheckIcon: React.FC<{ size?: number; withRing?: boolean; className?: string }> = ({
+  size = 20,
+  withRing = false,
+  className = ''
+}) => (
+  <svg
+    viewBox="0 0 24 24"
+    width={size}
+    height={size}
+    fill="none"
+    stroke="currentColor"
+    strokeWidth={2.25}
+    strokeLinecap="round"
+    strokeLinejoin="round"
+    aria-hidden="true"
+    className={className}
+  >
+    {withRing && (
+      <circle cx="12" cy="12" r="9.5" className="vault-check-circle" opacity="0.45" />
+    )}
+    <path d="M6.75 12.5l3.5 3.5 7-7.5" className="vault-check-stroke" />
+  </svg>
+);
+
+interface BurstParticle {
+  id: number;
+  dx: number;
+  dy: number;
+  size: number;
+  scale: number;
+  durationMs: number;
+  color: string;
+}
+
+interface ConfettiPiece {
+  id: number;
+  leftPct: number;
+  topPct: number;
+  width: number;
+  height: number;
+  cx: number;
+  cy: number;
+  cfall: number;
+  crot: number;
+  durMs: number;
+  delayMs: number;
+  color: string;
+}
+
+function buildVerificationParticles(accent: 'brand' | 'electric' | 'secret' | 'mono'): BurstParticle[] {
+  const palette =
+    accent === 'mono'
+      ? ['#FFFFFF', '#E4E4E7', '#A1A1AA', '#F4F4F5']
+      : accent === 'secret'
+        ? ['#A78BFA', '#8B5CF6', '#34D399', '#F5F3FF', '#C4B5FD']
+        : accent === 'electric'
+          ? ['#60A5FA', '#3B82F6', '#22D3EE', '#34D399', '#FFFFFF']
+          : ['#34D399', '#10B981', 'var(--brand-accent)', '#FFFFFF', '#FDE68A'];
+
+  const count = 20;
+  return Array.from({ length: count }, (_, idx) => {
+    const baseAngle = (idx / count) * Math.PI * 2;
+    const jitterAngle = ((idx % 3) - 1) * 0.12;
+    const angle = baseAngle + jitterAngle;
+    const radius = 64 + ((idx * 19) % 58);
+    return {
+      id: idx,
+      dx: Math.round(Math.cos(angle) * radius),
+      dy: Math.round(Math.sin(angle) * radius),
+      size: 5 + (idx % 3) * 2.5,
+      scale: 0.9 + (idx % 4) * 0.16,
+      durationMs: 540 + (idx % 5) * 48,
+      color: palette[idx % palette.length]
+    };
+  });
+}
+
+function buildConfettiPieces(accent: 'brand' | 'electric' | 'secret' | 'mono'): ConfettiPiece[] {
+  const palette =
+    accent === 'mono'
+      ? ['#FFFFFF', '#E4E4E7', '#A1A1AA', '#71717A']
+      : accent === 'secret'
+        ? ['#A78BFA', '#8B5CF6', '#C4B5FD', '#34D399', '#F5F3FF']
+        : accent === 'electric'
+          ? ['#60A5FA', '#3B82F6', '#22D3EE', '#34D399', '#93C5FD', '#FFFFFF']
+          : ['#34D399', '#60A5FA', '#FBBF24', '#FFFFFF', 'var(--brand-accent)'];
+
+  const count = 30;
+  return Array.from({ length: count }, (_, idx) => {
+    const spread = (idx / (count - 1)) - 0.5;
+    const sideJitter = ((idx * 37) % 19) - 9;
+    return {
+      id: idx,
+      leftPct: 50 + sideJitter * 1.15,
+      topPct: 44 + ((idx * 13) % 12) - 6,
+      width: 6 + (idx % 3) * 2,
+      height: idx % 2 === 0 ? 10 : 6,
+      cx: Math.round(spread * 520 + sideJitter * 14),
+      cy: -100 - ((idx * 23) % 130),
+      cfall: 210 + ((idx * 41) % 240),
+      crot: (idx % 2 === 0 ? 1 : -1) * (360 + ((idx * 53) % 380)),
+      durMs: 880 + ((idx * 29) % 420),
+      delayMs: (idx % 6) * 24,
+      color: palette[idx % palette.length]
+    };
+  });
+}
 
 interface VaultAuthGateProps {
   mode: 'vault' | 'private';
@@ -23,6 +130,10 @@ interface VaultAuthGateProps {
   ownerGoogleResetAvailable?: boolean;
   externalError?: string | null;
   externalNeedsReload?: boolean;
+  titleOverride?: string;
+  subtitleOverride?: string;
+  submitLabelOverride?: string;
+  showViewerHint?: boolean;
   onUnlock: (password: string) => Promise<{ ok: boolean; error?: string; needsPageReload?: boolean; retryAfterSec?: number }>;
   onSetupPassword?: (password: string) => Promise<{ ok: boolean; error?: string; needsPageReload?: boolean }>;
   onAdminResetPassword?: (adminKey: string, newPassword: string) => Promise<{ ok: boolean; error?: string; needsPageReload?: boolean }>;
@@ -40,6 +151,10 @@ export const VaultAuthGate: React.FC<VaultAuthGateProps> = ({
   ownerGoogleResetAvailable = true,
   externalError,
   externalNeedsReload = false,
+  titleOverride,
+  subtitleOverride,
+  submitLabelOverride,
+  showViewerHint = false,
   onUnlock,
   onSetupPassword,
   onAdminResetPassword,
@@ -58,6 +173,10 @@ export const VaultAuthGate: React.FC<VaultAuthGateProps> = ({
   );
   const [needsReload, setNeedsReload] = useState<boolean>(externalNeedsReload);
   const [lockoutSec, setLockoutSec] = useState<number>(0);
+  const [shakeKey, setShakeKey] = useState<number>(0);
+  const [verifiedBurstKey, setVerifiedBurstKey] = useState<number>(0);
+  const [isVerified, setIsVerified] = useState<boolean>(false);
+  const [burstOrigin, setBurstOrigin] = useState<{ x: string; y: string }>({ x: '50%', y: '50%' });
 
   const [showResetMode, setShowResetMode] = useState(false);
   const [resetMethod, setResetMethod] = useState<'google' | 'adminKey'>(
@@ -69,8 +188,18 @@ export const VaultAuthGate: React.FC<VaultAuthGateProps> = ({
   const [showResetPw, setShowResetPw] = useState(false);
 
   const inputRef = useRef<HTMLInputElement | null>(null);
+  const submitBtnRef = useRef<HTMLButtonElement | null>(null);
   const isSecret = mode === 'private';
   const p = getVaultPalette(currentTheme, isSecret);
+  const toggleAccent: 'brand' | 'electric' | 'secret' | 'mono' = p.isMono
+    ? 'mono'
+    : isSecret
+      ? 'secret'
+      : p.isLight
+        ? 'brand'
+        : 'electric';
+  const burstParticles = React.useMemo(() => buildVerificationParticles(toggleAccent), [toggleAccent]);
+  const confettiPieces = React.useMemo(() => buildConfettiPieces(toggleAccent), [toggleAccent]);
 
   useEffect(() => {
     if (externalError) setError(extractVaultErrorMessage(externalError, 'Unable to verify credentials.'));
@@ -94,6 +223,8 @@ export const VaultAuthGate: React.FC<VaultAuthGateProps> = ({
     setShowPassword(false);
     setShowResetMode(false);
     setLockoutSec(0);
+    setIsVerified(false);
+    setVerifiedBurstKey(0);
     setNeedsReload(externalNeedsReload);
     setError(externalError ? extractVaultErrorMessage(externalError, '') || null : null);
     const timer = setTimeout(() => inputRef.current?.focus(), 70);
@@ -127,9 +258,12 @@ export const VaultAuthGate: React.FC<VaultAuthGateProps> = ({
         if (result.retryAfterSec && result.retryAfterSec > 0) setLockoutSec(result.retryAfterSec);
         setError(extractVaultErrorMessage(result.error, 'Unable to unlock Vault right now. Please try again.'));
         setNeedsReload(Boolean(result.needsPageReload));
+        setShakeKey((k) => k + 1);
       } else {
         setPassword('');
         setLockoutSec(0);
+        setIsVerified(true);
+        setVerifiedBurstKey((k) => k + 1);
       }
     } finally {
       setIsSubmitting(false);
@@ -161,6 +295,8 @@ export const VaultAuthGate: React.FC<VaultAuthGateProps> = ({
       } else {
         setPassword('');
         setConfirmPassword('');
+        setIsVerified(true);
+        setVerifiedBurstKey((k) => k + 1);
       }
     } finally {
       setIsSubmitting(false);
@@ -223,34 +359,91 @@ export const VaultAuthGate: React.FC<VaultAuthGateProps> = ({
     }
   };
 
+  const neonToneClass = p.isMono
+    ? 'vault-spring-trigger--mono'
+    : isSecret
+      ? (p.isLight ? 'vault-spring-trigger--secret-light' : 'vault-spring-trigger--secret')
+      : p.isLight
+        ? 'vault-spring-trigger--brand'
+        : 'vault-spring-trigger--electric';
+
   const card = (
     <div
-      className={`relative w-full max-w-[440px] rounded-2xl border backdrop-blur-xl shadow-2xl p-6 sm:p-8 motion-safe:animate-[fadeIn_0.22s_ease-out] ${p.panel} ${p.monoFont}`}
+      key={shakeKey > 0 ? `gate-${shakeKey}` : 'gate-init'}
+      className={`relative w-full max-w-[448px] rounded-2xl border p-6 sm:p-8 shadow-2xl transition-[border-color,box-shadow,transform] duration-300 ${
+        shakeKey > 0 ? 'vault-shake' : 'vault-modal-enter'
+      } ${
+        isVerified
+          ? p.isMono
+            ? 'vault-card-verified border-white/60 shadow-[0_24px_60px_-16px_rgba(255,255,255,0.28)]'
+            : isSecret
+              ? 'vault-card-verified border-violet-400/70 shadow-[0_24px_64px_-16px_rgba(139,92,246,0.45)]'
+              : 'vault-card-verified border-blue-400/75 shadow-[0_24px_64px_-16px_rgba(59,130,246,0.48)]'
+          : ''
+      } ${p.panel} ${p.monoFont}`}
     >
+      {/* Subtle top hairline glow */}
+      <span
+        aria-hidden="true"
+        className={`pointer-events-none absolute inset-x-8 -top-px h-px transition-opacity duration-300 ${
+          isVerified
+            ? p.isMono
+              ? 'bg-gradient-to-r from-transparent via-white to-transparent'
+              : 'bg-gradient-to-r from-transparent via-emerald-400 to-transparent'
+            : p.isMono
+              ? 'bg-gradient-to-r from-transparent via-white/70 to-transparent'
+              : isSecret
+                ? 'bg-gradient-to-r from-transparent via-violet-400/90 to-transparent'
+                : p.isLight
+                  ? 'bg-gradient-to-r from-transparent via-[var(--brand-accent)] to-transparent'
+                  : 'bg-gradient-to-r from-transparent via-blue-400 to-transparent'
+        }`}
+      />
+
       {/* Header */}
       <div className="flex items-start justify-between gap-4 mb-6">
         <div className="flex items-center gap-3.5 min-w-0">
-          <div className={`w-11 h-11 rounded-xl border flex items-center justify-center shrink-0 ${p.accentIconBox}`}>
-            {isSecret ? <ShieldAlert size={20} /> : <Lock size={20} />}
+          <div
+            data-active="true"
+            className={`vault-spring-trigger ${neonToneClass} w-12 h-12 rounded-xl border flex items-center justify-center shrink-0 pointer-events-none transition-[background-color,border-color,color,transform] duration-300 ${
+              isVerified
+                ? p.isMono
+                  ? 'bg-white text-black border-white scale-105'
+                  : 'bg-emerald-500/20 border-emerald-400/70 text-emerald-400 scale-105'
+                : p.accentIconBox
+            }`}
+          >
+            <span className="relative block w-6 h-6 z-10">
+              <span className="vault-morph-icon" data-active={!isVerified ? 'true' : 'false'}>
+                {isSecret ? <ShieldAlert size={21} /> : <Lock size={20} />}
+              </span>
+              <span className="vault-morph-icon" data-active={isVerified ? 'true' : 'false'}>
+                {isVerified && <MorphCheckIcon size={23} withRing />}
+              </span>
+            </span>
           </div>
           <div className="min-w-0">
             <h2 className={`text-lg font-semibold tracking-tight truncate ${p.heading}`}>
               {showResetMode
                 ? isSecret ? 'Recover Secret Vault' : 'Recover Main Vault'
-                : !initialized
-                  ? isSecret ? 'Initialize Secret Vault' : 'Initialize TechVanta Vault'
-                  : isSecret ? 'Secret Vault' : 'TechVanta Vault'}
+                : titleOverride
+                  ? titleOverride
+                  : !initialized
+                    ? isSecret ? 'Initialize Secret Vault' : 'Initialize TechVanta Vault'
+                    : isSecret ? 'Secret Vault' : 'TechVanta Vault'}
             </h2>
             <p className={`text-xs mt-0.5 leading-relaxed ${p.muted}`}>
               {showResetMode
                 ? 'Verify ownership to set a new independent password.'
-                : !initialized
-                  ? isSecret
-                    ? 'Choose a unique password separate from the Main Vault.'
-                    : 'Set an encrypted access password (8+ characters).'
-                  : isSecret
-                    ? 'Isolated secondary layer · Separate credentials required.'
-                    : 'Encrypted workspace · Sign in to access files and notes.'}
+                : subtitleOverride
+                  ? subtitleOverride
+                  : !initialized
+                    ? isSecret
+                      ? 'Choose a unique password separate from the Main Vault.'
+                      : 'Set an encrypted access password (8+ characters).'
+                    : isSecret
+                      ? 'Isolated secondary layer · Separate credentials required.'
+                      : 'Encrypted workspace · Sign in to access synced files and notes.'}
             </p>
           </div>
         </div>
@@ -336,14 +529,13 @@ export const VaultAuthGate: React.FC<VaultAuthGateProps> = ({
                   disabled={isSubmitting}
                   className={`w-full h-11 border rounded-xl pl-3.5 pr-11 text-sm outline-none transition-colors ${p.input}`}
                 />
-                <button
-                  type="button"
-                  onClick={() => setShowResetPw((v) => !v)}
-                  aria-label={showResetPw ? 'Hide secret' : 'Show secret'}
-                  className={`absolute right-1 top-1/2 -translate-y-1/2 w-10 h-10 flex items-center justify-center cursor-pointer ${p.muted}`}
-                >
-                  {showResetPw ? <EyeOff size={16} /> : <Eye size={16} />}
-                </button>
+                <PasswordToggleButton
+                  visible={showResetPw}
+                  onToggle={() => setShowResetPw((v) => !v)}
+                  ariaLabel={showResetPw ? 'Hide secret' : 'Show secret'}
+                  accent={toggleAccent}
+                  isLight={p.isLight}
+                />
               </div>
             </div>
           )}
@@ -359,16 +551,15 @@ export const VaultAuthGate: React.FC<VaultAuthGateProps> = ({
                 placeholder="Minimum 8 characters"
                 autoComplete="new-password"
                 disabled={isSubmitting}
-                className={`w-full h-11 border rounded-xl pl-3.5 pr-11 text-sm outline-none transition-colors ${p.input}`}
+                className={`w-full h-11 border rounded-xl pl-3.5 pr-12 text-sm outline-none transition-colors ${p.input}`}
               />
-              <button
-                type="button"
-                onClick={() => setShowResetPw((v) => !v)}
-                aria-label={showResetPw ? 'Hide password' : 'Show password'}
-                className={`absolute right-1 top-1/2 -translate-y-1/2 w-10 h-10 flex items-center justify-center cursor-pointer ${p.muted}`}
-              >
-                {showResetPw ? <EyeOff size={16} /> : <Eye size={16} />}
-              </button>
+              <PasswordToggleButton
+                visible={showResetPw}
+                onToggle={() => setShowResetPw((v) => !v)}
+                ariaLabel={showResetPw ? 'Hide password' : 'Show password'}
+                accent={toggleAccent}
+                isLight={p.isLight}
+              />
             </div>
           </div>
 
@@ -421,14 +612,13 @@ export const VaultAuthGate: React.FC<VaultAuthGateProps> = ({
                 disabled={isSubmitting}
                 className={`w-full h-11 border rounded-xl pl-3.5 pr-11 text-sm outline-none transition-colors ${p.input}`}
               />
-              <button
-                type="button"
-                onClick={() => setShowPassword((v) => !v)}
-                aria-label={showPassword ? 'Hide password' : 'Show password'}
-                className={`absolute right-1 top-1/2 -translate-y-1/2 w-10 h-10 flex items-center justify-center cursor-pointer ${p.muted}`}
-              >
-                {showPassword ? <EyeOff size={16} /> : <Eye size={16} />}
-              </button>
+              <PasswordToggleButton
+                visible={showPassword}
+                onToggle={() => setShowPassword((v) => !v)}
+                ariaLabel={showPassword ? 'Hide password' : 'Show password'}
+                accent={toggleAccent}
+                isLight={p.isLight}
+              />
             </div>
           </div>
 
@@ -484,33 +674,111 @@ export const VaultAuthGate: React.FC<VaultAuthGateProps> = ({
                 disabled={isSubmitting || lockoutSec > 0}
                 className={`w-full h-12 border rounded-xl pl-3.5 pr-12 text-sm outline-none transition-colors disabled:opacity-50 ${p.input}`}
               />
-              <button
-                type="button"
-                onClick={() => setShowPassword((v) => !v)}
-                aria-label={showPassword ? 'Hide password' : 'Show password'}
-                className={`absolute right-1 top-1/2 -translate-y-1/2 w-10 h-10 flex items-center justify-center cursor-pointer ${p.muted}`}
-              >
-                {showPassword ? <EyeOff size={17} /> : <Eye size={17} />}
-              </button>
+              <PasswordToggleButton
+                visible={showPassword}
+                onToggle={() => setShowPassword((v) => !v)}
+                ariaLabel={showPassword ? 'Hide password' : 'Show password'}
+                size={17}
+                accent={toggleAccent}
+                isLight={p.isLight}
+              />
             </div>
           </div>
 
-          <button
-            type="submit"
-            disabled={isSubmitting || lockoutSec > 0}
-            className={`w-full h-12 rounded-xl text-sm font-semibold flex items-center justify-center gap-2 transition-all active:scale-[0.99] cursor-pointer disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 ${p.primaryBtn}`}
-          >
-            {isSubmitting ? <Loader2 size={16} className="animate-spin" /> : isSecret ? <ShieldAlert size={16} /> : <Lock size={16} />}
-            <span>
-              {isSubmitting
-                ? 'Verifying credentials...'
-                : lockoutSec > 0
-                  ? `Paused (${lockoutSec}s)`
-                  : isSecret
-                    ? 'Unlock Secret Vault'
-                    : 'Unlock Vault'}
-            </span>
-          </button>
+          <div className="relative overflow-visible">
+            {verifiedBurstKey > 0 && (
+              <div
+                key={verifiedBurstKey}
+                aria-hidden="true"
+                className="pointer-events-none absolute inset-0 z-30 overflow-visible"
+              >
+                <span
+                  className="vault-burst-ring border-2"
+                  style={{
+                    left: burstOrigin.x,
+                    top: burstOrigin.y,
+                    borderColor: p.isMono ? '#FFFFFF' : isSecret ? '#A78BFA' : '#34D399'
+                  }}
+                />
+                {burstParticles.map((pt) => (
+                  <span
+                    key={pt.id}
+                    className="vault-burst-particle"
+                    style={{
+                      left: burstOrigin.x,
+                      top: burstOrigin.y,
+                      width: `${pt.size}px`,
+                      height: `${pt.size}px`,
+                      backgroundColor: pt.color,
+                      boxShadow: `0 0 8px ${pt.color}`,
+                      '--px': `${pt.dx}px`,
+                      '--py': `${pt.dy}px`,
+                      '--ps': `${pt.scale}`,
+                      '--pd': `${pt.durationMs}ms`
+                    } as React.CSSProperties}
+                  />
+                ))}
+              </div>
+            )}
+
+            <button
+              ref={submitBtnRef}
+              type="submit"
+              data-active={isVerified ? 'true' : undefined}
+              onClick={(e) => {
+                if (e.detail > 0 && submitBtnRef.current) {
+                  const rect = submitBtnRef.current.getBoundingClientRect();
+                  const relX = Math.max(10, Math.min(90, ((e.clientX - rect.left) / Math.max(1, rect.width)) * 100));
+                  const relY = Math.max(15, Math.min(85, ((e.clientY - rect.top) / Math.max(1, rect.height)) * 100));
+                  setBurstOrigin({ x: `${relX.toFixed(1)}%`, y: `${relY.toFixed(1)}%` });
+                } else {
+                  setBurstOrigin({ x: '50%', y: '50%' });
+                }
+              }}
+              disabled={isSubmitting || isVerified || lockoutSec > 0}
+              className={`vault-spring-trigger ${neonToneClass} w-full h-12 rounded-xl text-sm font-semibold flex items-center justify-center gap-2 cursor-pointer disabled:opacity-90 focus-visible:outline-none focus-visible:ring-2 transition-colors duration-300 ${
+                isVerified
+                  ? p.isMono
+                    ? 'bg-white text-black shadow-[0_0_24px_rgba(255,255,255,0.45)]'
+                    : 'bg-emerald-600 text-white shadow-[0_0_28px_rgba(16,185,129,0.5)]'
+                  : p.primaryBtn
+              }`}
+            >
+              <span className="relative z-10 block w-[18px] h-[18px] shrink-0">
+                <span className="vault-morph-icon" data-active={!isVerified ? 'true' : 'false'}>
+                  {isSubmitting ? (
+                    <Loader2 size={16} className="animate-spin" />
+                  ) : isSecret ? (
+                    <ShieldAlert size={16} />
+                  ) : (
+                    <Lock size={16} />
+                  )}
+                </span>
+                <span className="vault-morph-icon" data-active={isVerified ? 'true' : 'false'}>
+                  {isVerified && <MorphCheckIcon size={18} />}
+                </span>
+              </span>
+              <span className="relative z-10">
+                {isVerified
+                  ? 'Access granted'
+                  : isSubmitting
+                    ? 'Verifying credentials...'
+                    : lockoutSec > 0
+                      ? `Paused (${lockoutSec}s)`
+                    : submitLabelOverride
+                      ? submitLabelOverride
+                      : isSecret
+                        ? 'Unlock Secret Vault'
+                        : 'Unlock Vault'}
+              </span>
+            </button>
+          </div>
+
+          {showViewerHint && !isSecret && (
+            <p className={`text-[11px] text-center leading-relaxed ${p.subtle}`}>
+              Sign in with Admin password for full control, or Viewer password for read-only access.
+            </p>
+          )}
 
           {((adminResetAvailable && onAdminResetPassword) || (ownerGoogleResetAvailable && onOwnerGoogleReset)) && (
             <div className="text-center pt-1">
@@ -552,9 +820,38 @@ export const VaultAuthGate: React.FC<VaultAuthGateProps> = ({
     </div>
   );
 
+  const confettiOverlay = verifiedBurstKey > 0 ? (
+    <div
+      key={`confetti-${verifiedBurstKey}`}
+      aria-hidden="true"
+      className="pointer-events-none fixed inset-0 overflow-hidden z-[140]"
+    >
+      {confettiPieces.map((piece) => (
+        <span
+          key={piece.id}
+          className="vault-confetti-piece"
+          style={{
+            left: `${piece.leftPct}%`,
+            top: `${piece.topPct}%`,
+            width: `${piece.width}px`,
+            height: `${piece.height}px`,
+            backgroundColor: piece.color,
+            '--cx': `${piece.cx}px`,
+            '--cy': `${piece.cy}px`,
+            '--cfall': `${piece.cfall}px`,
+            '--crot': `${piece.crot}deg`,
+            '--cdur': `${piece.durMs}ms`,
+            '--cdelay': `${piece.delayMs}ms`
+          } as React.CSSProperties}
+        />
+      ))}
+    </div>
+  ) : null;
+
   if (embedded) {
     return (
       <div className={`w-full min-h-[60vh] py-10 px-4 flex items-center justify-center ${p.authBackdrop}`}>
+        {confettiOverlay}
         {card}
       </div>
     );
@@ -562,6 +859,7 @@ export const VaultAuthGate: React.FC<VaultAuthGateProps> = ({
 
   return (
     <div className={`min-h-[85vh] w-full flex items-center justify-center p-4 sm:p-6 ${p.authBackdrop}`}>
+      {confettiOverlay}
       {card}
     </div>
   );

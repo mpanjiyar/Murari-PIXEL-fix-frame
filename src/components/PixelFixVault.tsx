@@ -46,6 +46,7 @@ import {
   VaultFolder,
   VaultLink,
   VaultSettings,
+  VaultRole,
   SyncStatus,
   SortField,
   SortDirection,
@@ -77,6 +78,7 @@ import {
 } from './vault/vaultApi';
 import { getVaultPalette } from './vault/vaultTheme';
 import { VaultAuthGate } from './vault/VaultAuthGate';
+import { PasswordToggleButton } from './vault/PasswordToggleButton';
 import {
   ItemPreviewModal,
   DocumentEditorModal,
@@ -174,10 +176,21 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
   // Main Vault session
   const [vaultToken, setVaultToken] = useState<string | null>(null);
   const vaultTokenRef = useRef<string | null>(null);
+  const [userRole, setUserRole] = useState<VaultRole>('admin');
+  const [allowDownload, setAllowDownload] = useState<boolean>(true);
   const [vaultExpiresAt, setVaultExpiresAt] = useState<number | null>(null);
-  const [mainRemainingSec, setMainRemainingSec] = useState(0);
+  const vaultExpiresAtRef = useRef<number | null>(null);
+  const keepaliveInFlightRef = useRef<boolean>(false);
   const [mainAuthError, setMainAuthError] = useState<string | null>(null);
   const [mainNeedsReload, setMainNeedsReload] = useState(false);
+  const mainRevealTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  // Admin elevation modal (for viewer sessions)
+  const [elevateModalOpen, setElevateModalOpen] = useState(false);
+  const [elevatePw, setElevatePw] = useState('');
+  const [showElevatePw, setShowElevatePw] = useState(false);
+  const [elevating, setElevating] = useState(false);
+  const [elevateError, setElevateError] = useState<string | null>(null);
 
   // Secret Vault session
   const [privateToken, setPrivateToken] = useState<string | null>(null);
@@ -186,6 +199,20 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
   const [secretRemainingSec, setSecretRemainingSec] = useState(0);
   const [secretAuthError, setSecretAuthError] = useState<string | null>(null);
   const [secretNeedsReload, setSecretNeedsReload] = useState(false);
+  const secretRevealTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (mainRevealTimerRef.current) {
+        clearTimeout(mainRevealTimerRef.current);
+        mainRevealTimerRef.current = null;
+      }
+      if (secretRevealTimerRef.current) {
+        clearTimeout(secretRevealTimerRef.current);
+        secretRevealTimerRef.current = null;
+      }
+    };
+  }, []);
 
   // Data state (strictly separated)
   const [mainItems, setMainItems] = useState<VaultItem[]>([]);
@@ -243,6 +270,7 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
   }, []);
 
   useEffect(() => { vaultTokenRef.current = vaultToken; }, [vaultToken]);
+  useEffect(() => { vaultExpiresAtRef.current = vaultExpiresAt; }, [vaultExpiresAt]);
   useEffect(() => { privateTokenRef.current = privateToken; }, [privateToken]);
   useEffect(() => { offlineQueueRef.current = offlineQueue; }, [offlineQueue]);
 
@@ -266,80 +294,38 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
   const isLinksView = activeView === TECH_LINKS_KEY;
   const currentApiBase = isSecretScopeActive ? '/api/vault/private-folder' : '/api/vault';
 
-  // Active theme palette synced with TechVanta theme + dynamic --brand-accent
+  const isAdmin = userRole === 'admin';
+  const canDownload = isAdmin || allowDownload;
+
+  // Active theme palette synced with TechVanta theme + electric-blue Main Vault dark mode
   const p = getVaultPalette(currentTheme, isSecretView);
   const pMain = getVaultPalette(currentTheme, false);
 
-  const openMainVaultSession = useCallback(async (silent = false) => {
-    if (!silent) {
-      setBootLoading(true);
-      setMainAuthError(null);
-    }
-    const res = await vaultRequest('/api/vault/open', { method: 'POST', retry: true });
-    if (res.ok && res.data?.success && res.data?.token) {
-      setMainInitialized(true);
-      setSecretInitialized(true);
-      setVaultToken(res.data.token);
-      vaultTokenRef.current = res.data.token;
-      const exp = typeof res.data.expiresAt === 'number'
-        ? res.data.expiresAt
-        : Date.now() + ((Number(res.data.expiresIn) || 300) * 1000);
-      setVaultExpiresAt(exp);
-      setMainRemainingSec(Math.max(0, Math.round((exp - Date.now()) / 1000)));
-      setMainAuthError(null);
-      setMainNeedsReload(false);
-      if (Array.isArray(res.data.items)) setMainItems(res.data.items);
-      if (Array.isArray(res.data.folders)) setMainFolders(res.data.folders);
-      if (typeof res.data.revision === 'number') setMainRevision(res.data.revision);
-      if (res.data.settings) setVaultSettings((prev) => ({ ...prev, ...res.data.settings }));
-      setSyncStatus('live');
-    } else if (!silent) {
-      setMainAuthError(res.errorMessage || 'Unable to load the Vault right now. Please try again.');
-      setMainNeedsReload(Boolean(res.needsPageReload));
-    }
-    setBootLoading(false);
-  }, []);
-
-  const openSecretVaultSession = useCallback(async (silent = false) => {
-    const token = vaultTokenRef.current;
-    if (!token) return false;
-    if (!silent) setSecretAuthError(null);
-    const res = await vaultRequest('/api/vault/private-folder/open', {
-      method: 'POST',
-      token,
-      retry: true
-    });
-    if (res.ok && res.data?.success && res.data?.privateToken) {
-      setPrivateToken(res.data.privateToken);
-      privateTokenRef.current = res.data.privateToken;
-      const exp = typeof res.data.expiresAt === 'number'
-        ? res.data.expiresAt
-        : Date.now() + ((Number(res.data.expiresIn) || 300) * 1000);
-      setPrivateExpiresAt(exp);
-      setSecretRemainingSec(Math.max(0, Math.round((exp - Date.now()) / 1000)));
-      setSecretInitialized(true);
-      setSecretAuthError(null);
-      setSecretNeedsReload(false);
-      if (Array.isArray(res.data.items)) setSecretItems(res.data.items);
-      if (Array.isArray(res.data.folders)) setSecretFolders(res.data.folders);
-      if (typeof res.data.revision === 'number') setSecretRevision(res.data.revision);
-      return true;
-    }
-    if (!silent) {
-      setSecretAuthError(res.errorMessage || 'Unable to load Secret Vault right now. Please try again.');
-      setSecretNeedsReload(Boolean(res.needsPageReload));
-    }
-    return false;
-  }, []);
-
   const fetchAuthStatus = useCallback(async () => {
-    await openMainVaultSession(false);
-  }, [openMainVaultSession]);
+    setBootLoading(true);
+    setMainAuthError(null);
+    try {
+      const res = await vaultRequest('/api/vault/auth-status', { retry: true });
+      if (res.ok && res.data) {
+        setMainInitialized(Boolean(res.data.initialized));
+        setSecretInitialized(Boolean(res.data.secretInitialized));
+        setAdminResetAvailable(Boolean(res.data.adminResetAvailable));
+        setOwnerGoogleResetAvailable(res.data.ownerGoogleResetAvailable !== false);
+        setMainAuthError(null);
+        setMainNeedsReload(false);
+      } else {
+        setMainAuthError(res.errorMessage || 'Unable to reach the Vault server right now.');
+        setMainNeedsReload(Boolean(res.needsPageReload));
+      }
+    } finally {
+      setBootLoading(false);
+    }
+  }, []);
 
   useEffect(() => {
     if (!isOpen && !isEmbeddedTab && !isFullScreenPage) return;
-    void openMainVaultSession(false);
-  }, [openMainVaultSession, isEmbeddedTab, isFullScreenPage, isOpen]);
+    void fetchAuthStatus();
+  }, [fetchAuthStatus, isEmbeddedTab, isFullScreenPage, isOpen]);
 
   const clearSecretSession = useCallback((reason?: string, notify = false) => {
     setPrivateToken(null);
@@ -359,8 +345,10 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
     clearSecretSession();
     setVaultToken(null);
     vaultTokenRef.current = null;
+    setUserRole('admin');
+    setAllowDownload(true);
     setVaultExpiresAt(null);
-    setMainRemainingSec(0);
+    vaultExpiresAtRef.current = null;
     setMainItems([]);
     setMainFolders([]);
     setMainRevision(0);
@@ -370,6 +358,7 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
     setRenameItem(null);
     setFolderModal({ open: false });
     setPasswordModalMode(null);
+    setElevateModalOpen(false);
     setConfirmState(null);
     setActiveView('ALL');
     if (reason) setMainAuthError(reason);
@@ -379,11 +368,20 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
   const applyMainAuthSuccess = useCallback((data: any) => {
     setVaultToken(data.token);
     vaultTokenRef.current = data.token;
+    const resolvedRole: VaultRole = data.role === 'viewer' ? 'viewer' : 'admin';
+    setUserRole(resolvedRole);
+    setAllowDownload(
+      resolvedRole === 'admin'
+        ? true
+        : typeof data.permissions?.allowDownload === 'boolean'
+          ? data.permissions.allowDownload
+          : true
+    );
     const exp = typeof data.expiresAt === 'number'
       ? data.expiresAt
       : Date.now() + ((Number(data.expiresIn) || 300) * 1000);
     setVaultExpiresAt(exp);
-    setMainRemainingSec(Math.max(0, Math.round((exp - Date.now()) / 1000)));
+    vaultExpiresAtRef.current = exp;
     setMainInitialized(true);
     setMainAuthError(null);
     setMainNeedsReload(false);
@@ -391,6 +389,7 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
     if (Array.isArray(data.folders)) setMainFolders(data.folders);
     if (typeof data.revision === 'number') setMainRevision(data.revision);
     if (data.settings) setVaultSettings((prev) => ({ ...prev, ...data.settings }));
+    if (resolvedRole === 'viewer') setActiveView('ALL');
     setSyncStatus('live');
   }, []);
 
@@ -423,7 +422,7 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
     const res = await vaultRequest(url, { token, retry: true });
     setIsSyncing(false);
     if (res.status === 401) {
-      void openMainVaultSession(true);
+      clearMainSession('Your Vault session expired. Please sign in again.', true);
       return;
     }
     if (!res.ok || !res.data) {
@@ -436,7 +435,7 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
     }
     if (typeof res.data.revision === 'number') setMainRevision(res.data.revision);
     setSyncStatus('live');
-  }, [openMainVaultSession, mainRevision]);
+  }, [clearMainSession, mainRevision]);
 
   const syncSecretVault = useCallback(async (forceFull = false) => {
     const token = vaultTokenRef.current;
@@ -448,7 +447,7 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
     const res = await vaultRequest(url, { token, privateToken: sToken, retry: true });
     if (res.status === 401) {
       if (res.code === 'VAULT_AUTH_REQUIRED') {
-        void openMainVaultSession(true);
+        clearMainSession('Your Vault session expired. Please sign in again.', true);
       } else {
         clearSecretSession('Secret Vault session expired. Enter password to unlock.', true);
       }
@@ -461,7 +460,7 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
       }
       if (typeof res.data.revision === 'number') setSecretRevision(res.data.revision);
     }
-  }, [openMainVaultSession, clearSecretSession, secretRevision]);
+  }, [clearMainSession, clearSecretSession, secretRevision]);
 
   const flushOfflineQueue = useCallback(async () => {
     const pending = offlineQueueRef.current;
@@ -510,87 +509,136 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
     };
   }, [flushOfflineQueue, syncMainVault, syncSecretVault]);
 
+  // Only tick every second while Secret Vault is actually unlocked — eliminates idle 1Hz lag in Main Vault.
   useEffect(() => {
-    if (!vaultToken || !vaultExpiresAt) return;
+    if (!privateToken || !privateExpiresAt) return;
     const tick = () => {
-      const now = Date.now();
-      const mLeft = Math.max(0, Math.round((vaultExpiresAt - now) / 1000));
-      setMainRemainingSec(mLeft);
-      if (mLeft <= 60) {
-        void openMainVaultSession(true);
-        return;
-      }
-      if (privateTokenRef.current && privateExpiresAt) {
-        const sLeft = Math.max(0, Math.round((privateExpiresAt - now) / 1000));
-        setSecretRemainingSec(sLeft);
-        if (sLeft <= 0) {
-          clearSecretSession('Secret Vault locked automatically after inactivity.', true);
-        }
+      const sLeft = Math.max(0, Math.round((privateExpiresAt - Date.now()) / 1000));
+      setSecretRemainingSec(sLeft);
+      if (sLeft <= 0) {
+        clearSecretSession('Secret Vault locked automatically after inactivity.', true);
       }
     };
     tick();
     const interval = setInterval(tick, 1000);
     return () => clearInterval(interval);
-  }, [vaultToken, vaultExpiresAt, privateExpiresAt, openMainVaultSession, clearSecretSession]);
+  }, [privateToken, privateExpiresAt, clearSecretSession]);
 
+  // Keep Main Vault session alive silently via /session/ping (preserves vaultJti so Secret Vault & SSE stay connected).
   const lastPingRef = useRef<number>(0);
   useEffect(() => {
     if (!vaultToken) return;
-    const sendPing = async () => {
+    const sendPing = async (force = false) => {
       const now = Date.now();
-      if (now - lastPingRef.current < 35000) return;
+      if (keepaliveInFlightRef.current) return;
+      if (!force && now - lastPingRef.current < 35000) return;
       if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
+      keepaliveInFlightRef.current = true;
       lastPingRef.current = now;
-      const res = await vaultRequest('/api/vault/session/ping', {
-        method: 'POST',
-        token: vaultTokenRef.current,
-        privateToken: privateTokenRef.current,
-        retry: false
-      });
-      if (res.status === 401) {
-        void openMainVaultSession(true);
-        return;
-      }
-      if (res.ok && res.data) {
-        if (res.data.token) {
-          setVaultToken(res.data.token);
-          vaultTokenRef.current = res.data.token;
+      try {
+        const res = await vaultRequest('/api/vault/session/ping', {
+          method: 'POST',
+          token: vaultTokenRef.current,
+          privateToken: privateTokenRef.current,
+          retry: false
+        });
+        if (res.status === 401) {
+          clearMainSession('Your Vault session expired. Please sign in again.', true);
+          return;
         }
-        if (typeof res.data.expiresAt === 'number') setVaultExpiresAt(res.data.expiresAt);
-        if (res.data.privateActive && res.data.privateToken) {
-          setPrivateToken(res.data.privateToken);
-          privateTokenRef.current = res.data.privateToken;
-          if (typeof res.data.privateExpiresAt === 'number') setPrivateExpiresAt(res.data.privateExpiresAt);
-        } else if (privateTokenRef.current && res.data.privateActive === false) {
-          clearSecretSession('Secret Vault locked after inactivity.', true);
+        if (res.ok && res.data) {
+          if (res.data.token) {
+            setVaultToken(res.data.token);
+            vaultTokenRef.current = res.data.token;
+          }
+          if (res.data.role === 'admin' || res.data.role === 'viewer') {
+            setUserRole(res.data.role);
+            if (typeof res.data.allowDownload === 'boolean') {
+              setAllowDownload(res.data.role === 'admin' ? true : res.data.allowDownload);
+            }
+          }
+          if (typeof res.data.expiresAt === 'number') {
+            setVaultExpiresAt(res.data.expiresAt);
+            vaultExpiresAtRef.current = res.data.expiresAt;
+          }
+          if (res.data.privateActive && res.data.privateToken) {
+            setPrivateToken(res.data.privateToken);
+            privateTokenRef.current = res.data.privateToken;
+            if (typeof res.data.privateExpiresAt === 'number') setPrivateExpiresAt(res.data.privateExpiresAt);
+          } else if (privateTokenRef.current && res.data.privateActive === false) {
+            clearSecretSession('Secret Vault locked after inactivity.', true);
+          }
         }
+      } finally {
+        keepaliveInFlightRef.current = false;
       }
     };
 
+    const handleActivity = () => { void sendPing(false); };
     const events: Array<keyof WindowEventMap> = ['pointerdown', 'keydown', 'scroll'];
-    events.forEach((ev) => window.addEventListener(ev, sendPing, { passive: true }));
-    return () => {
-      events.forEach((ev) => window.removeEventListener(ev, sendPing));
-    };
-  }, [vaultToken, openMainVaultSession, clearSecretSession]);
+    events.forEach((ev) => window.addEventListener(ev, handleActivity, { passive: true }));
+    const keepaliveTimer = setInterval(() => {
+      const exp = vaultExpiresAtRef.current;
+      if (exp && exp - Date.now() <= 90_000) {
+        void sendPing(true);
+      }
+    }, 30_000);
 
+    return () => {
+      events.forEach((ev) => window.removeEventListener(ev, handleActivity));
+      clearInterval(keepaliveTimer);
+    };
+  }, [vaultToken, clearMainSession, clearSecretSession]);
+
+  // Real-time Main Vault SSE with exponential backoff reconnect
   useEffect(() => {
     if (!vaultToken) return;
     let closed = false;
     let es: EventSource | null = null;
+    let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
     let pollTimer: ReturnType<typeof setInterval> | null = null;
+    let backoffMs = 1000;
+
+    const scheduleReconnect = () => {
+      if (closed || reconnectTimer) return;
+      const delay = backoffMs;
+      backoffMs = Math.min(15000, Math.round(backoffMs * 1.8));
+      reconnectTimer = setTimeout(() => {
+        reconnectTimer = null;
+        if (!closed && typeof navigator !== 'undefined' && navigator.onLine !== false) {
+          void connectSse();
+        } else if (!closed) {
+          scheduleReconnect();
+        }
+      }, delay);
+    };
 
     const connectSse = async () => {
+      if (closed) return;
+      es?.close();
+      es = null;
       const ticketRes = await vaultRequest('/api/vault/stream-ticket', {
         method: 'POST',
-        token: vaultToken,
+        token: vaultTokenRef.current || vaultToken,
         retry: false
       });
-      if (closed || !ticketRes.ok || !ticketRes.data?.ticket) return;
+      if (closed) return;
+      if (ticketRes.status === 401) {
+        clearMainSession('Your Vault session expired. Please sign in again.', true);
+        return;
+      }
+      if (!ticketRes.ok || !ticketRes.data?.ticket) {
+        setSyncStatus(typeof navigator !== 'undefined' && navigator.onLine === false ? 'offline' : 'syncing');
+        scheduleReconnect();
+        return;
+      }
       es = new EventSource(`/api/vault/events?ticket=${encodeURIComponent(ticketRes.data.ticket)}`, {
         withCredentials: true
       });
-      es.addEventListener('connected', () => setSyncStatus('live'));
+      es.addEventListener('connected', () => {
+        backoffMs = 1000;
+        setSyncStatus('live');
+      });
       es.addEventListener('vault:item_upsert', (ev: MessageEvent) => {
         try {
           const payload = JSON.parse(ev.data);
@@ -620,10 +668,15 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
         } catch { /* ignore */ }
       });
       es.addEventListener('session_locked', () => {
-        void openMainVaultSession(true);
+        clearMainSession('Your Vault session was locked or revoked. Please sign in again.', true);
       });
       es.onerror = () => {
-        if (typeof navigator !== 'undefined' && navigator.onLine === false) setSyncStatus('offline');
+        es?.close();
+        es = null;
+        if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+          setSyncStatus('offline');
+        }
+        scheduleReconnect();
       };
     };
 
@@ -635,25 +688,57 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
     return () => {
       closed = true;
       es?.close();
+      if (reconnectTimer) clearTimeout(reconnectTimer);
       if (pollTimer) clearInterval(pollTimer);
     };
-  }, [vaultToken, openMainVaultSession, syncMainVault]);
+  }, [vaultToken, clearMainSession, syncMainVault]);
 
+  // Real-time Secret Vault SSE with exponential backoff reconnect
   useEffect(() => {
-    if (!vaultToken || !privateToken) return;
+    if (!vaultToken || !privateToken || userRole !== 'admin') return;
     let closed = false;
     let es: EventSource | null = null;
+    let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+    let backoffMs = 1000;
+
+    const scheduleReconnect = () => {
+      if (closed || reconnectTimer) return;
+      const delay = backoffMs;
+      backoffMs = Math.min(15000, Math.round(backoffMs * 1.8));
+      reconnectTimer = setTimeout(() => {
+        reconnectTimer = null;
+        if (!closed && typeof navigator !== 'undefined' && navigator.onLine !== false) {
+          void connectSecretSse();
+        } else if (!closed) {
+          scheduleReconnect();
+        }
+      }, delay);
+    };
 
     const connectSecretSse = async () => {
+      if (closed) return;
+      es?.close();
+      es = null;
       const ticketRes = await vaultRequest('/api/vault/private-folder/stream-ticket', {
         method: 'POST',
-        token: vaultToken,
-        privateToken,
+        token: vaultTokenRef.current || vaultToken,
+        privateToken: privateTokenRef.current || privateToken,
         retry: false
       });
-      if (closed || !ticketRes.ok || !ticketRes.data?.ticket) return;
+      if (closed) return;
+      if (ticketRes.status === 401 || ticketRes.status === 403) {
+        clearSecretSession('Secret Vault locked.', true);
+        return;
+      }
+      if (!ticketRes.ok || !ticketRes.data?.ticket) {
+        scheduleReconnect();
+        return;
+      }
       es = new EventSource(`/api/vault/private-folder/events?ticket=${encodeURIComponent(ticketRes.data.ticket)}`, {
         withCredentials: true
+      });
+      es.addEventListener('connected', () => {
+        backoffMs = 1000;
       });
       es.addEventListener('private:item_upsert', (ev: MessageEvent) => {
         try {
@@ -686,14 +771,20 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
       const onLocked = () => clearSecretSession('Secret Vault locked.', true);
       es.addEventListener('private_locked', onLocked);
       es.addEventListener('session_locked', onLocked);
+      es.onerror = () => {
+        es?.close();
+        es = null;
+        scheduleReconnect();
+      };
     };
 
     void connectSecretSse();
     return () => {
       closed = true;
       es?.close();
+      if (reconnectTimer) clearTimeout(reconnectTimer);
     };
-  }, [vaultToken, privateToken, clearSecretSession]);
+  }, [vaultToken, privateToken, userRole, clearSecretSession]);
 
   useEffect(() => {
     const unsub = subscribeVaultBroadcast(sourceIdRef.current, (msg) => {
@@ -733,31 +824,85 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
         retryAfterSec: res.retryAfterSec
       };
     }
-    applyMainAuthSuccess(res.data);
-    showToast('success', 'Main Vault unlocked.');
+    const authPayload = res.data;
+    const prefersReducedMotion =
+      typeof window !== 'undefined' &&
+      typeof window.matchMedia === 'function' &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+    if (mainRevealTimerRef.current) {
+      clearTimeout(mainRevealTimerRef.current);
+      mainRevealTimerRef.current = null;
+    }
+
+    if (prefersReducedMotion) {
+      applyMainAuthSuccess(authPayload);
+      showToast('success', authPayload.role === 'viewer' ? 'Signed in with read-only access.' : 'Main Vault unlocked.');
+    } else {
+      mainRevealTimerRef.current = setTimeout(() => {
+        mainRevealTimerRef.current = null;
+        applyMainAuthSuccess(authPayload);
+        showToast('success', authPayload.role === 'viewer' ? 'Signed in with read-only access.' : 'Main Vault unlocked.');
+      }, 640);
+    }
     return { ok: true };
   };
 
   const handleMainSetup = async (password: string) => {
-    const res = await vaultRequest('/api/vault/setup-password', { method: 'POST', body: { password }, retry: true });
+    const res = await vaultRequest('/api/vault/setup-password', { method: 'POST', body: { password }, retry: false });
     if (!res.ok || !res.data?.success || !res.data?.token) {
       return { ok: false, error: res.errorMessage, needsPageReload: res.needsPageReload };
     }
-    applyMainAuthSuccess(res.data);
+    const authPayload = res.data;
+    applyMainAuthSuccess(authPayload);
     showToast('success', 'Vault password configured and unlocked.');
     return { ok: true };
   };
 
-  const handleSecretUnlock = async (password: string) => {
-    const res = await vaultRequest('/api/vault/private-folder/auth', {
+  const handleElevateToAdmin = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!vaultTokenRef.current || !elevatePw.trim()) return;
+    setElevating(true);
+    setElevateError(null);
+    const res = await vaultRequest('/api/vault/admin/elevate', {
       method: 'POST',
       token: vaultTokenRef.current,
+      body: { password: elevatePw.trim() },
+      retry: false
+    });
+    setElevating(false);
+    if (!res.ok || !res.data?.token) {
+      setElevateError(res.errorMessage || INVALID_PASSWORD_TEXT);
+      return;
+    }
+    setElevatePw('');
+    setShowElevatePw(false);
+    setElevateModalOpen(false);
+    applyMainAuthSuccess(res.data);
+    showToast('success', 'Administrator access enabled.');
+  };
+
+  const ensureActiveMainToken = async (): Promise<string | null> => {
+    return vaultTokenRef.current;
+  };
+
+  const handleSecretUnlock = async (password: string) => {
+    const token = await ensureActiveMainToken();
+    if (!token) {
+      return { ok: false, error: 'Main Vault session expired. Please sign in again.', needsPageReload: false };
+    }
+    const res = await vaultRequest('/api/vault/private-folder/auth', {
+      method: 'POST',
+      token,
       body: { password },
       retry: true
     });
     if (res.status === 401 && res.code === 'VAULT_AUTH_REQUIRED') {
-      clearMainSession('Main Vault session expired.', true);
-      return { ok: false, error: 'Main Vault session expired.' };
+      clearMainSession('Your Vault session expired. Please sign in again.', true);
+      return { ok: false, error: 'Session expired. Please sign in again.' };
+    }
+    if (res.status === 403) {
+      return { ok: false, error: res.errorMessage || 'Administrator access is required for Secret Vault.' };
     }
     if (!res.ok || !res.data?.success || !res.data?.privateToken) {
       const fallback = res.code === 'INVALID_PRIVATE_PASSWORD'
@@ -770,18 +915,45 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
         retryAfterSec: res.retryAfterSec
       };
     }
-    applySecretAuthSuccess(res.data);
-    showToast('success', 'Secret Vault unlocked.');
+    const prefersReducedMotion =
+      typeof window !== 'undefined' &&
+      typeof window.matchMedia === 'function' &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+    if (secretRevealTimerRef.current) {
+      clearTimeout(secretRevealTimerRef.current);
+      secretRevealTimerRef.current = null;
+    }
+
+    if (prefersReducedMotion) {
+      applySecretAuthSuccess(res.data);
+      showToast('success', 'Secret Vault unlocked.');
+    } else {
+      const authPayload = res.data;
+      secretRevealTimerRef.current = setTimeout(() => {
+        secretRevealTimerRef.current = null;
+        applySecretAuthSuccess(authPayload);
+        showToast('success', 'Secret Vault unlocked.');
+      }, 620);
+    }
     return { ok: true };
   };
 
   const handleSecretSetup = async (password: string) => {
+    const token = await ensureActiveMainToken();
+    if (!token) {
+      return { ok: false, error: 'Main Vault session expired. Please sign in again.' };
+    }
     const res = await vaultRequest('/api/vault/private-folder/setup-password', {
       method: 'POST',
-      token: vaultTokenRef.current,
+      token,
       body: { password },
-      retry: true
+      retry: false
     });
+    if (res.status === 401 && res.code === 'VAULT_AUTH_REQUIRED') {
+      clearMainSession('Your Vault session expired. Please sign in again.', true);
+      return { ok: false, error: 'Session expired. Please sign in again.' };
+    }
     if (!res.ok || !res.data?.success || !res.data?.privateToken) {
       return { ok: false, error: res.errorMessage, needsPageReload: res.needsPageReload };
     }
@@ -791,9 +963,10 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
   };
 
   const handleAdminReset = async (target: 'vault' | 'private', adminKey: string, newPassword: string) => {
+    const token = target === 'private' ? await ensureActiveMainToken() : undefined;
     const res = await vaultRequest('/api/vault/admin-reset-password', {
       method: 'POST',
-      token: target === 'private' ? vaultTokenRef.current : undefined,
+      token: token || undefined,
       body: { adminKey, target, newPassword },
       retry: false
     });
@@ -820,9 +993,10 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
       provider.setCustomParameters({ prompt: 'select_account' });
       const credential = await signInWithPopup(auth, provider);
       const idToken = await credential.user.getIdToken(true);
+      const token = target === 'private' ? await ensureActiveMainToken() : undefined;
       const res = await vaultRequest('/api/vault/owner-reset-password', {
         method: 'POST',
-        token: target === 'private' ? vaultTokenRef.current : undefined,
+        token: token || undefined,
         body: { idToken, target, newPassword },
         retry: true
       });
@@ -903,8 +1077,13 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
     const scope = isSecretScopeActive ? 'secret' : 'main';
     const url = `${currentApiBase}/document`;
 
+    const requestBody = {
+      ...payload,
+      clientRequestId: payload.id ? undefined : createClientRequestId('doc')
+    };
+
     if (typeof navigator !== 'undefined' && navigator.onLine === false) {
-      queueOfflineOp({ scope, method: 'POST', url, body: payload, label: payload.name });
+      queueOfflineOp({ scope, method: 'POST', url, body: requestBody, label: payload.name });
       return { ok: true };
     }
 
@@ -912,12 +1091,13 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
       method: 'POST',
       token: vaultTokenRef.current,
       privateToken: isSecretScopeActive ? privateTokenRef.current : undefined,
-      body: payload,
+      body: requestBody,
       retry: false
     });
     if (res.status === 409 && res.data?.serverItem) return { ok: false, error: res.errorMessage, conflictItem: res.data.serverItem };
+    if (res.status === 403) return { ok: false, error: res.errorMessage || 'Administrator access required.' };
     if (res.networkError) {
-      queueOfflineOp({ scope, method: 'POST', url, body: payload, label: payload.name });
+      queueOfflineOp({ scope, method: 'POST', url, body: requestBody, label: payload.name });
       return { ok: true };
     }
     if (!res.ok || !res.data?.item) return { ok: false, error: res.errorMessage };
@@ -1063,7 +1243,12 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
       method: isEdit ? 'PATCH' : 'POST',
       token: vaultTokenRef.current,
       privateToken: isSecretScopeActive ? privateTokenRef.current : undefined,
-      body: { name: payload.name, parentId: payload.parentId, color: payload.color },
+      body: {
+        name: payload.name,
+        parentId: payload.parentId,
+        color: payload.color,
+        ...(isEdit ? {} : { clientRequestId: createClientRequestId('fld') })
+      },
       retry: false
     });
     if (!res.ok) return { ok: false, error: res.errorMessage };
@@ -1123,12 +1308,16 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
       privateToken: isSecretScopeActive ? privateTokenRef.current : undefined,
       retry: false
     });
+    if (ticketRes.status === 403) {
+      showToast('error', ticketRes.errorMessage || 'Downloads are disabled for read-only viewer sessions.');
+      return;
+    }
     const dlUrl = ticketRes.ok && ticketRes.data?.url
       ? ticketRes.data.url
       : `${currentApiBase}/download/${encodeURIComponent(item.id)}`;
     const blobRes = await fetchVaultBlob(dlUrl, token, isSecretScopeActive ? privateTokenRef.current : undefined);
     if (!blobRes.ok || !blobRes.blob) {
-      showToast('error', 'Download failed. Please retry.');
+      showToast('error', blobRes.status === 403 ? 'Downloads are disabled for read-only sessions.' : 'Download failed. Please retry.');
       return;
     }
     const expectedSum = blobRes.checksum || item.checksum;
@@ -1284,35 +1473,25 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
 
   if (!vaultToken) {
     return (
-      <div className={`${shellClass} ${p.shellBg} flex items-center justify-center p-6`}>
-        <div className={`max-w-sm w-full rounded-2xl border p-6 text-center space-y-4 ${p.panel}`}>
-          <AlertCircle size={28} className={`mx-auto ${p.accentText}`} />
-          <div className="space-y-1">
-            <h3 className={`text-base font-semibold ${p.heading}`}>Unable to open Vault</h3>
-            <p className={`text-xs ${p.muted}`}>
-              {mainAuthError || 'Could not reach the Vault server right now.'}
-            </p>
-          </div>
-          <div className="flex items-center justify-center gap-2">
-            <button
-              type="button"
-              onClick={() => (mainNeedsReload ? window.location.reload() : void openMainVaultSession(false))}
-              className={`h-10 px-4 rounded-xl text-xs font-semibold inline-flex items-center gap-2 cursor-pointer ${p.primaryBtn}`}
-            >
-              <RefreshCw size={14} />
-              <span>{mainNeedsReload ? 'Reload Page' : 'Retry'}</span>
-            </button>
-            {(onBackToWebsite || onClose) && (
-              <button
-                type="button"
-                onClick={onBackToWebsite || onClose}
-                className={`h-10 px-4 rounded-xl text-xs font-medium cursor-pointer ${p.secondaryBtn}`}
-              >
-                Back
-              </button>
-            )}
-          </div>
-        </div>
+      <div className={`${shellClass} ${pMain.authBackdrop} flex flex-col justify-center`}>
+        <VaultAuthGate
+          key="main-vault-gate"
+          mode="vault"
+          embedded={isEmbeddedTab}
+          currentTheme={currentTheme}
+          initialized={mainInitialized}
+          adminResetAvailable={adminResetAvailable}
+          ownerGoogleResetAvailable={ownerGoogleResetAvailable}
+          externalError={mainAuthError}
+          externalNeedsReload={mainNeedsReload}
+          showViewerHint={true}
+          onUnlock={handleMainUnlock}
+          onSetupPassword={handleMainSetup}
+          onAdminResetPassword={(key, pw) => handleAdminReset('vault', key, pw)}
+          onOwnerGoogleReset={(pw) => handleOwnerGoogleReset('vault', pw)}
+          onBack={onBackToWebsite || onClose}
+          onClose={!isEmbeddedTab && !isFullScreenPage ? onClose : undefined}
+        />
       </div>
     );
   }
@@ -1437,15 +1616,17 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
             </span>
           </button>
 
-          <button
-            type="button"
-            onClick={() => { setActiveView(DASHBOARD_VIEW_KEY); setSidebarOpen(false); }}
-            className={`w-full h-9 px-3 rounded-lg flex items-center gap-2.5 text-xs font-medium transition-colors cursor-pointer ${
-              isDashboard ? pMain.navActive : p.navIdle
-            }`}
-          >
-            <LayoutDashboard size={15} /> Security Dashboard
-          </button>
+          {isAdmin && (
+            <button
+              type="button"
+              onClick={() => { setActiveView(DASHBOARD_VIEW_KEY); setSidebarOpen(false); }}
+              className={`w-full h-9 px-3 rounded-lg flex items-center gap-2.5 text-xs font-medium transition-colors cursor-pointer ${
+                isDashboard ? pMain.navActive : p.navIdle
+              }`}
+            >
+              <LayoutDashboard size={15} /> Security Dashboard
+            </button>
+          )}
 
           <button
             type="button"
@@ -1460,42 +1641,60 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
             </span>
           </button>
 
-          <button
-            type="button"
-            onClick={() => { setActiveView(TRASH_VIEW_KEY); setSidebarOpen(false); }}
-            className={`w-full h-9 px-3 rounded-lg flex items-center justify-between text-xs font-medium transition-colors cursor-pointer ${
-              isMainTrash ? pMain.navActive : p.navIdle
-            }`}
-          >
-            <span className="flex items-center gap-2.5"><Trash2 size={15} /> Trash</span>
-            <span className={`text-[11px] tabular-nums ${isMainTrash && p.isMono ? 'text-zinc-600' : p.subtle}`}>
-              {mainTrashCount}
-            </span>
-          </button>
+          {isAdmin && (
+            <button
+              type="button"
+              onClick={() => { setActiveView(TRASH_VIEW_KEY); setSidebarOpen(false); }}
+              className={`w-full h-9 px-3 rounded-lg flex items-center justify-between text-xs font-medium transition-colors cursor-pointer ${
+                isMainTrash ? pMain.navActive : p.navIdle
+              }`}
+            >
+              <span className="flex items-center gap-2.5"><Trash2 size={15} /> Trash</span>
+              <span className={`text-[11px] tabular-nums ${isMainTrash && p.isMono ? 'text-zinc-600' : p.subtle}`}>
+                {mainTrashCount}
+              </span>
+            </button>
+          )}
         </div>
 
-        {/* Secret Vault Switch */}
-        <div className={`pt-3 border-t ${p.border}`}>
-          <button
-            type="button"
-            onClick={() => {
-              setActiveView(SECRET_VAULT_KEY);
-              setSecretTrashMode(false);
-              setSidebarOpen(false);
-            }}
-            className={`w-full h-10 px-3 rounded-xl border flex items-center justify-between text-xs font-semibold transition-all cursor-pointer ${
-              isSecretView ? p.secretNavActive : p.secretNavIdle
-            }`}
-          >
-            <span className="flex items-center gap-2.5">
-              <ShieldAlert size={15} />
-              <span>Secret Vault</span>
-            </span>
-            <span className="text-[10px] font-medium opacity-80">
-              {isSecretUnlocked ? 'Open' : 'Locked'}
-            </span>
-          </button>
-        </div>
+        {/* Secret Vault Switch — admin only */}
+        {isAdmin && (
+          <div className={`pt-3 border-t ${p.border}`}>
+            <button
+              type="button"
+              data-active={isSecretView || isSecretUnlocked ? 'true' : 'false'}
+              aria-pressed={isSecretView}
+              onClick={() => {
+                setActiveView(SECRET_VAULT_KEY);
+                setSecretTrashMode(false);
+                setSidebarOpen(false);
+              }}
+              className={`group vault-spring-trigger ${
+                p.isMono
+                  ? 'vault-spring-trigger--mono'
+                  : p.isLight
+                    ? 'vault-spring-trigger--secret-light'
+                    : 'vault-spring-trigger--secret'
+              } w-full h-11 px-3.5 rounded-xl border flex items-center justify-between text-xs font-semibold cursor-pointer focus-visible:outline-none focus-visible:ring-2 ${
+                p.isMono ? 'focus-visible:ring-white' : 'focus-visible:ring-violet-400/80'
+              } ${isSecretView ? p.secretNavActive : p.secretNavIdle}`}
+            >
+              <span className="relative z-10 flex items-center gap-2.5 whitespace-nowrap">
+                <ShieldAlert
+                  size={15}
+                  className={`transition-transform duration-300 ease-[cubic-bezier(0.34,1.56,0.64,1)] ${
+                    isSecretUnlocked ? 'scale-110' : 'group-hover:scale-115 group-hover:-rotate-6'
+                  }`}
+                />
+                <span>Secret Vault</span>
+              </span>
+              <span className="relative z-10 inline-flex items-center gap-1 text-[11px] font-medium opacity-85 whitespace-nowrap">
+                {isSecretUnlocked ? <ShieldCheck size={12} /> : <Lock size={11} />}
+                <span>{isSecretUnlocked ? 'Open' : 'Locked'}</span>
+              </span>
+            </button>
+          </div>
+        )}
 
         {/* Folders Section */}
         {isSecretScopeActive ? (
@@ -1537,14 +1736,16 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
           <div className={`space-y-1.5 pt-3 border-t ${p.border}`}>
             <div className="px-2 flex items-center justify-between">
               <span className={`text-[11px] font-semibold ${p.muted}`}>Folders</span>
-              <button
-                type="button"
-                onClick={() => setFolderModal({ open: true, initial: null, parentId: null })}
-                aria-label="Create folder"
-                className={`w-7 h-7 rounded-md flex items-center justify-center cursor-pointer ${p.muted} ${p.hoverBg}`}
-              >
-                <FolderPlus size={14} />
-              </button>
+              {isAdmin && (
+                <button
+                  type="button"
+                  onClick={() => setFolderModal({ open: true, initial: null, parentId: null })}
+                  aria-label="Create folder"
+                  className={`w-7 h-7 rounded-md flex items-center justify-center cursor-pointer ${p.muted} ${p.hoverBg}`}
+                >
+                  <FolderPlus size={14} />
+                </button>
+              )}
             </div>
             <div className="space-y-0.5">
               {renderFolderTree(mainFolderTree, activeView, (n) => setActiveView(n), false)}
@@ -1555,16 +1756,42 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
 
       {/* Footer Controls */}
       <div className={`p-3 border-t space-y-2 shrink-0 ${p.border}`}>
-        <button
-          type="button"
-          onClick={() => {
-            void syncMainVault(true);
-            if (privateTokenRef.current) void syncSecretVault(true);
-          }}
-          className={`w-full h-9 rounded-lg text-xs font-medium inline-flex items-center justify-center gap-1.5 cursor-pointer ${p.secondaryBtn}`}
-        >
-          <RefreshCw size={13} className={isSyncing ? 'animate-spin' : ''} /> Sync Now
-        </button>
+        <div className="grid grid-cols-2 gap-1.5">
+          <button
+            type="button"
+            onClick={() => {
+              void syncMainVault(true);
+              if (privateTokenRef.current) void syncSecretVault(true);
+            }}
+            className={`h-9 rounded-lg text-xs font-medium inline-flex items-center justify-center gap-1.5 cursor-pointer ${p.secondaryBtn}`}
+          >
+            <RefreshCw size={13} className={isSyncing ? 'animate-spin' : ''} /> Sync
+          </button>
+          <button
+            type="button"
+            onClick={() => void handleLockMain()}
+            className={`h-9 rounded-lg border text-xs font-medium inline-flex items-center justify-center gap-1.5 cursor-pointer ${p.dangerTextBtn}`}
+          >
+            <LogOut size={13} /> Lock
+          </button>
+        </div>
+        {isAdmin ? (
+          <button
+            type="button"
+            onClick={() => setPasswordModalMode('vault')}
+            className={`w-full h-9 rounded-lg text-xs font-medium inline-flex items-center justify-center gap-1.5 cursor-pointer ${p.muted} ${p.hoverBg}`}
+          >
+            <KeyRound size={13} /> Change Password
+          </button>
+        ) : (
+          <button
+            type="button"
+            onClick={() => { setElevateError(null); setElevatePw(''); setElevateModalOpen(true); }}
+            className={`w-full h-9 rounded-lg text-xs font-medium inline-flex items-center justify-center gap-1.5 cursor-pointer ${p.secondaryBtn}`}
+          >
+            <ShieldCheck size={13} className={p.accentText} /> Admin Access
+          </button>
+        )}
         {(onBackToWebsite || isFullScreenPage) && (
           <button
             type="button"
@@ -1691,7 +1918,13 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
               </>
             )}
 
-            {showFileToolbar && !inTrash && (
+            {!isAdmin && (
+              <span className={`hidden sm:inline-flex items-center text-[11px] font-medium px-2.5 h-9 rounded-lg border ${p.border} ${p.subtleSurface} ${p.muted}`}>
+                Read-only
+              </span>
+            )}
+
+            {showFileToolbar && !inTrash && isAdmin && (
               <>
                 <button
                   type="button"
@@ -1716,7 +1949,7 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
 
         {/* Body */}
         <main className="flex-1 p-4 sm:p-6 max-w-7xl w-full mx-auto space-y-5">
-          {isSecretView && !isSecretUnlocked ? (
+          {isSecretView && !isSecretUnlocked && isAdmin ? (
             <VaultAuthGate
               key="secret-vault-gate"
               mode="private"
@@ -1733,12 +1966,12 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
               onBack={() => setActiveView('ALL')}
               embedded={true}
             />
-          ) : isDashboard ? (
+          ) : isDashboard && isAdmin ? (
             <VaultDashboardPanel
               vaultToken={vaultToken}
               currentTheme={currentTheme}
               onSettingsUpdated={(s) => setVaultSettings((prev) => ({ ...prev, ...s }))}
-              onSessionExpired={() => void openMainVaultSession(true)}
+              onSessionExpired={() => clearMainSession('Your Vault session expired. Please sign in again.', true)}
               onNotify={showToast}
             />
           ) : isLinksView ? (
@@ -1776,17 +2009,54 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
             </div>
           ) : (
             <>
+              {/* Compact Summary Strip (unboxed tabular metadata) */}
+              {!inTrash && (
+                <div className={`flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 rounded-xl border text-xs vault-fade-up ${p.panelAlt}`}>
+                  <div className={`flex flex-wrap items-center gap-x-2.5 gap-y-1 tabular-nums ${p.muted}`}>
+                    <span className={`font-medium ${p.heading}`}>
+                      {activeItemsSource.filter((it) => !it.deletedAt).length} file{activeItemsSource.filter((it) => !it.deletedAt).length === 1 ? '' : 's'}
+                    </span>
+                    <span aria-hidden="true">·</span>
+                    <span>
+                      {formatBytes(
+                        activeItemsSource
+                          .filter((it) => !it.deletedAt)
+                          .reduce((acc, it) => acc + (it.sizeBytes || 0), 0)
+                      )}
+                    </span>
+                    <span aria-hidden="true">·</span>
+                    <span>
+                      {activeFoldersSource.length} folder{activeFoldersSource.length === 1 ? '' : 's'}
+                    </span>
+                  </div>
+                  <div className={`inline-flex items-center gap-1.5 text-[11px] font-medium ${p.accentText}`}>
+                    <ShieldCheck size={13} />
+                    <span>{isSecretScopeActive ? 'Isolated encryption active' : 'AES-256 encrypted'}</span>
+                  </div>
+                </div>
+              )}
+
               {/* Toolbar */}
               <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
                 <div className="relative flex-1 max-w-md">
-                  <Search size={15} className={`absolute left-3.5 top-1/2 -translate-y-1/2 ${p.subtle}`} />
+                  <Search size={15} className={`absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none ${p.subtle}`} />
                   <input
                     type="search"
                     value={searchQuery}
                     onChange={(e) => setSearchQuery(e.target.value)}
                     placeholder={inTrash ? 'Search Trash...' : isSecretScopeActive ? 'Search Secret Vault...' : 'Search files and notes...'}
-                    className={`w-full h-10 rounded-xl border pl-10 pr-4 text-sm outline-none ${p.input}`}
+                    className={`w-full h-10 rounded-xl border pl-10 ${searchQuery ? 'pr-9' : 'pr-4'} text-sm outline-none transition-colors ${p.input}`}
                   />
+                  {searchQuery && (
+                    <button
+                      type="button"
+                      onClick={() => setSearchQuery('')}
+                      aria-label="Clear search"
+                      className={`absolute right-1.5 top-1/2 -translate-y-1/2 w-7 h-7 rounded-lg flex items-center justify-center cursor-pointer ${p.muted} ${p.hoverBg}`}
+                    >
+                      <X size={14} />
+                    </button>
+                  )}
                 </div>
 
                 <div className="flex flex-wrap items-center gap-2">
@@ -1873,39 +2143,47 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
                     <span className="tabular-nums">· {visibleFolderCounts[currentFolderObject.name] || 0} item(s)</span>
                   </div>
                   <div className="flex flex-wrap items-center gap-1.5">
-                    <button
-                      type="button"
-                      onClick={() => setFolderModal({ open: true, initial: null, parentId: currentFolderObject.id })}
-                      className={`h-8 px-2.5 rounded-lg text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer ${p.secondaryBtn}`}
-                    >
-                      <FolderPlus size={13} /> Subfolder
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => void handleDownloadFolderZip(currentFolderObject)}
-                      className={`h-8 px-2.5 rounded-lg text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer ${p.secondaryBtn}`}
-                    >
-                      <FolderArchive size={13} /> Download ZIP
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setFolderModal({ open: true, initial: currentFolderObject })}
-                      className={`h-8 px-2.5 rounded-lg text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer ${p.secondaryBtn}`}
-                    >
-                      <Pencil size={13} /> Edit
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => handleDeleteFolder(currentFolderObject)}
-                      className={`h-8 px-2.5 rounded-lg border text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer ${p.dangerTextBtn}`}
-                    >
-                      <Trash2 size={13} /> Delete
-                    </button>
+                    {isAdmin && (
+                      <button
+                        type="button"
+                        onClick={() => setFolderModal({ open: true, initial: null, parentId: currentFolderObject.id })}
+                        className={`h-8 px-2.5 rounded-lg text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer ${p.secondaryBtn}`}
+                      >
+                        <FolderPlus size={13} /> Subfolder
+                      </button>
+                    )}
+                    {canDownload && (
+                      <button
+                        type="button"
+                        onClick={() => void handleDownloadFolderZip(currentFolderObject)}
+                        className={`h-8 px-2.5 rounded-lg text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer ${p.secondaryBtn}`}
+                      >
+                        <FolderArchive size={13} /> Download ZIP
+                      </button>
+                    )}
+                    {isAdmin && (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => setFolderModal({ open: true, initial: currentFolderObject })}
+                          className={`h-8 px-2.5 rounded-lg text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer ${p.secondaryBtn}`}
+                        >
+                          <Pencil size={13} /> Edit
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleDeleteFolder(currentFolderObject)}
+                          className={`h-8 px-2.5 rounded-lg border text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer ${p.dangerTextBtn}`}
+                        >
+                          <Trash2 size={13} /> Delete
+                        </button>
+                      </>
+                    )}
                   </div>
                 </div>
               )}
 
-              {inTrash && (
+              {inTrash && isAdmin && (
                 <div className={`flex flex-wrap items-center justify-between gap-3 px-4 py-3 rounded-xl border ${p.warningBox}`}>
                   <span className="text-xs">Items in Trash can be restored or permanently erased.</span>
                   {currentTrashCount > 0 && (
@@ -1934,9 +2212,11 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
                       ? 'Deleted items appear here until permanently cleared.'
                       : searchQuery
                         ? 'Try a different keyword or clear the active filter.'
-                        : 'Upload encrypted files or create a secure note to get started.'}
+                        : isAdmin
+                          ? 'Upload encrypted files or create a secure note to get started.'
+                          : 'No files are stored in this folder yet.'}
                   </p>
-                  {!inTrash && !searchQuery && (
+                  {!inTrash && !searchQuery && isAdmin && (
                     <div className="flex items-center justify-center gap-2 pt-2">
                       <button type="button" onClick={() => setEditorItem(null)} className={`h-9 px-4 rounded-xl text-xs font-medium cursor-pointer ${p.secondaryBtn}`}>
                         New Note
@@ -1948,15 +2228,15 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
                   )}
                 </div>
               ) : viewMode === 'grid' ? (
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4 vault-fade-up">
                   {pagedItems.map((item) => (
                     <div
                       key={item.id}
                       onClick={() => setPreviewItem(item)}
-                      className={`group rounded-2xl border p-4 flex flex-col gap-3 transition-all cursor-pointer ${p.panel} ${p.cardHover}`}
+                      className={`group vault-card-opt rounded-2xl border p-4 flex flex-col gap-3 transition-[transform,border-color,box-shadow] duration-200 ease-out hover:-translate-y-0.5 cursor-pointer ${p.panel} ${p.cardHover}`}
                     >
                       <div className="flex items-start justify-between gap-2">
-                        <div className={`w-10 h-10 rounded-xl border flex items-center justify-center ${p.panelAlt}`}>
+                        <div className={`w-10 h-10 rounded-xl border flex items-center justify-center transition-transform duration-200 group-hover:scale-105 ${p.panelAlt}`}>
                           {getFileIcon(item, isSecretScopeActive, p.isMono)}
                         </div>
                         <div className="relative">
@@ -1979,27 +2259,31 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
                               <button type="button" onClick={() => { setPreviewItem(item); setOpenMenuId(null); }} className={`w-full px-3 py-2 text-xs flex items-center gap-2 cursor-pointer ${p.hoverBg}`}>
                                 <Eye size={13} /> Preview
                               </button>
-                              <button type="button" onClick={() => { void handleDownloadItem(item); setOpenMenuId(null); }} className={`w-full px-3 py-2 text-xs flex items-center gap-2 cursor-pointer ${p.hoverBg}`}>
-                                <Download size={13} /> Download
-                              </button>
-                              {!inTrash && item.fileType === 'text' && (
+                              {canDownload && (
+                                <button type="button" onClick={() => { void handleDownloadItem(item); setOpenMenuId(null); }} className={`w-full px-3 py-2 text-xs flex items-center gap-2 cursor-pointer ${p.hoverBg}`}>
+                                  <Download size={13} /> Download
+                                </button>
+                              )}
+                              {isAdmin && !inTrash && item.fileType === 'text' && (
                                 <button type="button" onClick={() => { setEditorItem(item); setOpenMenuId(null); }} className={`w-full px-3 py-2 text-xs flex items-center gap-2 cursor-pointer ${p.hoverBg}`}>
                                   <Pencil size={13} /> Edit Note
                                 </button>
                               )}
-                              {!inTrash && (
+                              {isAdmin && !inTrash && (
                                 <button type="button" onClick={() => { setRenameItem(item); setOpenMenuId(null); }} className={`w-full px-3 py-2 text-xs flex items-center gap-2 cursor-pointer ${p.hoverBg}`}>
                                   <FolderOpen size={13} /> Rename / Move
                                 </button>
                               )}
-                              {inTrash && (
+                              {isAdmin && inTrash && (
                                 <button type="button" onClick={() => { void handleRestoreItem(item); setOpenMenuId(null); }} className={`w-full px-3 py-2 text-xs flex items-center gap-2 cursor-pointer text-emerald-500 ${p.hoverBg}`}>
                                   <RotateCcw size={13} /> Restore
                                 </button>
                               )}
-                              <button type="button" onClick={() => { handleTrashOrDelete(item); setOpenMenuId(null); }} className={`w-full px-3 py-2 text-xs flex items-center gap-2 cursor-pointer ${p.isMono ? '' : 'text-rose-500'} ${p.hoverBg}`}>
-                                <Trash2 size={13} /> {inTrash ? 'Delete Forever' : 'Move to Trash'}
-                              </button>
+                              {isAdmin && (
+                                <button type="button" onClick={() => { handleTrashOrDelete(item); setOpenMenuId(null); }} className={`w-full px-3 py-2 text-xs flex items-center gap-2 cursor-pointer ${p.isMono ? '' : 'text-rose-500'} ${p.hoverBg}`}>
+                                  <Trash2 size={13} /> {inTrash ? 'Delete Forever' : 'Move to Trash'}
+                                </button>
+                              )}
                             </div>
                           )}
                         </div>
@@ -2021,7 +2305,7 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
                   ))}
                 </div>
               ) : (
-                <div className={`rounded-2xl border overflow-hidden ${p.panel}`}>
+                <div className={`rounded-2xl border overflow-hidden vault-fade-up ${p.panel}`}>
                   <div className="overflow-x-auto">
                     <table className="w-full text-left text-xs">
                       <thead className={`border-b ${p.border} ${p.tableHeadBg}`}>
@@ -2066,27 +2350,35 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
                             <td className="py-3 px-4 text-right whitespace-nowrap" onClick={(e) => e.stopPropagation()}>
                               <div className="inline-flex items-center gap-1">
                                 {inTrash ? (
-                                  <button type="button" onClick={() => void handleRestoreItem(item)} title="Restore" className={`w-8 h-8 rounded-lg flex items-center justify-center cursor-pointer text-emerald-500 ${p.hoverBg}`}>
-                                    <RotateCcw size={14} />
-                                  </button>
+                                  isAdmin && (
+                                    <button type="button" onClick={() => void handleRestoreItem(item)} title="Restore" className={`w-8 h-8 rounded-lg flex items-center justify-center cursor-pointer text-emerald-500 ${p.hoverBg}`}>
+                                      <RotateCcw size={14} />
+                                    </button>
+                                  )
                                 ) : (
                                   <>
-                                    <button type="button" onClick={() => void handleDownloadItem(item)} title="Download" className={`w-8 h-8 rounded-lg flex items-center justify-center cursor-pointer ${p.muted} ${p.hoverBg}`}>
-                                      <Download size={14} />
-                                    </button>
-                                    {item.fileType === 'text' && (
+                                    {canDownload && (
+                                      <button type="button" onClick={() => void handleDownloadItem(item)} title="Download" className={`w-8 h-8 rounded-lg flex items-center justify-center cursor-pointer ${p.muted} ${p.hoverBg}`}>
+                                        <Download size={14} />
+                                      </button>
+                                    )}
+                                    {isAdmin && item.fileType === 'text' && (
                                       <button type="button" onClick={() => setEditorItem(item)} title="Edit" className={`w-8 h-8 rounded-lg flex items-center justify-center cursor-pointer ${p.muted} ${p.hoverBg}`}>
                                         <Pencil size={14} />
                                       </button>
                                     )}
-                                    <button type="button" onClick={() => setRenameItem(item)} title="Rename / Move" className={`w-8 h-8 rounded-lg hidden sm:flex items-center justify-center cursor-pointer ${p.muted} ${p.hoverBg}`}>
-                                      <FolderOpen size={14} />
-                                    </button>
+                                    {isAdmin && (
+                                      <button type="button" onClick={() => setRenameItem(item)} title="Rename / Move" className={`w-8 h-8 rounded-lg hidden sm:flex items-center justify-center cursor-pointer ${p.muted} ${p.hoverBg}`}>
+                                        <FolderOpen size={14} />
+                                      </button>
+                                    )}
                                   </>
                                 )}
-                                <button type="button" onClick={() => handleTrashOrDelete(item)} title={inTrash ? 'Delete Forever' : 'Move to Trash'} className={`w-8 h-8 rounded-lg flex items-center justify-center cursor-pointer ${p.muted} hover:text-rose-500 ${p.hoverBg}`}>
-                                  <Trash2 size={14} />
-                                </button>
+                                {isAdmin && (
+                                  <button type="button" onClick={() => handleTrashOrDelete(item)} title={inTrash ? 'Delete Forever' : 'Move to Trash'} className={`w-8 h-8 rounded-lg flex items-center justify-center cursor-pointer ${p.muted} hover:text-rose-500 ${p.hoverBg}`}>
+                                    <Trash2 size={14} />
+                                  </button>
+                                )}
                               </div>
                             </td>
                           </tr>
@@ -2122,13 +2414,88 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
           apiBase={currentApiBase}
           vaultToken={vaultToken}
           privateToken={isSecretScopeActive ? privateToken : undefined}
+          allowDownload={canDownload}
           onClose={() => setPreviewItem(null)}
           onDownload={(it) => void handleDownloadItem(it)}
-          onEdit={(it) => { setPreviewItem(null); setEditorItem(it); }}
-          onRenameMove={(it) => { setPreviewItem(null); setRenameItem(it); }}
-          onTrashOrDelete={(it) => handleTrashOrDelete(it)}
-          onRestore={(it) => void handleRestoreItem(it)}
+          onEdit={isAdmin ? (it) => { setPreviewItem(null); setEditorItem(it); } : undefined}
+          onRenameMove={isAdmin ? (it) => { setPreviewItem(null); setRenameItem(it); } : undefined}
+          onTrashOrDelete={isAdmin ? (it) => handleTrashOrDelete(it) : undefined}
+          onRestore={isAdmin ? (it) => void handleRestoreItem(it) : undefined}
         />
+      )}
+
+      {elevateModalOpen && (
+        <div
+          className={`fixed inset-0 z-[130] flex items-center justify-center p-4 ${p.overlayBg}`}
+          onMouseDown={(e) => {
+            if (e.target === e.currentTarget) setElevateModalOpen(false);
+          }}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            className={`vault-modal-enter w-full max-w-md rounded-2xl border p-6 space-y-4 ${p.modalBg} ${p.monoFont}`}
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <h3 className={`text-base font-semibold ${p.heading}`}>Administrator Access</h3>
+                <p className={`text-xs mt-1 ${p.muted}`}>
+                  Enter the Main Vault Administrator password to unlock uploads, editing, deletion, Secret Vault, and Admin settings.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setElevateModalOpen(false)}
+                aria-label="Close modal"
+                className={`w-9 h-9 rounded-lg flex items-center justify-center cursor-pointer ${p.muted} ${p.hoverBg}`}
+              >
+                <X size={16} />
+              </button>
+            </div>
+            {elevateError && (
+              <div role="alert" className={`px-3.5 py-2.5 rounded-xl border text-xs flex items-center gap-2 ${p.dangerBox}`}>
+                <AlertCircle size={14} className="shrink-0" />
+                <span>{elevateError}</span>
+              </div>
+            )}
+            <form onSubmit={handleElevateToAdmin} className="space-y-3">
+              <div className="relative">
+                <input
+                  type={showElevatePw ? 'text' : 'password'}
+                  value={elevatePw}
+                  onChange={(e) => { setElevatePw(e.target.value); setElevateError(null); }}
+                  placeholder="Enter Administrator password"
+                  autoComplete="off"
+                  disabled={elevating}
+                  className={`w-full h-11 rounded-xl border pl-3.5 pr-11 text-sm outline-none ${p.input}`}
+                />
+                <PasswordToggleButton
+                  visible={showElevatePw}
+                  onToggle={() => setShowElevatePw((v) => !v)}
+                  accent={p.isMono ? 'mono' : p.isLight ? 'brand' : 'electric'}
+                  isLight={p.isLight}
+                />
+              </div>
+              <div className="flex items-center justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setElevateModalOpen(false)}
+                  className={`h-10 px-4 rounded-xl text-xs font-medium cursor-pointer ${p.secondaryBtn}`}
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={elevating || !elevatePw.trim()}
+                  className={`h-10 px-4 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50 ${p.primaryBtn}`}
+                >
+                  {elevating ? <Loader2 size={14} className="animate-spin" /> : <ShieldCheck size={14} />}
+                  <span>{elevating ? 'Verifying...' : 'Elevate to Admin'}</span>
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
       )}
 
       {editorItem !== undefined && (
@@ -2228,7 +2595,7 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
           <div
             key={t.id}
             role="status"
-            className={`pointer-events-auto px-4 py-3 rounded-xl border backdrop-blur-xl flex items-center gap-2.5 text-xs font-medium ${
+            className={`pointer-events-auto vault-fade-up px-4 py-3 rounded-xl border backdrop-blur-md flex items-center gap-2.5 text-xs font-medium ${
               t.type === 'success' ? p.toastSuccess : t.type === 'error' ? p.toastError : p.toastInfo
             }`}
           >

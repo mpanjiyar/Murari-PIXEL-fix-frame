@@ -1,5 +1,225 @@
 [
   {
+    "id": "evt_1798295027332_3e2b66",
+    "timestamp": "2026-12-26T14:23:47.332Z",
+    "event": "admin_elevated",
+    "scope": "main",
+    "status": "success",
+    "message": "Session elevated to Administrator.",
+    "ipMasked": "Localhost",
+    "device": "Desktop · Browser"
+  },
+  {
+    "id": "evt_1798295027317_bdb1b1",
+    "timestamp": "2026-12-26T14:23:47.317Z",
+    "event": "admin_action_denied",
+    "scope": "main",
+    "status": "warning",
+    "message": "Blocked read-only viewer attempt on POST /api/vault/private-folder/auth.",
+    "ipMasked": "Localhost",
+    "device": "Desktop · Browser"
+  },
+  {
+    "id": "evt_1798295027312_2f3fd7",
+    "timestamp": "2026-12-26T14:23:47.312Z",
+    "event": "admin_action_denied",
+    "scope": "main",
+    "status": "warning",
+    "message": "Blocked read-only viewer attempt on POST /api/vault/admin/permissions.",
+    "ipMasked": "Localhost",
+    "device": "Desktop · Browser"
+  },
+  {
+    "id": "evt_1798295027306_209fd8",
+    "timestamp": "2026-12-26T14:23:47.306Z",
+    "event": "admin_action_denied",
+    "scope": "main",
+    "status": "warning",
+    "message": "Blocked read-only viewer attempt on POST /api/vault/admin/settings.",
+    "ipMasked": "Localhost",
+    "device": "Desktop · Browser"
+  },
+  {
+    "id": "evt_1798295027301_9a551c",
+    "timestamp": "2026-12-26T14:23:47.301Z",
+    "event": "admin_action_denied",
+    "scope": "main",
+    "status": "warning",
+    "message": "Blocked read-only viewer attempt on GET /api/vault/admin/overview.",
+    "ipMasked": "Localhost",
+    "device": "Desktop · Browser"
+  },
+  {
+    "id": "evt_1798295027297_e57c12",
+    "timestamp": "2026-12-26T14:23:47.297Z",
+    "event": "admin_action_denied",
+    "scope": "main",
+    "status": "warning",
+    "message": "Blocked read-only viewer attempt on DELETE /api/vault/items/vault_private_credential_doc.",
+    "ipMasked": "Localhost",
+    "device": "Desktop · Browser"
+  },
+  {
+    "id": "evt_1798295027294_b5a66c",
+    "timestamp": "2026-12-26T14:23:47.294Z",
+    "event": "admin_action_denied",
+    "scope": "main",
+    "status": "warning",
+    "message": "Blocked read-only viewer attempt on PATCH /api/vault/items/vault_private_credential_doc.",
+    "ipMasked": "Localhost",
+    "device": "Desktop · Browser"
+  },
+  {
+    "id": "evt_1798295027288_a41376",
+    "timestamp": "2026-12-26T14:23:47.288Z",
+    "event": "admin_action_denied",
+    "scope": "main",
+    "status": "warning",
+    "message": "Blocked read-only viewer attempt on POST /api/vault/document.",
+    "ipMasked": "Localhost",
+    "device": "Desktop · Browser"
+  },
+  {
+    "id": "evt_1798295027283_a8836c",
+    "timestamp": "2026-12-26T14:23:47.283Z",
+    "event": "admin_action_denied",
+    "scope": "main",
+    "status": "warning",
+    "message": "Blocked read-only viewer attempt on POST /api/vault/folders.",
+    "ipMasked": "Localhost",
+    "device": "Desktop · Browser"
+  },
+  {
+    "id": "evt_1798295027268_ce57ba",
+    "timestamp": "2026-12-26T14:23:47.268Z",
+    "event": "auth_success",
+    "scope": "main",
+    "status": "success",
+    "message": "Main Vault unlocked (Read-only Viewer).",
+    "ipMasked": "Localhost",
+    "device": "Desktop · Browser"
+  },
+  {
+    "id": "evt_1798295027074_501d4d",
+    "timestamp": "2026-12-26T14:23:47.074Z",
+    "event": "permissions_updated",
+    "scope": "system",
+    "status": "success",
+    "message": "Updated access policy (viewer access: enabled, viewer downloads: blocked).",
+    "ipMasked": "Localhost",
+    "device": "Desktop · Browser"
+  },
+  {
+    "id": "evt_1798295026707_4d469b",
+    "timestamp": "2026-12-26T14:23:46.707Z",
+    "event": "auth_success",
+    "scope": "main",
+    "status": "success",
+    "message": "Main Vault unlocked (Administrator).",
+    "ipMasked": "Localhost",
+    "device": "Desktop · Browser"
+  },
+  {
+    "id": "evt_1798294997737_465dc7",
+    "timestamp": "2026-12-26T14:23:17.737Z",
+    "event": "auth_failed",
+    "scope": "main",
+    "status": "failure",
+    "message": "Failed Main Vault sign-in attempt.",
+    "ipMasked": "Localhost",
+    "device": "Desktop · Browser"
+  },
+  {
+    "id": "evt_1798287987872_35b8e8",
+    "timestamp": "2026-12-26T12:26:27.872Z",
+    "event": "session_locked",
+    "scope": "main",
+    "status": "success",
+    "message": "Main Vault locked by user.",
+    "ipMasked": "Localhost",
+    "device": "Desktop · Browser"
+  },
+  {
+    "id": "evt_1798287987865_a1cb95",
+    "timestamp": "2026-12-26T12:26:27.865Z",
+    "event": "session_locked",
+    "scope": "secret",
+    "status": "success",
+    "message": "Secret Vault locked.",
+    "ipMasked": "Localhost",
+    "device": "Desktop · Browser"
+  },
+  {
+    "id": "evt_1798287987849_024386",
+    "timestamp": "2026-12-26T12:26:27.849Z",
+    "event": "auth_failed",
+    "scope": "secret",
+    "status": "failure",
+    "message": "Failed Secret Vault unlock attempt.",
+    "ipMasked": "Localhost",
+    "device": "Desktop · Browser"
+  },
+  {
+    "id": "evt_1798287987763_6e95a8",
+    "timestamp": "2026-12-26T12:26:27.763Z",
+    "event": "auth_success",
+    "scope": "secret",
+    "status": "success",
+    "message": "Secret Vault unlocked.",
+    "ipMasked": "Localhost",
+    "device": "Desktop · Browser"
+  },
+  {
+    "id": "evt_1798287987668_a486ba",
+    "timestamp": "2026-12-26T12:26:27.669Z",
+    "event": "auth_success",
+    "scope": "main",
+    "status": "success",
+    "message": "Main Vault opened.",
+    "ipMasked": "Localhost",
+    "device": "Desktop · Browser"
+  },
+  {
+    "id": "evt_1798287770099_650e1b",
+    "timestamp": "2026-12-26T12:22:50.099Z",
+    "event": "session_locked",
+    "scope": "main",
+    "status": "success",
+    "message": "Main Vault locked by user.",
+    "ipMasked": "Localhost",
+    "device": "Desktop · Browser"
+  },
+  {
+    "id": "evt_1798287770090_89e04c",
+    "timestamp": "2026-12-26T12:22:50.090Z",
+    "event": "auth_success",
+    "scope": "secret",
+    "status": "success",
+    "message": "Secret Vault unlocked.",
+    "ipMasked": "Localhost",
+    "device": "Desktop · Browser"
+  },
+  {
+    "id": "evt_1798287770015_3576dd",
+    "timestamp": "2026-12-26T12:22:50.015Z",
+    "event": "auth_success",
+    "scope": "secret",
+    "status": "success",
+    "message": "Secret Vault unlocked.",
+    "ipMasked": "Localhost",
+    "device": "Desktop · Browser"
+  },
+  {
+    "id": "evt_1798287769922_4bec88",
+    "timestamp": "2026-12-26T12:22:49.922Z",
+    "event": "auth_success",
+    "scope": "main",
+    "status": "success",
+    "message": "Main Vault opened.",
+    "ipMasked": "Localhost",
+    "device": "Desktop · Browser"
+  },
+  {
     "id": "evt_1798128651382_b4d33d",
     "timestamp": "2026-12-24T16:10:51.382Z",
     "event": "session_locked",
