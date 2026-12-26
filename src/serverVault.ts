@@ -1224,8 +1224,6 @@ function getSessionSigningKey(): Buffer {
   if (typeof envSecret === "string" && envSecret.trim().length >= 16) {
     return crypto.createHash("sha256").update(`tv-vault-sign-v4:${envSecret.trim()}`).digest();
   }
-  const vaultAuth = loadStoredVaultAuth();
-  const secretAuth = loadStoredSecretAuth();
   const masterKeyHex = (() => {
     try {
       return loadOrCreateMasterKey(VAULT_DIR).toString("hex");
@@ -1233,14 +1231,15 @@ function getSessionSigningKey(): Buffer {
       return "";
     }
   })();
-  const material = [
-    masterKeyHex ? `mk:${masterKeyHex}` : "",
-    vaultAuth ? `${vaultAuth.salt}:${vaultAuth.hash}` : "",
-    secretAuth ? `${secretAuth.salt}:${secretAuth.hash}` : "",
-    process.env.VAULT_PASSWORD || "",
-    process.env.SECRET_VAULT_PASSWORD || "",
-    process.env.PRIVATE_FOLDER_PASSWORD || ""
-  ].filter(Boolean).join("|");
+  // Keep signing key stable across Secret Vault setup/rotation; per-token invalidation
+  // is enforced by the signed `pv` (Main) and `ppv` (Secret) password-version claims.
+  const material = masterKeyHex
+    ? `mk:${masterKeyHex}`
+    : [
+        process.env.VAULT_PASSWORD || "",
+        process.env.SECRET_VAULT_PASSWORD || "",
+        process.env.PRIVATE_FOLDER_PASSWORD || ""
+      ].filter(Boolean).join("|");
   return crypto.createHash("sha256").update(`tv-vault-sign-v4:${material || EPHEMERAL_FALLBACK_SECRET}`).digest();
 }
 
@@ -3822,7 +3821,7 @@ export function registerVaultRoutes(app: express.Application) {
       let nextViewerEnabled = current.viewerPasswordEnabled;
       let revokeViewers = false;
 
-      if (body.disableViewerAccess === true) {
+      if (body.disableViewerAccess === true || body.disableViewerPassword === true) {
         nextViewerAuth = null;
         nextViewerEnabled = false;
         revokeViewers = true;

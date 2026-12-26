@@ -378,7 +378,9 @@ export const VaultAuthGate: React.FC<VaultAuthGateProps> = ({
             ? 'vault-card-verified border-white/60 shadow-[0_24px_60px_-16px_rgba(255,255,255,0.28)]'
             : isSecret
               ? 'vault-card-verified border-violet-400/70 shadow-[0_24px_64px_-16px_rgba(139,92,246,0.45)]'
-              : 'vault-card-verified border-blue-400/75 shadow-[0_24px_64px_-16px_rgba(59,130,246,0.48)]'
+              : p.isLight
+                ? 'vault-card-verified border-brand/70 shadow-[0_24px_64px_-16px_color-mix(in_srgb,var(--brand-accent)_40%,transparent)]'
+                : 'vault-card-verified border-blue-400/75 shadow-[0_24px_64px_-16px_rgba(59,130,246,0.48)]'
           : ''
       } ${p.panel} ${p.monoFont}`}
     >
@@ -664,7 +666,7 @@ export const VaultAuthGate: React.FC<VaultAuthGateProps> = ({
                   setNeedsReload(false);
                 }}
                 placeholder={isSecret ? 'Enter Secret Vault password' : 'Enter Main Vault password'}
-                autoComplete={isSecret ? 'new-password' : 'off'}
+                autoComplete={isSecret ? 'off' : 'current-password'}
                 data-lpignore="true"
                 data-1p-ignore="true"
                 autoCapitalize="none"

@@ -129,6 +129,10 @@ export const AdminVaultManager: React.FC<AdminVaultManagerProps> = ({ adminKey, 
   }, [fetchAuthStatus]);
 
   const clearSession = useCallback((reason?: string) => {
+    if (unlockRevealTimerRef.current !== null) {
+      window.clearTimeout(unlockRevealTimerRef.current);
+      unlockRevealTimerRef.current = null;
+    }
     setVaultToken(null);
     tokenRef.current = null;
     setExpiresAt(null);
@@ -137,6 +141,14 @@ export const AdminVaultManager: React.FC<AdminVaultManagerProps> = ({ adminKey, 
     setFolders([]);
     if (reason) setAuthError(reason);
   }, []);
+
+  const handleSettingsUpdated = useCallback((s: Partial<VaultSettings>) => {
+    setVaultSettings((prev) => ({ ...prev, ...s }));
+  }, []);
+
+  const handleSessionExpired = useCallback(() => {
+    clearSession('Session expired. Please sign in again.');
+  }, [clearSession]);
 
   const applyAuthSuccess = useCallback((data: any, delayMs = 0) => {
     const commit = () => {
@@ -438,7 +450,7 @@ export const AdminVaultManager: React.FC<AdminVaultManagerProps> = ({ adminKey, 
 
   if (!vaultToken) {
     return (
-      <div className="rounded-2xl overflow-hidden border border-blue-400/[0.14]">
+      <div className={`rounded-2xl overflow-hidden border ${p.border}`}>
         <VaultAuthGate
           mode="vault"
           embedded
@@ -493,7 +505,7 @@ export const AdminVaultManager: React.FC<AdminVaultManagerProps> = ({ adminKey, 
             <PasswordToggleButton
               visible={showElevatePw}
               onToggle={() => setShowElevatePw((v) => !v)}
-              accent={p.isMono ? 'mono' : 'electric'}
+              accent={p.isMono ? 'mono' : p.isLight ? 'brand' : 'electric'}
               isLight={p.isLight}
             />
           </div>
@@ -529,7 +541,7 @@ export const AdminVaultManager: React.FC<AdminVaultManagerProps> = ({ adminKey, 
           <div className="min-w-0">
             <div className="flex items-center gap-2">
               <h2 className={`text-base font-semibold truncate ${p.heading}`}>TechVanta Vault Admin</h2>
-              <span className={`text-[10px] font-semibold uppercase tracking-wide shrink-0 ${p.accentText}`}>Admin</span>
+              <span className={`text-xs font-medium shrink-0 ${p.accentText}`}>· Admin</span>
             </div>
             <p className={`text-xs ${p.muted}`}>Storage overview, permissions, sync status, and Main Vault management.</p>
           </div>
@@ -600,8 +612,8 @@ export const AdminVaultManager: React.FC<AdminVaultManagerProps> = ({ adminKey, 
         <VaultDashboardPanel
           vaultToken={vaultToken}
           currentTheme={currentTheme}
-          onSettingsUpdated={(s) => setVaultSettings((prev) => ({ ...prev, ...s }))}
-          onSessionExpired={() => clearSession('Session expired. Please sign in again.')}
+          onSettingsUpdated={handleSettingsUpdated}
+          onSessionExpired={handleSessionExpired}
           onNotify={notify}
         />
       ) : (

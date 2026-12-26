@@ -444,16 +444,32 @@ html, body {
   contain: layout style;
 }
 
+@property --vault-angle {
+  syntax: '<angle>';
+  inherits: false;
+  initial-value: 130deg;
+}
+
+@keyframes vaultNeonSpin {
+  from {
+    --vault-angle: 130deg;
+  }
+  to {
+    --vault-angle: 490deg;
+  }
+}
+
 .vault-spring-trigger {
-  --vault-glow-rgb: 233, 0, 5;
+  --vault-glow-rgb: 59, 130, 246;
+  --vault-glow-secondary-rgb: 34, 211, 238;
   position: relative;
   transform: translate3d(0, 0, 0) scale(1);
   transition:
-    transform 0.38s cubic-bezier(0.34, 1.56, 0.64, 1),
-    border-color 0.22s ease,
-    background-color 0.22s ease,
-    color 0.22s ease,
-    box-shadow 0.28s ease;
+    transform 0.44s cubic-bezier(0.22, 1.48, 0.36, 1),
+    border-color 0.24s ease,
+    background-color 0.24s ease,
+    color 0.24s ease,
+    box-shadow 0.32s cubic-bezier(0.16, 1, 0.3, 1);
   will-change: transform;
 }
 
@@ -464,19 +480,23 @@ html, body {
   border-radius: inherit;
   padding: 1.5px;
   background: conic-gradient(
-    from 130deg,
-    rgba(var(--vault-glow-rgb), 0.15),
-    rgba(var(--vault-glow-rgb), 0.95),
-    rgba(255, 255, 255, 0.85),
-    rgba(var(--vault-glow-rgb), 0.95),
-    rgba(var(--vault-glow-rgb), 0.15)
+    from var(--vault-angle),
+    rgba(var(--vault-glow-rgb), 0.14),
+    rgba(var(--vault-glow-rgb), 0.95) 20%,
+    rgba(var(--vault-glow-secondary-rgb), 0.92) 34%,
+    rgba(255, 255, 255, 0.9) 46%,
+    rgba(var(--vault-glow-rgb), 0.92) 60%,
+    rgba(var(--vault-glow-rgb), 0.14) 84%,
+    rgba(var(--vault-glow-secondary-rgb), 0.55) 100%
   );
   -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
   -webkit-mask-composite: xor;
   mask-composite: exclude;
   opacity: 0;
-  transform: scale(0.985);
-  transition: opacity 0.26s ease, transform 0.38s cubic-bezier(0.34, 1.56, 0.64, 1);
+  transform: scale(0.975);
+  transition:
+    opacity 0.28s cubic-bezier(0.16, 1, 0.3, 1),
+    transform 0.44s cubic-bezier(0.22, 1.48, 0.36, 1);
   pointer-events: none;
   z-index: 2;
 }
@@ -484,20 +504,24 @@ html, body {
 .vault-spring-trigger::after {
   content: '';
   position: absolute;
-  inset: -4px;
+  inset: -5px;
   border-radius: inherit;
   box-shadow:
-    0 0 14px -1px rgba(var(--vault-glow-rgb), 0.52),
-    0 0 28px -4px rgba(var(--vault-glow-rgb), 0.32);
+    0 0 16px -1px rgba(var(--vault-glow-rgb), 0.58),
+    0 0 32px -4px rgba(var(--vault-glow-secondary-rgb), 0.34),
+    0 10px 24px -10px rgba(var(--vault-glow-rgb), 0.48);
   opacity: 0;
-  transition: opacity 0.28s ease;
+  transform: scale(0.95);
+  transition:
+    opacity 0.32s cubic-bezier(0.16, 1, 0.3, 1),
+    transform 0.44s cubic-bezier(0.22, 1.48, 0.36, 1);
   pointer-events: none;
   z-index: 0;
 }
 
 .vault-spring-trigger:hover,
 .vault-spring-trigger:focus-visible {
-  transform: translate3d(0, -1px, 0) scale(1.03);
+  transform: translate3d(0, -1.5px, 0) scale(1.032);
 }
 
 .vault-spring-trigger:hover::before,
@@ -505,63 +529,71 @@ html, body {
 .vault-spring-trigger[data-active='true']::before {
   opacity: 1;
   transform: scale(1);
+  animation: vaultNeonSpin 3.6s linear infinite;
 }
 
 .vault-spring-trigger:hover::after,
 .vault-spring-trigger:focus-visible::after,
 .vault-spring-trigger[data-active='true']::after {
   opacity: 1;
+  transform: scale(1);
 }
 
 .vault-spring-trigger:active {
-  transform: translate3d(0, 0, 0) scale(0.96);
+  transform: translate3d(0, 0.5px, 0) scale(0.955);
   transition-duration: 0.12s;
+  transition-timing-function: cubic-bezier(0.32, 0.72, 0, 1);
 }
 
 .vault-spring-trigger--icon:hover,
 .vault-spring-trigger--icon:focus-visible {
-  transform: translate3d(0, -1.5px, 0) scale(1.075);
+  transform: translate3d(0, -2px, 0) scale(1.08);
 }
 
 .vault-spring-trigger--icon:active {
-  transform: translate3d(0, 0, 0) scale(0.93);
+  transform: translate3d(0, 0.5px, 0) scale(0.925);
 }
 
 .vault-spring-trigger--secret {
   --vault-glow-rgb: 139, 92, 246;
+  --vault-glow-secondary-rgb: 192, 132, 252;
 }
 
 .vault-spring-trigger--secret-light {
   --vault-glow-rgb: 124, 58, 237;
+  --vault-glow-secondary-rgb: 99, 102, 241;
 }
 
 .vault-spring-trigger--mono {
   --vault-glow-rgb: 255, 255, 255;
+  --vault-glow-secondary-rgb: 161, 161, 170;
 }
 
 .vault-spring-trigger--brand {
   --vault-glow-rgb: 233, 0, 5;
+  --vault-glow-secondary-rgb: 251, 113, 133;
 }
 
 .vault-spring-trigger--electric {
   --vault-glow-rgb: 59, 130, 246;
+  --vault-glow-secondary-rgb: 34, 211, 238;
 }
 
 @supports (color: color-mix(in srgb, red 50%, blue)) {
   .vault-spring-trigger--brand::before {
     background: conic-gradient(
-      from 130deg,
-      color-mix(in srgb, var(--brand-accent) 20%, transparent),
-      var(--brand-accent),
-      rgba(255, 255, 255, 0.9),
-      var(--brand-accent),
-      color-mix(in srgb, var(--brand-accent) 20%, transparent)
+      from var(--vault-angle),
+      color-mix(in srgb, var(--brand-accent) 18%, transparent),
+      var(--brand-accent) 22%,
+      rgba(255, 255, 255, 0.92) 44%,
+      var(--brand-accent) 66%,
+      color-mix(in srgb, var(--brand-accent) 18%, transparent) 100%
     );
   }
   .vault-spring-trigger--brand::after {
     box-shadow:
-      0 0 14px -1px color-mix(in srgb, var(--brand-accent) 55%, transparent),
-      0 0 28px -4px color-mix(in srgb, var(--brand-accent) 34%, transparent);
+      0 0 16px -1px color-mix(in srgb, var(--brand-accent) 58%, transparent),
+      0 0 30px -4px color-mix(in srgb, var(--brand-accent) 34%, transparent);
   }
 }
 

@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import {
   HardDrive,
   ShieldCheck,
@@ -50,6 +50,17 @@ export const VaultDashboardPanel: React.FC<VaultDashboardPanelProps> = ({
   const p = getVaultPalette(currentTheme, false);
   const ps = getVaultPalette(currentTheme, true);
 
+  const tokenRef = useRef(vaultToken);
+  const onSessionExpiredRef = useRef(onSessionExpired);
+  const onSettingsUpdatedRef = useRef(onSettingsUpdated);
+  const onNotifyRef = useRef(onNotify);
+  const loadedOnceRef = useRef(false);
+
+  useEffect(() => { tokenRef.current = vaultToken; }, [vaultToken]);
+  useEffect(() => { onSessionExpiredRef.current = onSessionExpired; }, [onSessionExpired]);
+  useEffect(() => { onSettingsUpdatedRef.current = onSettingsUpdated; }, [onSettingsUpdated]);
+  useEffect(() => { onNotifyRef.current = onNotify; }, [onNotify]);
+
   const [overview, setOverview] = useState<VaultAdminOverview | null>(null);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -71,39 +82,47 @@ export const VaultDashboardPanel: React.FC<VaultDashboardPanelProps> = ({
   const [showViewerPw, setShowViewerPw] = useState(false);
   const [savingPermissions, setSavingPermissions] = useState(false);
 
-  const loadOverview = useCallback(
-    async (silent = false) => {
-      if (silent) setRefreshing(true);
-      else setLoading(true);
-      setError(null);
-      const res = await vaultRequest<{ success: boolean; overview: VaultAdminOverview }>(
-        '/api/vault/admin/overview',
-        { token: vaultToken, retry: true }
-      );
-      if (res.status === 401) {
-        onSessionExpired?.();
-        return;
-      }
-      if (!res.ok || !res.data?.overview) {
-        setError(res.errorMessage || 'Could not load dashboard metrics.');
-      } else {
-        const data = res.data.overview;
-        setOverview(data);
-        setMainTimeoutMinutes(data.settings.mainTimeoutMinutes);
-        setSecretTimeoutMinutes(data.settings.secretTimeoutMinutes);
-        setMaxUploadMb(data.settings.maxUploadMb);
-        setDefaultDuplicateMode(data.settings.defaultDuplicateMode);
-        setRecoveryEmail(data.settings.recoveryEmail || '');
-        if (data.permissions) {
-          setAllowViewerDownloads(Boolean(data.permissions.allowViewerDownloads));
-          setViewerPasswordEnabled(Boolean(data.permissions.viewerPasswordEnabled));
-        }
-      }
+  const loadOverview = useCallback(async (silent = false) => {
+    const activeToken = tokenRef.current;
+    if (!activeToken) {
+      setLoading(false);
+      setError('Sign in as Administrator to view the Security Dashboard.');
+      return;
+    }
+    if (silent || loadedOnceRef.current) setRefreshing(true);
+    else setLoading(true);
+    setError(null);
+    const res = await vaultRequest<{ success: boolean; overview: VaultAdminOverview }>(
+      '/api/vault/admin/overview',
+      { token: activeToken, retry: true }
+    );
+    if (res.status === 401) {
       setLoading(false);
       setRefreshing(false);
-    },
-    [onSessionExpired, vaultToken]
-  );
+      onSessionExpiredRef.current?.();
+      return;
+    }
+    if (res.status === 403) {
+      setError('Administrator privileges are required to view the Security Dashboard.');
+    } else if (!res.ok || !res.data?.overview) {
+      setError(res.errorMessage || 'Could not load dashboard metrics.');
+    } else {
+      const data = res.data.overview;
+      loadedOnceRef.current = true;
+      setOverview(data);
+      setMainTimeoutMinutes(data.settings?.mainTimeoutMinutes ?? 5);
+      setSecretTimeoutMinutes(data.settings?.secretTimeoutMinutes ?? 5);
+      setMaxUploadMb(data.settings?.maxUploadMb ?? 50);
+      setDefaultDuplicateMode(data.settings?.defaultDuplicateMode ?? 'rename');
+      setRecoveryEmail(data.settings?.recoveryEmail || '');
+      if (data.permissions) {
+        setAllowViewerDownloads(Boolean(data.permissions.allowViewerDownloads));
+        setViewerPasswordEnabled(Boolean(data.permissions.viewerPasswordEnabled));
+      }
+    }
+    setLoading(false);
+    setRefreshing(false);
+  }, []);
 
   useEffect(() => {
     void loadOverview(false);
@@ -113,21 +132,21 @@ export const VaultDashboardPanel: React.FC<VaultDashboardPanelProps> = ({
     setRevokingJti(jti);
     const res = await vaultRequest(`/api/vault/admin/sessions/${encodeURIComponent(jti)}/revoke`, {
       method: 'POST',
-      token: vaultToken,
+      token: tokenRef.current,
       retry: false
     });
     setRevokingJti(null);
     if (res.status === 401) {
-      onSessionExpired?.();
+      onSessionExpiredRef.current?.();
       return;
     }
     if (!res.ok) {
-      onNotify?.('error', res.errorMessage || 'Could not revoke session.');
+      onNotifyRef.current?.('error', res.errorMessage || 'Could not revoke session.');
       return;
     }
-    onNotify?.('success', scope === 'secret' ? 'Secret Vault session revoked.' : 'Session revoked.');
+    onNotifyRef.current?.('success', scope === 'secret' ? 'Secret Vault session revoked.' : 'Session revoked.');
     if (isCurrent && scope === 'main') {
-      onSessionExpired?.();
+      onSessionExpiredRef.current?.();
       return;
     }
     void loadOverview(true);
@@ -137,15 +156,18 @@ export const VaultDashboardPanel: React.FC<VaultDashboardPanelProps> = ({
     e.preventDefault();
     setSavingSettings(true);
     setSettingsSaved(false);
+    const safeMainTimeout = Number.isFinite(Number(mainTimeoutMinutes)) ? Math.max(1, Math.min(60, Math.round(Number(mainTimeoutMinutes)))) : 5;
+    const safeSecretTimeout = Number.isFinite(Number(secretTimeoutMinutes)) ? Math.max(1, Math.min(60, Math.round(Number(secretTimeoutMinutes)))) : 5;
+    const safeMaxUpload = Number.isFinite(Number(maxUploadMb)) ? Math.max(5, Math.min(50, Math.round(Number(maxUploadMb)))) : 50;
     const res = await vaultRequest<{ success: boolean; settings: VaultSettings; message?: string }>(
       '/api/vault/admin/settings',
       {
         method: 'POST',
-        token: vaultToken,
+        token: tokenRef.current,
         body: {
-          mainTimeoutMinutes: Number(mainTimeoutMinutes),
-          secretTimeoutMinutes: Number(secretTimeoutMinutes),
-          maxUploadMb: Number(maxUploadMb),
+          mainTimeoutMinutes: safeMainTimeout,
+          secretTimeoutMinutes: safeSecretTimeout,
+          maxUploadMb: safeMaxUpload,
           defaultDuplicateMode,
           ...(recoveryEmail.trim() ? { recoveryEmail: recoveryEmail.trim() } : {})
         },
@@ -154,17 +176,17 @@ export const VaultDashboardPanel: React.FC<VaultDashboardPanelProps> = ({
     );
     setSavingSettings(false);
     if (res.status === 401) {
-      onSessionExpired?.();
+      onSessionExpiredRef.current?.();
       return;
     }
     if (!res.ok || !res.data?.settings) {
-      onNotify?.('error', res.errorMessage || 'Could not save policy settings.');
+      onNotifyRef.current?.('error', res.errorMessage || 'Could not save policy settings.');
       return;
     }
     setSettingsSaved(true);
     setTimeout(() => setSettingsSaved(false), 2500);
-    onSettingsUpdated?.(res.data.settings);
-    onNotify?.('success', 'Vault policy settings saved.');
+    onSettingsUpdatedRef.current?.(res.data.settings);
+    onNotifyRef.current?.('success', 'Vault policy settings saved.');
     void loadOverview(true);
   };
 
@@ -179,27 +201,27 @@ export const VaultDashboardPanel: React.FC<VaultDashboardPanelProps> = ({
       body.allowViewerDownloads = options.toggleDownloads;
     }
     if (options.disableViewerPassword) {
-      body.disableViewerPassword = true;
+      body.disableViewerAccess = true;
     } else if (typeof options.setViewerPassword === 'string') {
       const trimmed = options.setViewerPassword.trim();
       if (trimmed.length < 8) {
         setSavingPermissions(false);
-        onNotify?.('error', 'Viewer password must be at least 8 characters long.');
+        onNotifyRef.current?.('error', 'Viewer password must be at least 8 characters long.');
         return;
       }
       body.viewerPassword = trimmed;
     }
     const res = await vaultRequest<{ success: boolean; permissions?: VaultPermissionsSummary; message?: string }>(
       '/api/vault/admin/permissions',
-      { method: 'POST', token: vaultToken, body, retry: false }
+      { method: 'POST', token: tokenRef.current, body, retry: false }
     );
     setSavingPermissions(false);
     if (res.status === 401) {
-      onSessionExpired?.();
+      onSessionExpiredRef.current?.();
       return;
     }
     if (!res.ok) {
-      onNotify?.('error', res.errorMessage || 'Could not update access permissions.');
+      onNotifyRef.current?.('error', res.errorMessage || 'Could not update access permissions.');
       return;
     }
     if (res.data?.permissions) {
@@ -210,7 +232,7 @@ export const VaultDashboardPanel: React.FC<VaultDashboardPanelProps> = ({
       setViewerPwInput('');
       setShowViewerPw(false);
     }
-    onNotify?.('success', res.data?.message || 'Access permissions updated.');
+    onNotifyRef.current?.('success', res.data?.message || 'Access permissions updated.');
     void loadOverview(true);
   };
 
@@ -396,7 +418,7 @@ export const VaultDashboardPanel: React.FC<VaultDashboardPanelProps> = ({
                     visible={showViewerPw}
                     onToggle={() => setShowViewerPw((v) => !v)}
                     ariaLabel={showViewerPw ? 'Hide viewer password' : 'Show viewer password'}
-                    accent={p.isMono ? 'mono' : 'brand'}
+                    accent={p.isMono ? 'mono' : p.isLight ? 'brand' : 'electric'}
                     isLight={p.isLight}
                   />
                 </div>
@@ -430,11 +452,11 @@ export const VaultDashboardPanel: React.FC<VaultDashboardPanelProps> = ({
         <section className={`lg:col-span-2 rounded-2xl border overflow-hidden flex flex-col ${p.panel}`}>
           <div className={`px-5 py-4 border-b flex items-center justify-between gap-2 ${p.border}`}>
             <div className="flex items-center gap-2">
-              <Radio size={15} className={p.isMono ? 'text-white' : 'text-emerald-400'} />
+              <Radio size={15} className={p.isMono ? 'text-white' : (overview.sync?.connectedClients ?? 0) > 0 ? 'text-emerald-400' : p.accentText} />
               <h3 className={`text-sm font-semibold ${p.heading}`}>Real-Time Sync</h3>
             </div>
-            <span className={`text-[11px] font-medium ${p.isMono ? 'text-white' : 'text-emerald-400'}`}>
-              Live SSE
+            <span className={`text-xs font-medium ${p.isMono ? 'text-zinc-200' : (overview.sync?.connectedClients ?? 0) > 0 ? 'text-emerald-400' : p.muted}`}>
+              {(overview.sync?.connectedClients ?? 0) > 0 ? 'Live stream' : 'Ready'}
             </span>
           </div>
           <div className="p-5 grid grid-cols-2 gap-3 flex-1">
@@ -486,13 +508,13 @@ export const VaultDashboardPanel: React.FC<VaultDashboardPanelProps> = ({
                     <div className="flex flex-wrap items-center gap-2">
                       <span className={`text-sm font-medium truncate ${p.heading}`}>{s.device}</span>
                       {(s as { role?: 'admin' | 'viewer' }).role === 'viewer' ? (
-                        <span className={`text-[10px] font-semibold uppercase tracking-wide ${p.muted}`}>Viewer</span>
+                        <span className={`text-xs font-medium ${p.muted}`}>· Viewer</span>
                       ) : (
-                        <span className={`text-[10px] font-semibold uppercase tracking-wide ${p.accentText}`}>Admin</span>
+                        <span className={`text-xs font-medium ${p.accentText}`}>· Admin</span>
                       )}
                       {s.isCurrent && (
-                        <span className={`text-[11px] font-medium ${p.isMono ? 'text-white underline' : 'text-emerald-500'}`}>
-                          This device
+                        <span className={`text-xs font-medium ${p.isMono ? 'text-white underline' : 'text-emerald-400'}`}>
+                          · This device
                         </span>
                       )}
                     </div>

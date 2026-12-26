@@ -1205,7 +1205,9 @@ export const FolderFormModal: React.FC<FolderFormModalProps> = ({
   const p = getVaultPalette(currentTheme, isSecret);
   const [name, setName] = useState(initialFolder?.name || '');
   const [parentId, setParentId] = useState<string>(initialFolder?.parentId ?? defaultParentId ?? '');
-  const [color, setColor] = useState(initialFolder?.color || (isSecret ? '#7C3AED' : '#E90005'));
+  const [color, setColor] = useState(
+    initialFolder?.color || (isSecret ? '#8B5CF6' : p.isLight ? '#E90005' : '#3B82F6')
+  );
   const [error, setError] = useState<string | null>(null);
   const [isSaving, setIsSaving] = useState(false);
 
@@ -1378,7 +1380,7 @@ export const PasswordSettingsModal: React.FC<PasswordSettingsModalProps> = ({
               visible={showPw}
               onToggle={() => setShowPw((v) => !v)}
               ariaLabel={showPw ? 'Hide passwords' : 'Show passwords'}
-              accent={p.isMono ? 'mono' : isSecret ? 'secret' : 'brand'}
+              accent={p.isMono ? 'mono' : isSecret ? 'secret' : p.isLight ? 'brand' : 'electric'}
               isLight={p.isLight}
             />
           </div>

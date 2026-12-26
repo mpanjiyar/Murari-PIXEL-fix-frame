@@ -36,21 +36,25 @@ export const VaultTriggerButton: React.FC<VaultTriggerButtonProps> = ({
 
   const surfaceClasses = isActive
     ? isMono
-      ? 'bg-white text-zinc-950 border-white shadow-[0_6px_20px_-4px_rgba(255,255,255,0.3)]'
-      : 'bg-brand text-white border-brand shadow-lg shadow-brand/30'
+      ? 'bg-white text-zinc-950 border-white shadow-[0_8px_24px_-6px_rgba(255,255,255,0.4)]'
+      : isLight
+      ? 'bg-brand text-white border-brand shadow-lg shadow-brand/30'
+      : 'bg-blue-600 text-white border-sky-400/80 shadow-[0_8px_26px_-6px_rgba(59,130,246,0.6)]'
     : isLight
     ? 'bg-white text-slate-800 border-slate-200/90 shadow-[0_2px_10px_-2px_rgba(15,23,42,0.08)] hover:border-brand/60 hover:text-slate-950 hover:shadow-lg hover:shadow-brand/20'
     : isMono
-    ? 'bg-zinc-900/95 text-zinc-200 border-zinc-700/80 shadow-[0_4px_14px_rgba(0,0,0,0.45)] hover:border-white/60 hover:text-white hover:bg-zinc-800'
-    : 'bg-[#131520] text-slate-200 border-white/12 shadow-[0_4px_16px_rgba(0,0,0,0.45)] hover:border-brand/65 hover:text-white hover:shadow-lg hover:shadow-brand/25';
+    ? 'bg-zinc-900/95 text-zinc-200 border-zinc-700/80 shadow-[0_4px_14px_rgba(0,0,0,0.45)] hover:border-white/70 hover:text-white hover:bg-zinc-800'
+    : 'bg-[#0D1424] text-slate-100 border-sky-300/20 shadow-[0_4px_18px_rgba(2,6,23,0.55)] hover:border-sky-400/70 hover:text-white hover:bg-[#111B31]';
 
   const dialAccentClass = isActive
     ? isMono
       ? 'text-zinc-950'
       : 'text-white'
     : isMono
-    ? 'text-zinc-300 group-hover:text-white'
-    : 'text-brand';
+    ? 'text-zinc-200 group-hover:text-white'
+    : isLight
+    ? 'text-brand'
+    : 'text-sky-400 group-hover:text-sky-300';
 
   const frameMutedClass = isActive
     ? isMono
@@ -58,11 +62,13 @@ export const VaultTriggerButton: React.FC<VaultTriggerButtonProps> = ({
       : 'text-white/95'
     : isLight
     ? 'text-slate-700 group-hover:text-slate-900'
-    : 'text-slate-300 group-hover:text-white';
+    : 'text-slate-200 group-hover:text-white';
 
   const triggerToneClass = isMono
     ? 'vault-spring-trigger--mono'
-    : 'vault-spring-trigger--brand';
+    : isLight
+    ? 'vault-spring-trigger--brand'
+    : 'vault-spring-trigger--electric';
 
   return (
     <button
@@ -73,9 +79,9 @@ export const VaultTriggerButton: React.FC<VaultTriggerButtonProps> = ({
       data-active={isActive ? 'true' : 'false'}
       title={ariaLabel}
       className={`group vault-spring-trigger vault-spring-trigger--icon ${triggerToneClass} inline-flex items-center justify-center shrink-0 border cursor-pointer select-none focus:outline-none focus-visible:ring-2 ${
-        isMono ? 'focus-visible:ring-white' : 'focus-visible:ring-brand'
+        isMono ? 'focus-visible:ring-white' : isLight ? 'focus-visible:ring-brand' : 'focus-visible:ring-sky-400'
       } focus-visible:ring-offset-1 ${
-        isLight ? 'focus-visible:ring-offset-white' : 'focus-visible:ring-offset-[#0a0b12]'
+        isLight ? 'focus-visible:ring-offset-white' : 'focus-visible:ring-offset-[#060A13]'
       } ${dimensions} ${surfaceClasses} ${className}`}
     >
       {/* Subtle inner ambient sheen on hover/active */}
@@ -83,10 +89,12 @@ export const VaultTriggerButton: React.FC<VaultTriggerButtonProps> = ({
         aria-hidden="true"
         className={`pointer-events-none absolute inset-0 rounded-[inherit] transition-opacity duration-250 ${
           isActive
-            ? 'opacity-100 bg-white/10'
+            ? 'opacity-100 bg-white/12'
             : isMono
-            ? 'opacity-0 group-hover:opacity-100 bg-gradient-to-br from-white/12 to-transparent'
-            : 'opacity-0 group-hover:opacity-100 bg-gradient-to-br from-brand/15 via-transparent to-transparent'
+            ? 'opacity-0 group-hover:opacity-100 bg-gradient-to-br from-white/14 to-transparent'
+            : isLight
+            ? 'opacity-0 group-hover:opacity-100 bg-gradient-to-br from-brand/14 via-transparent to-transparent'
+            : 'opacity-0 group-hover:opacity-100 bg-gradient-to-br from-sky-400/20 via-blue-500/8 to-transparent'
         }`}
       />
 

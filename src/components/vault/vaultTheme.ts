@@ -112,13 +112,13 @@ export function getVaultPalette(rawTheme?: string, isSecret = false): VaultPalet
       divider: isSecret ? 'divide-violet-100' : 'divide-slate-100',
       heading: 'text-slate-900',
       text: 'text-slate-800',
-      muted: 'text-slate-500',
-      subtle: 'text-slate-400',
+      muted: 'text-slate-600',
+      subtle: 'text-slate-500',
       hoverBg: isSecret ? 'hover:bg-violet-50' : 'hover:bg-slate-100',
       subtleSurface: isSecret ? 'bg-violet-50/70' : 'bg-slate-100/80',
       navActive: isSecret
-        ? 'bg-violet-600/12 text-violet-800 font-semibold'
-        : 'bg-brand/10 text-brand font-semibold',
+        ? 'bg-violet-600/12 text-violet-800 font-semibold border border-violet-300/60'
+        : 'bg-brand/10 text-brand font-semibold border border-brand/20',
       navIdle: 'text-slate-600 hover:text-slate-900 hover:bg-slate-100',
       primaryBtn: isSecret
         ? 'bg-violet-600 hover:bg-violet-700 text-white shadow-sm shadow-violet-600/20 focus-visible:ring-violet-500/50'
@@ -180,9 +180,9 @@ export function getVaultPalette(rawTheme?: string, isSecret = false): VaultPalet
       border: isSecret ? 'border-zinc-700' : 'border-zinc-800',
       divider: 'divide-zinc-800',
       heading: 'text-white',
-      text: 'text-zinc-200',
-      muted: 'text-zinc-400',
-      subtle: 'text-zinc-500',
+      text: 'text-zinc-100',
+      muted: 'text-zinc-300',
+      subtle: 'text-zinc-400',
       hoverBg: 'hover:bg-zinc-900',
       subtleSurface: 'bg-zinc-900/90',
       navActive: 'bg-zinc-100 text-black font-bold',
@@ -228,68 +228,72 @@ export function getVaultPalette(rawTheme?: string, isSecret = false): VaultPalet
     isMono: false,
     isSecret,
     shellBg: isSecret
-      ? 'bg-[radial-gradient(ellipse_at_top,_rgba(139,92,246,0.18),_transparent_56%),#0B0814] text-slate-100'
-      : 'bg-[radial-gradient(ellipse_at_top_right,_rgba(59,130,246,0.16),_transparent_50%),radial-gradient(ellipse_at_bottom_left,_rgba(37,99,235,0.08),_transparent_55%),#07090F] text-slate-100',
+      ? 'bg-[radial-gradient(ellipse_at_top,_rgba(139,92,246,0.20),_transparent_56%),#080510] text-slate-100'
+      : 'bg-[radial-gradient(ellipse_at_top_right,_rgba(59,130,246,0.18),_transparent_52%),radial-gradient(ellipse_at_bottom_left,_rgba(14,165,233,0.10),_transparent_56%),#060A13] text-slate-100',
     authBackdrop: isSecret
-      ? 'bg-[radial-gradient(ellipse_at_top,_rgba(139,92,246,0.20),_transparent_58%),#090712]'
-      : 'bg-[radial-gradient(ellipse_at_top,_rgba(59,130,246,0.20),_transparent_56%),radial-gradient(ellipse_at_bottom,_rgba(30,64,175,0.12),_transparent_60%),#06080E]',
-    sidebarBg: isSecret ? 'bg-[#100C1C] border-violet-500/22' : 'bg-[#0B0E17] border-blue-400/[0.12]',
-    headerBg: isSecret ? 'bg-[#0D0917]/95 border-violet-500/22 backdrop-blur-md' : 'bg-[#0B0E17]/92 border-blue-400/[0.12] backdrop-blur-md',
+      ? 'bg-[radial-gradient(ellipse_at_top,_rgba(139,92,246,0.24),_transparent_58%),#07040F]'
+      : 'bg-[radial-gradient(ellipse_at_top,_rgba(59,130,246,0.22),_transparent_56%),radial-gradient(ellipse_at_bottom,_rgba(14,165,233,0.12),_transparent_62%),#050811]',
+    sidebarBg: isSecret ? 'bg-[#0E091A] border-violet-400/20' : 'bg-[#090F1D] border-sky-300/[0.12]',
+    headerBg: isSecret ? 'bg-[#0B0715]/95 border-violet-400/20 backdrop-blur-md' : 'bg-[#090F1D]/94 border-sky-300/[0.12] backdrop-blur-md',
     panel: isSecret
-      ? 'bg-[#140F23] border-violet-500/22 shadow-[0_1px_0_rgba(255,255,255,0.04)_inset]'
-      : 'bg-[#101522] border-blue-400/[0.12] shadow-[0_1px_0_rgba(147,197,253,0.06)_inset,0_12px_32px_-20px_rgba(2,6,23,0.9)]',
-    panelAlt: isSecret ? 'bg-[#1B142E] border-violet-500/22' : 'bg-[#141B2D] border-blue-400/[0.12]',
+      ? 'bg-[#120D22] border-violet-400/[0.22] shadow-[0_1px_0_rgba(255,255,255,0.05)_inset,0_12px_32px_-20px_rgba(46,16,101,0.85)]'
+      : 'bg-[#0D1424] border-sky-300/[0.14] shadow-[0_1px_0_rgba(186,230,253,0.07)_inset,0_12px_32px_-20px_rgba(2,6,23,0.92)]',
+    panelAlt: isSecret ? 'bg-[#191230] border-violet-400/[0.22]' : 'bg-[#121B30] border-sky-300/[0.14]',
     modalBg: isSecret
-      ? 'bg-[#120E1E] border-violet-500/30 shadow-2xl shadow-black/75 text-slate-100'
-      : 'bg-[#0E1320] border-blue-400/[0.22] shadow-2xl shadow-black/80 text-slate-100',
-    modalFooterBg: isSecret ? 'bg-[#0C0916]/80 border-violet-500/18' : 'bg-[#090D16]/90 border-blue-400/[0.1]',
+      ? 'bg-[#110C1F] border-violet-400/32 shadow-2xl shadow-black/80 text-slate-100'
+      : 'bg-[#0C1322] border-sky-300/[0.24] shadow-2xl shadow-black/85 text-slate-100',
+    modalFooterBg: isSecret ? 'bg-[#0B0816]/85 border-violet-400/18' : 'bg-[#080D18]/92 border-sky-300/[0.1]',
     overlayBg: 'bg-black/75 backdrop-blur-[4px]',
-    dropdownBg: 'bg-[#121827] border-blue-400/[0.18] shadow-2xl shadow-black/75 text-slate-200',
-    border: isSecret ? 'border-violet-500/20' : 'border-blue-400/[0.12]',
-    divider: isSecret ? 'divide-violet-500/12' : 'divide-blue-300/[0.08]',
+    dropdownBg: 'bg-[#101829] border-sky-300/[0.2] shadow-2xl shadow-black/80 text-slate-100',
+    border: isSecret ? 'border-violet-400/20' : 'border-sky-300/[0.13]',
+    divider: isSecret ? 'divide-violet-400/14' : 'divide-sky-200/[0.09]',
     heading: 'text-white',
-    text: 'text-slate-200',
-    muted: 'text-slate-400',
-    subtle: 'text-slate-500',
-    hoverBg: isSecret ? 'hover:bg-violet-500/12' : 'hover:bg-blue-400/[0.08]',
-    subtleSurface: isSecret ? 'bg-violet-500/10' : 'bg-blue-400/[0.06]',
-    navActive: isSecret ? 'bg-violet-500/22 text-violet-100 font-semibold' : 'bg-blue-500/20 text-blue-100 font-semibold border border-blue-400/25',
-    navIdle: 'text-slate-400 hover:text-white hover:bg-blue-400/[0.06]',
+    text: 'text-slate-100',
+    muted: 'text-slate-300',
+    subtle: 'text-slate-400',
+    hoverBg: isSecret ? 'hover:bg-violet-500/14' : 'hover:bg-sky-400/[0.09]',
+    subtleSurface: isSecret ? 'bg-violet-500/12' : 'bg-sky-400/[0.07]',
+    navActive: isSecret
+      ? 'bg-violet-500/24 text-white font-semibold border border-violet-400/35'
+      : 'bg-blue-500/22 text-white font-semibold border border-blue-400/35',
+    navIdle: 'text-slate-300 hover:text-white hover:bg-sky-400/[0.07]',
     primaryBtn: isSecret
-      ? 'bg-violet-600 hover:bg-violet-500 text-white shadow-sm shadow-violet-950/50 focus-visible:ring-violet-400/60'
-      : 'bg-blue-600 hover:bg-blue-500 text-white shadow-sm shadow-blue-600/30 focus-visible:ring-blue-400/60',
-    secondaryBtn: 'bg-blue-400/[0.06] hover:bg-blue-400/[0.12] border border-blue-300/[0.14] text-slate-100 hover:text-white',
-    accentText: isSecret ? 'text-violet-300' : 'text-blue-400',
+      ? 'bg-violet-600 hover:bg-violet-500 text-white shadow-sm shadow-violet-950/60 focus-visible:ring-violet-400/70'
+      : 'bg-blue-600 hover:bg-blue-500 text-white shadow-sm shadow-blue-600/35 focus-visible:ring-blue-400/70',
+    secondaryBtn: 'bg-slate-800/70 hover:bg-slate-700/80 border border-sky-300/[0.18] text-slate-100 hover:text-white',
+    accentText: isSecret ? 'text-violet-300' : 'text-sky-400',
     accentIconBox: isSecret
-      ? 'bg-violet-500/15 border-violet-500/30 text-violet-300'
-      : 'bg-blue-500/15 border-blue-400/30 text-blue-300',
-    accentDotColor: isSecret ? '#8B5CF6' : '#3B82F6',
-    accentProgress: isSecret ? 'bg-violet-500' : 'bg-blue-500',
-    focusBorder: isSecret ? 'focus:border-violet-400/80' : 'focus:border-blue-400/80',
+      ? 'bg-violet-500/18 border-violet-400/35 text-violet-200'
+      : 'bg-blue-500/18 border-blue-400/35 text-sky-300',
+    accentDotColor: isSecret ? '#A78BFA' : '#38BDF8',
+    accentProgress: isSecret ? 'bg-violet-500' : 'bg-sky-500',
+    focusBorder: isSecret ? 'focus:border-violet-400/85' : 'focus:border-sky-400/85',
     input: isSecret
-      ? 'bg-[#0C0914] border-violet-500/20 text-white placeholder-slate-500 focus:border-violet-400/80'
-      : 'bg-[#090D16] border-blue-400/[0.16] text-white placeholder-slate-500 focus:border-blue-400/90 focus:bg-[#0B111E]',
-    selectOption: 'bg-[#101522] text-white',
-    dropzoneIdle: 'border-blue-300/[0.18] bg-[#090D16]/70 hover:border-blue-400/45',
-    dropzoneActive: isSecret ? 'border-violet-400 bg-violet-500/12' : 'border-blue-400 bg-blue-500/12',
-    secretNavIdle: 'bg-violet-500/[0.09] border-violet-400/28 text-violet-100 hover:bg-violet-500/20 hover:border-violet-400/55',
-    secretNavActive: 'bg-violet-600/28 border-violet-400/70 text-white shadow-[0_8px_26px_-10px_rgba(139,92,246,0.6)]',
+      ? 'bg-[#0A0713] border-violet-400/25 text-white placeholder-slate-400 focus:border-violet-400/90 focus:bg-[#0D0919]'
+      : 'bg-[#080D18] border-sky-300/[0.2] text-white placeholder-slate-400 focus:border-sky-400/90 focus:bg-[#0B1222]',
+    selectOption: 'bg-[#0D1424] text-white',
+    dropzoneIdle: 'border-sky-300/[0.22] bg-[#080D18]/75 hover:border-sky-400/55',
+    dropzoneActive: isSecret ? 'border-violet-400 bg-violet-500/14' : 'border-sky-400 bg-blue-500/14',
+    secretNavIdle: 'bg-violet-500/[0.12] border-violet-400/32 text-violet-100 hover:bg-violet-500/22 hover:border-violet-400/60',
+    secretNavActive: 'bg-violet-600/32 border-violet-400/75 text-white shadow-[0_8px_28px_-10px_rgba(139,92,246,0.68)]',
     secretAccentText: 'text-violet-300',
-    tableHeadBg: isSecret ? 'bg-[#0E0A19]/80 text-slate-400' : 'bg-[#090D16]/90 text-slate-400',
-    tableRowHover: isSecret ? 'hover:bg-violet-500/[0.06]' : 'hover:bg-blue-400/[0.04]',
+    tableHeadBg: isSecret ? 'bg-[#0D0919]/90 text-slate-300' : 'bg-[#080E1B]/95 text-slate-300',
+    tableRowHover: isSecret ? 'hover:bg-violet-500/[0.08]' : 'hover:bg-sky-400/[0.06]',
     dangerBtn: 'bg-rose-600 hover:bg-rose-500 text-white',
     warningBtn: 'bg-amber-600 hover:bg-amber-500 text-white',
-    dangerTextBtn: 'text-rose-300 hover:text-rose-200 hover:bg-rose-500/12 border-transparent hover:border-rose-500/25',
-    dangerBox: 'bg-rose-500/10 border-rose-500/25 text-rose-200',
-    warningBox: 'bg-amber-500/10 border-amber-500/25 text-amber-100',
-    successBox: 'bg-emerald-500/10 border-emerald-500/25 text-emerald-200',
-    infoBox: 'bg-blue-500/10 border-blue-400/20 text-blue-100',
-    cardHover: isSecret ? 'hover:border-violet-400/45' : 'hover:border-blue-400/45 hover:shadow-[0_12px_28px_-18px_rgba(59,130,246,0.45)]',
-    emptyIconBox: 'bg-blue-400/[0.06] border-blue-400/[0.14] text-blue-300/80',
-    toastInfo: 'bg-[#0F1625]/95 border-blue-400/25 text-slate-100 shadow-2xl',
-    toastSuccess: 'bg-[#0B1E1B]/95 border-emerald-500/35 text-emerald-100 shadow-2xl',
-    toastError: 'bg-[#221216]/95 border-rose-500/35 text-rose-100 shadow-2xl',
-    ringOffset: 'ring-offset-[#0E1320]',
+    dangerTextBtn: 'text-rose-200 hover:text-white hover:bg-rose-500/18 border-rose-400/20 hover:border-rose-400/40',
+    dangerBox: 'bg-rose-500/12 border-rose-400/30 text-rose-100',
+    warningBox: 'bg-amber-500/12 border-amber-400/30 text-amber-100',
+    successBox: 'bg-emerald-500/12 border-emerald-400/30 text-emerald-100',
+    infoBox: 'bg-blue-500/12 border-sky-400/28 text-sky-100',
+    cardHover: isSecret
+      ? 'hover:border-violet-400/55 hover:shadow-[0_12px_28px_-18px_rgba(139,92,246,0.5)]'
+      : 'hover:border-sky-400/50 hover:shadow-[0_12px_28px_-18px_rgba(56,189,248,0.45)]',
+    emptyIconBox: 'bg-sky-400/[0.08] border-sky-400/[0.18] text-sky-300',
+    toastInfo: 'bg-[#0D1628]/95 border-sky-400/30 text-slate-100 shadow-2xl',
+    toastSuccess: 'bg-[#09201B]/95 border-emerald-400/38 text-emerald-100 shadow-2xl',
+    toastError: 'bg-[#241016]/95 border-rose-400/38 text-rose-100 shadow-2xl',
+    ringOffset: 'ring-offset-[#0C1322]',
     monoFont: ''
   };
 }

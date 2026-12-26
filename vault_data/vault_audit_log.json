@@ -1,5 +1,45 @@
 [
   {
+    "id": "evt_1798298324187_77066c",
+    "timestamp": "2026-12-26T15:18:44.187Z",
+    "event": "auth_failed",
+    "scope": "main",
+    "status": "failure",
+    "message": "Failed Main Vault sign-in attempt.",
+    "ipMasked": "Localhost",
+    "device": "Desktop · Browser"
+  },
+  {
+    "id": "evt_1798298318508_aa01bd",
+    "timestamp": "2026-12-26T15:18:38.508Z",
+    "event": "auth_success",
+    "scope": "main",
+    "status": "success",
+    "message": "Main Vault unlocked (Administrator).",
+    "ipMasked": "2405:201:••••",
+    "device": "Windows · Chrome"
+  },
+  {
+    "id": "evt_1798298308327_ef58b0",
+    "timestamp": "2026-12-26T15:18:28.327Z",
+    "event": "password_changed",
+    "scope": "main",
+    "status": "warning",
+    "message": "Main Vault password changed; all sessions revoked.",
+    "ipMasked": "2405:201:••••",
+    "device": "Windows · Chrome"
+  },
+  {
+    "id": "evt_1798298278450_0c8f09",
+    "timestamp": "2026-12-26T15:17:58.450Z",
+    "event": "auth_success",
+    "scope": "main",
+    "status": "success",
+    "message": "Main Vault unlocked (Administrator).",
+    "ipMasked": "2405:201:••••",
+    "device": "Windows · Chrome"
+  },
+  {
     "id": "evt_1798295027332_3e2b66",
     "timestamp": "2026-12-26T14:23:47.332Z",
     "event": "admin_elevated",
