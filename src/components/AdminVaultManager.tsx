@@ -29,7 +29,10 @@ import {
   formatBytes,
   formatShortDate,
   getItemTypeLabel,
-  upsertItemList
+  upsertItemList,
+  createClientRequestId,
+  publishVaultBroadcast,
+  subscribeVaultBroadcast
 } from './vault/vaultTypes';
 import { vaultRequest, fetchVaultBlob, extractVaultErrorMessage } from './vault/vaultApi';
 import { getVaultPalette } from './vault/vaultTheme';
@@ -70,6 +73,9 @@ export const AdminVaultManager: React.FC<AdminVaultManagerProps> = ({ adminKey, 
   const [authError, setAuthError] = useState<string | null>(null);
   const [authNeedsReload, setAuthNeedsReload] = useState(false);
   const unlockRevealTimerRef = useRef<number | null>(null);
+  const sourceIdRef = useRef<string>(createClientRequestId('admin_tab'));
+  const mainStreamTicketRef = useRef<string | null>(null);
+  const mainRevisionRef = useRef<number>(0);
 
   // Elevation form when logged in as viewer
   const [elevatePw, setElevatePw] = useState('');
@@ -164,6 +170,8 @@ export const AdminVaultManager: React.FC<AdminVaultManagerProps> = ({ adminKey, 
       setInitialized(true);
       if (Array.isArray(data.items)) setItems(data.items);
       if (Array.isArray(data.folders)) setFolders(data.folders);
+      if (typeof data.revision === 'number') mainRevisionRef.current = data.revision;
+      if (typeof data.streamTicket === 'string' && data.streamTicket) mainStreamTicketRef.current = data.streamTicket;
       if (data.settings) setVaultSettings((prev) => ({ ...prev, ...data.settings }));
     };
 
@@ -208,20 +216,139 @@ export const AdminVaultManager: React.FC<AdminVaultManagerProps> = ({ adminKey, 
     return () => clearInterval(timer);
   }, [vaultToken, expiresAt, clearSession]);
 
-  const refreshFiles = useCallback(async () => {
+  const refreshFiles = useCallback(async (forceFull = true) => {
     if (!tokenRef.current) return;
     setRefreshing(true);
-    const res = await vaultRequest('/api/vault/items', { token: tokenRef.current, retry: true });
+    const rev = mainRevisionRef.current;
+    const url = !forceFull && rev > 0 ? `/api/vault/items?since=${rev}` : '/api/vault/items';
+    const res = await vaultRequest(url, { token: tokenRef.current, retry: true });
     setRefreshing(false);
     if (res.status === 401) {
       clearSession('Session expired. Please sign in again.');
       return;
     }
     if (res.ok && res.data) {
-      if (Array.isArray(res.data.items)) setItems(res.data.items);
-      if (Array.isArray(res.data.folders)) setFolders(res.data.folders);
+      if (!res.data.unchanged) {
+        if (Array.isArray(res.data.items)) setItems(res.data.items);
+        if (Array.isArray(res.data.folders)) setFolders(res.data.folders);
+      }
+      if (typeof res.data.revision === 'number') mainRevisionRef.current = res.data.revision;
     }
   }, [clearSession]);
+
+  // Live Main Vault SSE + BroadcastChannel + focus sync inside Admin Panel
+  const isUnlocked = Boolean(vaultToken);
+  useEffect(() => {
+    if (!isUnlocked) return;
+    let closed = false;
+    let es: EventSource | null = null;
+    let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+    let backoffMs = 1500;
+
+    const scheduleReconnect = () => {
+      if (closed || reconnectTimer) return;
+      const delay = backoffMs;
+      backoffMs = Math.min(15000, Math.round(backoffMs * 1.7));
+      reconnectTimer = setTimeout(() => {
+        reconnectTimer = null;
+        if (!closed) void connectSse();
+      }, delay);
+    };
+
+    const connectSse = async () => {
+      if (closed) return;
+      es?.close();
+      es = null;
+      let ticket = mainStreamTicketRef.current;
+      mainStreamTicketRef.current = null;
+      if (!ticket) {
+        const res = await vaultRequest('/api/vault/stream-ticket', {
+          method: 'POST',
+          token: tokenRef.current,
+          retry: false
+        });
+        if (closed) return;
+        if (res.status === 401) {
+          clearSession('Session expired. Please sign in again.');
+          return;
+        }
+        if (!res.ok || !res.data?.ticket) {
+          scheduleReconnect();
+          return;
+        }
+        ticket = res.data.ticket;
+      }
+      es = new EventSource(`/api/vault/events?ticket=${encodeURIComponent(ticket)}`, { withCredentials: true });
+      es.addEventListener('connected', (ev: MessageEvent) => {
+        backoffMs = 1500;
+        try {
+          const payload = JSON.parse(ev.data);
+          if (typeof payload.revision === 'number' && payload.revision !== mainRevisionRef.current) {
+            void refreshFiles(false);
+          }
+        } catch { /* ignore */ }
+      });
+      es.addEventListener('vault:item_upsert', (ev: MessageEvent) => {
+        try {
+          const payload = JSON.parse(ev.data);
+          if (payload.item) setItems((prev) => upsertItemList(prev, payload.item));
+          if (typeof payload.revision === 'number') mainRevisionRef.current = payload.revision;
+        } catch { /* ignore */ }
+      });
+      es.addEventListener('vault:item_delete', (ev: MessageEvent) => {
+        try {
+          const payload = JSON.parse(ev.data);
+          if (payload.id) setItems((prev) => prev.filter((it) => it.id !== payload.id));
+          if (typeof payload.revision === 'number') mainRevisionRef.current = payload.revision;
+        } catch { /* ignore */ }
+      });
+      es.addEventListener('vault:items_sync', (ev: MessageEvent) => {
+        try {
+          const payload = JSON.parse(ev.data);
+          if (Array.isArray(payload.items)) setItems(payload.items);
+          if (typeof payload.revision === 'number') mainRevisionRef.current = payload.revision;
+        } catch { /* ignore */ }
+      });
+      es.addEventListener('vault:folders_sync', (ev: MessageEvent) => {
+        try {
+          const payload = JSON.parse(ev.data);
+          if (Array.isArray(payload.folders)) setFolders(payload.folders);
+          if (typeof payload.revision === 'number') mainRevisionRef.current = payload.revision;
+        } catch { /* ignore */ }
+      });
+      es.addEventListener('session_locked', () => clearSession('Session locked or revoked. Please sign in again.'));
+      es.onerror = () => {
+        es?.close();
+        es = null;
+        scheduleReconnect();
+      };
+    };
+
+    const unsub = subscribeVaultBroadcast(sourceIdRef.current, (msg) => {
+      if (msg.scope !== 'vault') return;
+      if (msg.action === 'locked') clearSession('Vault locked from another tab.');
+      else if (msg.action === 'upsert' && msg.item) setItems((prev) => upsertItemList(prev, msg.item!));
+      else if (msg.action === 'delete' && msg.id) setItems((prev) => prev.filter((it) => it.id !== msg.id));
+      else if (msg.action === 'folders' && msg.folders) setFolders(msg.folders);
+      else if (msg.action === 'sync') void refreshFiles(false);
+    });
+
+    const onFocus = () => {
+      if (document.visibilityState === 'visible') void refreshFiles(false);
+    };
+    window.addEventListener('focus', onFocus);
+    document.addEventListener('visibilitychange', onFocus);
+    void connectSse();
+
+    return () => {
+      closed = true;
+      es?.close();
+      unsub();
+      if (reconnectTimer) clearTimeout(reconnectTimer);
+      window.removeEventListener('focus', onFocus);
+      document.removeEventListener('visibilitychange', onFocus);
+    };
+  }, [isUnlocked, clearSession, refreshFiles]);
 
   const handleUnlock = async (password: string) => {
     const res = await vaultRequest('/api/vault/auth', { method: 'POST', body: { password }, retry: true });
@@ -351,6 +478,8 @@ export const AdminVaultManager: React.FC<AdminVaultManagerProps> = ({ adminKey, 
     if (res.status === 409 && res.data?.serverItem) return { ok: false, error: res.errorMessage, conflictItem: res.data.serverItem };
     if (!res.ok || !res.data?.item) return { ok: false, error: res.errorMessage };
     setItems((prev) => upsertItemList(prev, res.data.item));
+    if (typeof res.data.revision === 'number') mainRevisionRef.current = res.data.revision;
+    publishVaultBroadcast({ sourceId: sourceIdRef.current, scope: 'vault', action: 'upsert', item: res.data.item, timestamp: Date.now() });
     notify('success', payload.id ? 'Note updated.' : 'Note created.');
     return { ok: true };
   };
@@ -364,6 +493,8 @@ export const AdminVaultManager: React.FC<AdminVaultManagerProps> = ({ adminKey, 
     });
     if (!res.ok || !res.data?.item) return { ok: false, error: res.errorMessage };
     setItems((prev) => upsertItemList(prev, res.data.item));
+    if (typeof res.data.revision === 'number') mainRevisionRef.current = res.data.revision;
+    publishVaultBroadcast({ sourceId: sourceIdRef.current, scope: 'vault', action: 'upsert', item: res.data.item, timestamp: Date.now() });
     notify('success', 'Item updated.');
     return { ok: true };
   };
@@ -407,11 +538,14 @@ export const AdminVaultManager: React.FC<AdminVaultManagerProps> = ({ adminKey, 
       notify('error', res.errorMessage || 'Action failed.');
       return;
     }
+    if (typeof res.data?.revision === 'number') mainRevisionRef.current = res.data.revision;
     if (permanent) {
       setItems((prev) => prev.filter((i) => i.id !== item.id));
+      publishVaultBroadcast({ sourceId: sourceIdRef.current, scope: 'vault', action: 'delete', id: item.id, timestamp: Date.now() });
       notify('success', 'Item permanently deleted.');
     } else if (res.data?.item) {
       setItems((prev) => upsertItemList(prev, res.data.item));
+      publishVaultBroadcast({ sourceId: sourceIdRef.current, scope: 'vault', action: 'upsert', item: res.data.item, timestamp: Date.now() });
       notify('success', 'Moved to Trash.');
     }
   };
@@ -427,6 +561,8 @@ export const AdminVaultManager: React.FC<AdminVaultManagerProps> = ({ adminKey, 
       return;
     }
     setItems((prev) => upsertItemList(prev, res.data.item));
+    if (typeof res.data.revision === 'number') mainRevisionRef.current = res.data.revision;
+    publishVaultBroadcast({ sourceId: sourceIdRef.current, scope: 'vault', action: 'upsert', item: res.data.item, timestamp: Date.now() });
     notify('success', 'Item restored.');
   };
 
@@ -700,7 +836,7 @@ export const AdminVaultManager: React.FC<AdminVaultManagerProps> = ({ adminKey, 
                       <td className="py-3 px-4 text-right whitespace-nowrap">
                         <div className="inline-flex items-center gap-1">
                           {showTrash ? (
-                            <button type="button" onClick={() => void handleRestore(item)} title="Restore" className={`w-8 h-8 rounded-lg flex items-center justify-center cursor-pointer text-emerald-500 ${p.hoverBg}`}>
+                            <button type="button" onClick={() => void handleRestore(item)} title="Restore" className={`w-8 h-8 rounded-lg flex items-center justify-center cursor-pointer ${p.isMono ? '' : p.isLight ? 'text-emerald-700' : 'text-emerald-400'} ${p.hoverBg}`}>
                               <RotateCcw size={14} />
                             </button>
                           ) : (
@@ -718,7 +854,7 @@ export const AdminVaultManager: React.FC<AdminVaultManagerProps> = ({ adminKey, 
                               </button>
                             </>
                           )}
-                          <button type="button" onClick={() => setConfirmItem(item)} title={showTrash ? 'Delete Forever' : 'Move to Trash'} className={`w-8 h-8 rounded-lg flex items-center justify-center cursor-pointer ${p.muted} hover:text-rose-500 ${p.hoverBg}`}>
+                          <button type="button" onClick={() => setConfirmItem(item)} title={showTrash ? 'Delete Forever' : 'Move to Trash'} className={`w-8 h-8 rounded-lg flex items-center justify-center cursor-pointer ${p.muted} ${p.isMono ? '' : p.isLight ? 'hover:text-rose-700' : 'hover:text-rose-400'} ${p.hoverBg}`}>
                             <Trash2 size={14} />
                           </button>
                         </div>
@@ -752,7 +888,11 @@ export const AdminVaultManager: React.FC<AdminVaultManagerProps> = ({ adminKey, 
           vaultToken={vaultToken}
           maxUploadMb={vaultSettings.maxUploadMb}
           defaultDuplicateMode={vaultSettings.defaultDuplicateMode}
-          onItemUploaded={(item) => setItems((prev) => upsertItemList(prev, item))}
+          onItemUploaded={(item, revision) => {
+            setItems((prev) => upsertItemList(prev, item));
+            if (typeof revision === 'number') mainRevisionRef.current = revision;
+            publishVaultBroadcast({ sourceId: sourceIdRef.current, scope: 'vault', action: 'upsert', item, timestamp: Date.now() });
+          }}
           onClose={() => setUploadOpen(false)}
         />
       )}

@@ -7,12 +7,12 @@
   },
   "rewrites": [
     {
-      "source": "/api/(.*)",
-      "destination": "/api/$1"
+      "source": "/api/vault/(.*)",
+      "destination": "/api/vault/index?__vault_path=$1"
     },
     {
       "source": "/((?!api/).*)",
-      "destination": "/"
+      "destination": "/index.html"
     }
   ]
 }

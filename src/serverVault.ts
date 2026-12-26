@@ -354,11 +354,12 @@ const secretStreamTickets = new Map<string, { vaultJti: string; secretJti: strin
 
 const EPHEMERAL_FALLBACK_SECRET = crypto.randomBytes(32).toString("hex");
 
-let vaultRevision = 1;
-let secretRevision = 1;
+const INITIAL_REV_SEED = Math.max(1, Math.floor(Date.now() / 1000));
+let vaultRevision = INITIAL_REV_SEED;
+let secretRevision = INITIAL_REV_SEED;
 
-const sseClients = new Map<express.Response, { vaultJti: string }>();
-const secretSseClients = new Map<express.Response, { vaultJti: string; secretJti: string }>();
+const sseClients = new Map<express.Response, { vaultJti: string; expiresAt: number }>();
+const secretSseClients = new Map<express.Response, { vaultJti: string; secretJti: string; vaultExpiresAt: number; secretExpiresAt: number }>();
 
 const authRateLimitMap = new Map<string, RateLimitEntry>();
 const secretAuthRateLimitMap = new Map<string, RateLimitEntry>();
@@ -1367,6 +1368,7 @@ function issueSecretStreamTicket(vaultJti: string, secretJti: string, now = Date
   return signTokenPayload({
     typ: "pt",
     jti,
+    role: "admin",
     vJti: vaultJti,
     pJti: secretJti,
     iat: now,
@@ -1532,7 +1534,8 @@ function broadcastVaultEvent(eventType: string, data: unknown) {
   const now = Date.now();
   for (const [client, meta] of sseClients.entries()) {
     const sess = activeTokens.get(meta.vaultJti);
-    if (!sess || now >= sess.expiresAt || isJtiRevoked(meta.vaultJti, now)) {
+    const effectiveExp = sess ? sess.expiresAt : meta.expiresAt;
+    if (now >= effectiveExp || isJtiRevoked(meta.vaultJti, now)) {
       closeVaultSseClient(client, "Session expired.");
       continue;
     }
@@ -1551,12 +1554,13 @@ function broadcastSecretEvent(eventType: string, data: unknown) {
   for (const [client, meta] of secretSseClients.entries()) {
     const sSess = activeSecretTokens.get(meta.secretJti);
     const vSess = activeTokens.get(meta.vaultJti);
+    const vExp = vSess ? vSess.expiresAt : meta.vaultExpiresAt;
+    const sExp = sSess ? sSess.expiresAt : meta.secretExpiresAt;
     if (
-      !sSess ||
-      sSess.vaultJti !== meta.vaultJti ||
-      !vSess ||
-      now >= sSess.expiresAt ||
-      now >= vSess.expiresAt ||
+      (sSess && sSess.vaultJti !== meta.vaultJti) ||
+      (vSess && vSess.role !== "admin") ||
+      now >= sExp ||
+      now >= vExp ||
       isJtiRevoked(meta.secretJti, now) ||
       isJtiRevoked(meta.vaultJti, now)
     ) {
@@ -1721,8 +1725,12 @@ function loadVaultItems(): VaultItem[] {
   if (changed || !existed) {
     atomicWriteJson(ITEMS_FILE, items, true);
   }
+  const nextMtime = getFileMtimeMs(ITEMS_FILE);
+  if (cachedVaultItems && nextMtime !== cachedVaultItemsMtime) {
+    vaultRevision += 1;
+  }
   cachedVaultItems = items.map((it) => ({ ...it }));
-  cachedVaultItemsMtime = getFileMtimeMs(ITEMS_FILE);
+  cachedVaultItemsMtime = nextMtime;
   return cachedVaultItems.map((it) => ({ ...it }));
 }
 
@@ -1821,8 +1829,12 @@ function loadSecretItems(): VaultItem[] {
       return { ...next, folder: normalizeSecretSubFolder(next.folder) };
     });
     if (recoveredFromBackup) atomicWriteJson(SECRET_ITEMS_FILE, hydrated, true);
+    const nextMtime = getFileMtimeMs(SECRET_ITEMS_FILE);
+    if (cachedSecretItems && nextMtime !== cachedSecretItemsMtime) {
+      secretRevision += 1;
+    }
     cachedSecretItems = hydrated;
-    cachedSecretItemsMtime = getFileMtimeMs(SECRET_ITEMS_FILE);
+    cachedSecretItemsMtime = nextMtime;
     return hydrated.map((it) => ({ ...it }));
   }
   cachedSecretItems = [];
@@ -2716,7 +2728,7 @@ export function registerVaultRoutes(app: express.Application) {
     res.setHeader("Content-Encoding", "identity");
     res.flushHeaders?.();
 
-    sseClients.set(res, { vaultJti });
+    sseClients.set(res, { vaultJti, expiresAt: sessionExpiresAt });
     res.write("retry: 2500\n\n");
     res.write(
       `event: connected\ndata: ${JSON.stringify({
@@ -4142,7 +4154,7 @@ export function registerVaultRoutes(app: express.Application) {
 
     const existingVault = activeTokens.get(payload.vJti);
     const existingSecret = activeSecretTokens.get(payload.pJti);
-    if (existingVault?.role === "viewer") {
+    if (existingVault?.role === "viewer" || (payload.role && payload.role !== "admin")) {
       secretStreamTickets.delete(payload.jti);
       return sendVaultError(res, 403, "ADMIN_REQUIRED", "Administrator access is required for Secret Vault.");
     }
@@ -4157,6 +4169,7 @@ export function registerVaultRoutes(app: express.Application) {
       activeTokens.set(payload.vJti, {
         jti: payload.vJti,
         scope: "main",
+        role: "admin",
         createdAt: payload.iat,
         lastActiveAt: now,
         expiresAt: vExp,
@@ -4196,7 +4209,7 @@ export function registerVaultRoutes(app: express.Application) {
 
     const vaultJti = payload.vJti;
     const secretJti = payload.pJti;
-    secretSseClients.set(res, { vaultJti, secretJti });
+    secretSseClients.set(res, { vaultJti, secretJti, vaultExpiresAt: vExp, secretExpiresAt: sExp });
 
     res.write("retry: 2500\n\n");
     res.write(

@@ -126,6 +126,23 @@ export const VaultDashboardPanel: React.FC<VaultDashboardPanelProps> = ({
 
   useEffect(() => {
     void loadOverview(false);
+    const interval = setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        void loadOverview(true);
+      }
+    }, 20000);
+    const onFocus = () => {
+      if (document.visibilityState === 'visible') {
+        void loadOverview(true);
+      }
+    };
+    window.addEventListener('focus', onFocus);
+    document.addEventListener('visibilitychange', onFocus);
+    return () => {
+      clearInterval(interval);
+      window.removeEventListener('focus', onFocus);
+      document.removeEventListener('visibilitychange', onFocus);
+    };
   }, [loadOverview]);
 
   const handleRevokeSession = async (jti: string, isCurrent: boolean, scope: 'main' | 'secret') => {
@@ -375,7 +392,7 @@ export const VaultDashboardPanel: React.FC<VaultDashboardPanelProps> = ({
               <Users size={15} className={p.accentText} />
               <h3 className={`text-sm font-semibold ${p.heading}`}>Access & Permissions</h3>
             </div>
-            <span className={`text-[11px] font-medium ${viewerPasswordEnabled ? (p.isMono ? 'text-white' : 'text-emerald-400') : p.muted}`}>
+            <span className={`text-[11px] font-medium ${viewerPasswordEnabled ? (p.isMono ? 'text-white' : p.isLight ? 'text-emerald-700' : 'text-emerald-400') : p.muted}`}>
               {viewerPasswordEnabled ? 'Read-only access active' : 'Admin-only access'}
             </span>
           </div>
@@ -452,10 +469,10 @@ export const VaultDashboardPanel: React.FC<VaultDashboardPanelProps> = ({
         <section className={`lg:col-span-2 rounded-2xl border overflow-hidden flex flex-col ${p.panel}`}>
           <div className={`px-5 py-4 border-b flex items-center justify-between gap-2 ${p.border}`}>
             <div className="flex items-center gap-2">
-              <Radio size={15} className={p.isMono ? 'text-white' : (overview.sync?.connectedClients ?? 0) > 0 ? 'text-emerald-400' : p.accentText} />
+              <Radio size={15} className={p.isMono ? 'text-white' : (overview.sync?.connectedClients ?? 0) > 0 ? (p.isLight ? 'text-emerald-600' : 'text-emerald-400') : p.accentText} />
               <h3 className={`text-sm font-semibold ${p.heading}`}>Real-Time Sync</h3>
             </div>
-            <span className={`text-xs font-medium ${p.isMono ? 'text-zinc-200' : (overview.sync?.connectedClients ?? 0) > 0 ? 'text-emerald-400' : p.muted}`}>
+            <span className={`text-xs font-medium ${p.isMono ? 'text-zinc-200' : (overview.sync?.connectedClients ?? 0) > 0 ? (p.isLight ? 'text-emerald-700' : 'text-emerald-400') : p.muted}`}>
               {(overview.sync?.connectedClients ?? 0) > 0 ? 'Live stream' : 'Ready'}
             </span>
           </div>
@@ -513,7 +530,7 @@ export const VaultDashboardPanel: React.FC<VaultDashboardPanelProps> = ({
                         <span className={`text-xs font-medium ${p.accentText}`}>· Admin</span>
                       )}
                       {s.isCurrent && (
-                        <span className={`text-xs font-medium ${p.isMono ? 'text-white underline' : 'text-emerald-400'}`}>
+                        <span className={`text-xs font-medium ${p.isMono ? 'text-white underline' : p.isLight ? 'text-emerald-700' : 'text-emerald-400'}`}>
                           · This device
                         </span>
                       )}
@@ -668,10 +685,10 @@ export const VaultDashboardPanel: React.FC<VaultDashboardPanelProps> = ({
                           p.isMono
                             ? p.muted
                             : ev.status === 'failure'
-                              ? 'text-rose-500'
+                              ? p.isLight ? 'text-rose-700' : 'text-rose-400'
                               : ev.status === 'warning'
-                                ? 'text-amber-500'
-                                : 'text-emerald-500'
+                                ? p.isLight ? 'text-amber-700' : 'text-amber-400'
+                                : p.isLight ? 'text-emerald-700' : 'text-emerald-400'
                         }`}
                       >
                         {ev.status}

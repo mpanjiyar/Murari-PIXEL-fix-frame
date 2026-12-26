@@ -3202,8 +3202,19 @@ export default function App() {
         return;
       }
 
-      // Check if accessing full-screen vault route directly via /vault or /vault/ or #vault
-      if (pathname === '/vault' || pathname === '/vault/' || hash === 'vault') {
+      // Check if accessing full-screen vault or secret vault route directly
+      if (
+        pathname === '/vault' ||
+        pathname === '/vault/' ||
+        pathname === '/vault/secret' ||
+        pathname === '/vault/secret/' ||
+        pathname === '/secret-vault' ||
+        pathname === '/secret-vault/' ||
+        pathname === '/private-folder' ||
+        pathname === '/private-folder/' ||
+        hash === 'vault' ||
+        hash === 'secret-vault'
+      ) {
         setActiveTab('vault');
         setIsVaultOpen(false);
         return;

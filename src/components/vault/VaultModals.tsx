@@ -750,7 +750,7 @@ export interface FileUploadModalProps {
   defaultDuplicateMode?: DuplicateMode;
   isSecret?: boolean;
   currentTheme?: string;
-  onItemUploaded: (item: VaultItem) => void;
+  onItemUploaded: (item: VaultItem, revision?: number) => void;
   onClose: () => void;
 }
 
@@ -859,7 +859,7 @@ export const FileUploadModal: React.FC<FileUploadModalProps> = ({
             prev.map((q) => (q.id === entry.id ? { ...q, status: 'skipped', progress: 100, message: 'Skipped duplicate' } : q))
           );
         } else {
-          onItemUploaded(res.data.item);
+          onItemUploaded(res.data.item, typeof res.data.revision === 'number' ? res.data.revision : undefined);
           setQueue((prev) =>
             prev.map((q) =>
               q.id === entry.id

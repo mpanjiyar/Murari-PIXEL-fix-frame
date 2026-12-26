@@ -186,6 +186,9 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
   const [mainAuthError, setMainAuthError] = useState<string | null>(null);
   const [mainNeedsReload, setMainNeedsReload] = useState(false);
   const mainRevealTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const mainStreamTicketRef = useRef<string | null>(null);
+  const secretStreamTicketRef = useRef<string | null>(null);
+  const lastFocusSyncRef = useRef<number>(0);
 
   // Admin elevation modal (for viewer sessions)
   const [elevateModalOpen, setElevateModalOpen] = useState(false);
@@ -341,6 +344,7 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
     }
     setPrivateToken(null);
     privateTokenRef.current = null;
+    secretStreamTicketRef.current = null;
     setPrivateExpiresAt(null);
     setSecretRemainingSec(0);
     setSecretItems([]);
@@ -361,6 +365,7 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
     clearSecretSession();
     setVaultToken(null);
     vaultTokenRef.current = null;
+    mainStreamTicketRef.current = null;
     setUserRole('admin');
     setAllowDownload(true);
     setVaultExpiresAt(null);
@@ -416,6 +421,9 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
       mainRevisionRef.current = data.revision;
       setMainRevision(data.revision);
     }
+    if (typeof data.streamTicket === 'string' && data.streamTicket) {
+      mainStreamTicketRef.current = data.streamTicket;
+    }
     if (data.settings) setVaultSettings((prev) => ({ ...prev, ...data.settings }));
     if (resolvedRole === 'viewer') setActiveView('ALL');
     setSyncStatus('live');
@@ -437,6 +445,9 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
     if (typeof data.revision === 'number') {
       secretRevisionRef.current = data.revision;
       setSecretRevision(data.revision);
+    }
+    if (typeof data.streamTicket === 'string' && data.streamTicket) {
+      secretStreamTicketRef.current = data.streamTicket;
     }
   }, []);
 
@@ -487,6 +498,10 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
       } else {
         clearSecretSession('Secret Vault session expired. Enter password to unlock.', true);
       }
+      return;
+    }
+    if (res.status === 403) {
+      clearSecretSession('Administrator access is required for Secret Vault.', true);
       return;
     }
     if (res.ok && res.data) {
@@ -629,19 +644,29 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
     };
   }, [isMainUnlocked, clearMainSession, clearSecretSession]);
 
-  // Real-time Main Vault SSE with exponential backoff reconnect
+  // Real-time Main Vault SSE with instant ticket reuse, delta catch-up, focus sync & adaptive polling
   useEffect(() => {
     if (!isMainUnlocked) return;
     let closed = false;
     let es: EventSource | null = null;
+    let sseLive = false;
     let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
     let pollTimer: ReturnType<typeof setInterval> | null = null;
     let backoffMs = 1000;
 
+    const restartPoll = (intervalMs: number) => {
+      if (pollTimer) clearInterval(pollTimer);
+      pollTimer = setInterval(() => {
+        if (!closed && document.visibilityState === 'visible') {
+          void syncMainVault(false);
+        }
+      }, intervalMs);
+    };
+
     const scheduleReconnect = () => {
       if (closed || reconnectTimer) return;
       const delay = backoffMs;
-      backoffMs = Math.min(15000, Math.round(backoffMs * 1.8));
+      backoffMs = Math.min(12000, Math.round(backoffMs * 1.7));
       reconnectTimer = setTimeout(() => {
         reconnectTimer = null;
         if (!closed && typeof navigator !== 'undefined' && navigator.onLine !== false) {
@@ -656,54 +681,83 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
       if (closed) return;
       es?.close();
       es = null;
-      const ticketRes = await vaultRequest('/api/vault/stream-ticket', {
-        method: 'POST',
-        token: vaultTokenRef.current,
-        retry: false
-      });
-      if (closed) return;
-      if (ticketRes.status === 401) {
-        clearMainSession('Your Vault session expired. Please sign in again.', true);
-        return;
+      let ticket = mainStreamTicketRef.current;
+      mainStreamTicketRef.current = null;
+
+      if (!ticket) {
+        const ticketRes = await vaultRequest('/api/vault/stream-ticket', {
+          method: 'POST',
+          token: vaultTokenRef.current,
+          retry: false
+        });
+        if (closed) return;
+        if (ticketRes.status === 401) {
+          clearMainSession('Your Vault session expired. Please sign in again.', true);
+          return;
+        }
+        if (!ticketRes.ok || !ticketRes.data?.ticket) {
+          sseLive = false;
+          setSyncStatus(typeof navigator !== 'undefined' && navigator.onLine === false ? 'offline' : 'syncing');
+          restartPoll(8000);
+          scheduleReconnect();
+          return;
+        }
+        ticket = ticketRes.data.ticket;
       }
-      if (!ticketRes.ok || !ticketRes.data?.ticket) {
-        setSyncStatus(typeof navigator !== 'undefined' && navigator.onLine === false ? 'offline' : 'syncing');
-        scheduleReconnect();
-        return;
-      }
-      es = new EventSource(`/api/vault/events?ticket=${encodeURIComponent(ticketRes.data.ticket)}`, {
+
+      es = new EventSource(`/api/vault/events?ticket=${encodeURIComponent(ticket)}`, {
         withCredentials: true
       });
-      es.addEventListener('connected', () => {
+      es.addEventListener('connected', (ev: MessageEvent) => {
         backoffMs = 1000;
+        sseLive = true;
         setSyncStatus('live');
+        restartPoll(20000);
+        try {
+          const payload = JSON.parse(ev.data);
+          if (typeof payload.revision === 'number' && payload.revision !== mainRevisionRef.current) {
+            void syncMainVault(false);
+          }
+        } catch { /* ignore */ }
       });
       es.addEventListener('vault:item_upsert', (ev: MessageEvent) => {
         try {
           const payload = JSON.parse(ev.data);
           if (payload.item) setMainItems((prev) => upsertItemList(prev, payload.item));
-          if (typeof payload.revision === 'number') setMainRevision(payload.revision);
+          if (typeof payload.revision === 'number') {
+            mainRevisionRef.current = payload.revision;
+            setMainRevision(payload.revision);
+          }
         } catch { /* ignore */ }
       });
       es.addEventListener('vault:item_delete', (ev: MessageEvent) => {
         try {
           const payload = JSON.parse(ev.data);
           if (payload.id) setMainItems((prev) => prev.filter((it) => it.id !== payload.id));
-          if (typeof payload.revision === 'number') setMainRevision(payload.revision);
+          if (typeof payload.revision === 'number') {
+            mainRevisionRef.current = payload.revision;
+            setMainRevision(payload.revision);
+          }
         } catch { /* ignore */ }
       });
       es.addEventListener('vault:items_sync', (ev: MessageEvent) => {
         try {
           const payload = JSON.parse(ev.data);
           if (Array.isArray(payload.items)) setMainItems(payload.items);
-          if (typeof payload.revision === 'number') setMainRevision(payload.revision);
+          if (typeof payload.revision === 'number') {
+            mainRevisionRef.current = payload.revision;
+            setMainRevision(payload.revision);
+          }
         } catch { /* ignore */ }
       });
       es.addEventListener('vault:folders_sync', (ev: MessageEvent) => {
         try {
           const payload = JSON.parse(ev.data);
           if (Array.isArray(payload.folders)) setMainFolders(payload.folders);
-          if (typeof payload.revision === 'number') setMainRevision(payload.revision);
+          if (typeof payload.revision === 'number') {
+            mainRevisionRef.current = payload.revision;
+            setMainRevision(payload.revision);
+          }
         } catch { /* ignore */ }
       });
       es.addEventListener('session_locked', () => {
@@ -712,38 +766,62 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
       es.onerror = () => {
         es?.close();
         es = null;
+        sseLive = false;
         if (typeof navigator !== 'undefined' && navigator.onLine === false) {
           setSyncStatus('offline');
         }
+        restartPoll(8000);
         scheduleReconnect();
       };
     };
 
+    const handleFocusSync = () => {
+      if (document.visibilityState !== 'visible') return;
+      const now = Date.now();
+      if (now - lastFocusSyncRef.current < 2000) return;
+      lastFocusSyncRef.current = now;
+      void syncMainVault(false);
+      if (privateTokenRef.current) void syncSecretVault(false);
+      if (!sseLive && !reconnectTimer) void connectSse();
+    };
+
     void connectSse();
-    pollTimer = setInterval(() => {
-      if (document.visibilityState === 'visible') void syncMainVault(false);
-    }, 30000);
+    restartPoll(12000);
+    window.addEventListener('focus', handleFocusSync);
+    document.addEventListener('visibilitychange', handleFocusSync);
 
     return () => {
       closed = true;
       es?.close();
       if (reconnectTimer) clearTimeout(reconnectTimer);
       if (pollTimer) clearInterval(pollTimer);
+      window.removeEventListener('focus', handleFocusSync);
+      document.removeEventListener('visibilitychange', handleFocusSync);
     };
-  }, [isMainUnlocked, clearMainSession, syncMainVault]);
+  }, [isMainUnlocked, clearMainSession, syncMainVault, syncSecretVault]);
 
-  // Real-time Secret Vault SSE with exponential backoff reconnect
+  // Real-time Secret Vault SSE with instant ticket reuse, delta catch-up & adaptive fallback polling
   useEffect(() => {
     if (!isMainUnlocked || !isSecretUnlocked || userRole !== 'admin') return;
     let closed = false;
     let es: EventSource | null = null;
     let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+    let pollTimer: ReturnType<typeof setInterval> | null = null;
     let backoffMs = 1000;
+
+    const restartPoll = (intervalMs: number) => {
+      if (pollTimer) clearInterval(pollTimer);
+      pollTimer = setInterval(() => {
+        if (!closed && document.visibilityState === 'visible') {
+          void syncSecretVault(false);
+        }
+      }, intervalMs);
+    };
 
     const scheduleReconnect = () => {
       if (closed || reconnectTimer) return;
       const delay = backoffMs;
-      backoffMs = Math.min(15000, Math.round(backoffMs * 1.8));
+      backoffMs = Math.min(12000, Math.round(backoffMs * 1.7));
       reconnectTimer = setTimeout(() => {
         reconnectTimer = null;
         if (!closed && typeof navigator !== 'undefined' && navigator.onLine !== false) {
@@ -758,53 +836,80 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
       if (closed) return;
       es?.close();
       es = null;
-      const ticketRes = await vaultRequest('/api/vault/private-folder/stream-ticket', {
-        method: 'POST',
-        token: vaultTokenRef.current,
-        privateToken: privateTokenRef.current,
-        retry: false
-      });
-      if (closed) return;
-      if (ticketRes.status === 401 || ticketRes.status === 403) {
-        clearSecretSession('Secret Vault locked.', true);
-        return;
+      let ticket = secretStreamTicketRef.current;
+      secretStreamTicketRef.current = null;
+
+      if (!ticket) {
+        const ticketRes = await vaultRequest('/api/vault/private-folder/stream-ticket', {
+          method: 'POST',
+          token: vaultTokenRef.current,
+          privateToken: privateTokenRef.current,
+          retry: false
+        });
+        if (closed) return;
+        if (ticketRes.status === 401 || ticketRes.status === 403) {
+          clearSecretSession('Secret Vault locked.', true);
+          return;
+        }
+        if (!ticketRes.ok || !ticketRes.data?.ticket) {
+          restartPoll(8000);
+          scheduleReconnect();
+          return;
+        }
+        ticket = ticketRes.data.ticket;
       }
-      if (!ticketRes.ok || !ticketRes.data?.ticket) {
-        scheduleReconnect();
-        return;
-      }
-      es = new EventSource(`/api/vault/private-folder/events?ticket=${encodeURIComponent(ticketRes.data.ticket)}`, {
+
+      es = new EventSource(`/api/vault/private-folder/events?ticket=${encodeURIComponent(ticket)}`, {
         withCredentials: true
       });
-      es.addEventListener('connected', () => {
+      es.addEventListener('connected', (ev: MessageEvent) => {
         backoffMs = 1000;
+        restartPoll(20000);
+        try {
+          const payload = JSON.parse(ev.data);
+          if (typeof payload.revision === 'number' && payload.revision !== secretRevisionRef.current) {
+            void syncSecretVault(false);
+          }
+        } catch { /* ignore */ }
       });
       es.addEventListener('private:item_upsert', (ev: MessageEvent) => {
         try {
           const payload = JSON.parse(ev.data);
           if (payload.item) setSecretItems((prev) => upsertItemList(prev, payload.item));
-          if (typeof payload.revision === 'number') setSecretRevision(payload.revision);
+          if (typeof payload.revision === 'number') {
+            secretRevisionRef.current = payload.revision;
+            setSecretRevision(payload.revision);
+          }
         } catch { /* ignore */ }
       });
       es.addEventListener('private:item_delete', (ev: MessageEvent) => {
         try {
           const payload = JSON.parse(ev.data);
           if (payload.id) setSecretItems((prev) => prev.filter((it) => it.id !== payload.id));
-          if (typeof payload.revision === 'number') setSecretRevision(payload.revision);
+          if (typeof payload.revision === 'number') {
+            secretRevisionRef.current = payload.revision;
+            setSecretRevision(payload.revision);
+          }
         } catch { /* ignore */ }
       });
       es.addEventListener('private:items_sync', (ev: MessageEvent) => {
         try {
           const payload = JSON.parse(ev.data);
           if (Array.isArray(payload.items)) setSecretItems(payload.items);
-          if (typeof payload.revision === 'number') setSecretRevision(payload.revision);
+          if (typeof payload.revision === 'number') {
+            secretRevisionRef.current = payload.revision;
+            setSecretRevision(payload.revision);
+          }
         } catch { /* ignore */ }
       });
       es.addEventListener('private:folders_sync', (ev: MessageEvent) => {
         try {
           const payload = JSON.parse(ev.data);
           if (Array.isArray(payload.folders)) setSecretFolders(payload.folders);
-          if (typeof payload.revision === 'number') setSecretRevision(payload.revision);
+          if (typeof payload.revision === 'number') {
+            secretRevisionRef.current = payload.revision;
+            setSecretRevision(payload.revision);
+          }
         } catch { /* ignore */ }
       });
       const onLocked = () => clearSecretSession('Secret Vault locked.', true);
@@ -813,17 +918,20 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
       es.onerror = () => {
         es?.close();
         es = null;
+        restartPoll(8000);
         scheduleReconnect();
       };
     };
 
     void connectSecretSse();
+    restartPoll(10000);
     return () => {
       closed = true;
       es?.close();
       if (reconnectTimer) clearTimeout(reconnectTimer);
+      if (pollTimer) clearInterval(pollTimer);
     };
-  }, [isMainUnlocked, isSecretUnlocked, userRole, clearSecretSession]);
+  }, [isMainUnlocked, isSecretUnlocked, userRole, clearSecretSession, syncSecretVault]);
 
   useEffect(() => {
     const unsub = subscribeVaultBroadcast(sourceIdRef.current, (msg) => {
@@ -1174,9 +1282,11 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
     const updated: VaultItem = res.data.item;
     if (isSecretScopeActive) {
       setSecretItems((prev) => upsertItemList(prev, updated));
+      if (typeof res.data.revision === 'number') setSecretRevision(res.data.revision);
       publishVaultBroadcast({ sourceId: sourceIdRef.current, scope: 'private', action: 'upsert', item: updated, timestamp: Date.now() });
     } else {
       setMainItems((prev) => upsertItemList(prev, updated));
+      if (typeof res.data.revision === 'number') setMainRevision(res.data.revision);
       publishVaultBroadcast({ sourceId: sourceIdRef.current, scope: 'vault', action: 'upsert', item: updated, timestamp: Date.now() });
     }
     showToast('success', 'Item updated.');
@@ -1207,9 +1317,11 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
         if (isPermanent) {
           if (isSecretScopeActive) {
             setSecretItems((prev) => prev.filter((i) => i.id !== item.id));
+            if (typeof res.data?.revision === 'number') setSecretRevision(res.data.revision);
             publishVaultBroadcast({ sourceId: sourceIdRef.current, scope: 'private', action: 'delete', id: item.id, timestamp: Date.now() });
           } else {
             setMainItems((prev) => prev.filter((i) => i.id !== item.id));
+            if (typeof res.data?.revision === 'number') setMainRevision(res.data.revision);
             publishVaultBroadcast({ sourceId: sourceIdRef.current, scope: 'vault', action: 'delete', id: item.id, timestamp: Date.now() });
           }
           showToast('success', 'Item permanently deleted.');
@@ -1217,9 +1329,11 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
           const trashed: VaultItem = res.data.item;
           if (isSecretScopeActive) {
             setSecretItems((prev) => upsertItemList(prev, trashed));
+            if (typeof res.data?.revision === 'number') setSecretRevision(res.data.revision);
             publishVaultBroadcast({ sourceId: sourceIdRef.current, scope: 'private', action: 'upsert', item: trashed, timestamp: Date.now() });
           } else {
             setMainItems((prev) => upsertItemList(prev, trashed));
+            if (typeof res.data?.revision === 'number') setMainRevision(res.data.revision);
             publishVaultBroadcast({ sourceId: sourceIdRef.current, scope: 'vault', action: 'upsert', item: trashed, timestamp: Date.now() });
           }
           showToast('success', 'Moved to Trash.');
@@ -1241,8 +1355,21 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
       return;
     }
     const restored: VaultItem = res.data.item;
-    if (isSecretScopeActive) setSecretItems((prev) => upsertItemList(prev, restored));
-    else setMainItems((prev) => upsertItemList(prev, restored));
+    if (isSecretScopeActive) {
+      setSecretItems((prev) => upsertItemList(prev, restored));
+      if (typeof res.data.revision === 'number') {
+        secretRevisionRef.current = res.data.revision;
+        setSecretRevision(res.data.revision);
+      }
+      publishVaultBroadcast({ sourceId: sourceIdRef.current, scope: 'private', action: 'upsert', item: restored, timestamp: Date.now() });
+    } else {
+      setMainItems((prev) => upsertItemList(prev, restored));
+      if (typeof res.data.revision === 'number') {
+        mainRevisionRef.current = res.data.revision;
+        setMainRevision(res.data.revision);
+      }
+      publishVaultBroadcast({ sourceId: sourceIdRef.current, scope: 'vault', action: 'upsert', item: restored, timestamp: Date.now() });
+    }
     setPreviewItem((prev) => (prev?.id === item.id ? null : prev));
     showToast('success', `Restored to ${restored.folder || 'Vault'}.`);
   };
@@ -1268,8 +1395,21 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
           showToast('error', res.errorMessage || 'Could not empty Trash.');
           return;
         }
-        if (isSecretScopeActive) setSecretItems((prev) => prev.filter((i) => !i.deletedAt));
-        else setMainItems((prev) => prev.filter((i) => !i.deletedAt));
+        if (isSecretScopeActive) {
+          setSecretItems((prev) => prev.filter((i) => !i.deletedAt));
+          if (typeof res.data?.revision === 'number') {
+            secretRevisionRef.current = res.data.revision;
+            setSecretRevision(res.data.revision);
+          }
+          publishVaultBroadcast({ sourceId: sourceIdRef.current, scope: 'private', action: 'sync', timestamp: Date.now() });
+        } else {
+          setMainItems((prev) => prev.filter((i) => !i.deletedAt));
+          if (typeof res.data?.revision === 'number') {
+            mainRevisionRef.current = res.data.revision;
+            setMainRevision(res.data.revision);
+          }
+          publishVaultBroadcast({ sourceId: sourceIdRef.current, scope: 'vault', action: 'sync', timestamp: Date.now() });
+        }
         showToast('success', 'Trash emptied.');
       }
     });
@@ -1295,11 +1435,25 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
       if (isSecretScopeActive) {
         setSecretFolders(res.data.folders);
         if (Array.isArray(res.data.items)) setSecretItems(res.data.items);
+        if (typeof res.data.revision === 'number') {
+          secretRevisionRef.current = res.data.revision;
+          setSecretRevision(res.data.revision);
+        }
         publishVaultBroadcast({ sourceId: sourceIdRef.current, scope: 'private', action: 'folders', folders: res.data.folders, timestamp: Date.now() });
+        if (Array.isArray(res.data.items)) {
+          publishVaultBroadcast({ sourceId: sourceIdRef.current, scope: 'private', action: 'sync', timestamp: Date.now() });
+        }
       } else {
         setMainFolders(res.data.folders);
         if (Array.isArray(res.data.items)) setMainItems(res.data.items);
+        if (typeof res.data.revision === 'number') {
+          mainRevisionRef.current = res.data.revision;
+          setMainRevision(res.data.revision);
+        }
         publishVaultBroadcast({ sourceId: sourceIdRef.current, scope: 'vault', action: 'folders', folders: res.data.folders, timestamp: Date.now() });
+        if (Array.isArray(res.data.items)) {
+          publishVaultBroadcast({ sourceId: sourceIdRef.current, scope: 'vault', action: 'sync', timestamp: Date.now() });
+        }
       }
     }
     showToast('success', isEdit ? 'Folder updated.' : 'Folder created.');
@@ -1326,11 +1480,21 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
         if (isSecretScopeActive) {
           if (Array.isArray(res.data?.folders)) setSecretFolders(res.data.folders);
           if (Array.isArray(res.data?.items)) setSecretItems(res.data.items);
+          if (typeof res.data?.revision === 'number') {
+            secretRevisionRef.current = res.data.revision;
+            setSecretRevision(res.data.revision);
+          }
           if (activeSecretFolder === folder.name) setActiveSecretFolder('ALL');
+          publishVaultBroadcast({ sourceId: sourceIdRef.current, scope: 'private', action: 'sync', timestamp: Date.now() });
         } else {
           if (Array.isArray(res.data?.folders)) setMainFolders(res.data.folders);
           if (Array.isArray(res.data?.items)) setMainItems(res.data.items);
+          if (typeof res.data?.revision === 'number') {
+            mainRevisionRef.current = res.data.revision;
+            setMainRevision(res.data.revision);
+          }
           if (activeView === folder.name) setActiveView('ALL');
+          publishVaultBroadcast({ sourceId: sourceIdRef.current, scope: 'vault', action: 'sync', timestamp: Date.now() });
         }
         showToast('success', 'Folder removed.');
       }
@@ -2316,12 +2480,12 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
                                 </button>
                               )}
                               {isAdmin && inTrash && (
-                                <button type="button" onClick={() => { void handleRestoreItem(item); setOpenMenuId(null); }} className={`w-full px-3 py-2 text-xs flex items-center gap-2 cursor-pointer text-emerald-500 ${p.hoverBg}`}>
+                                <button type="button" onClick={() => { void handleRestoreItem(item); setOpenMenuId(null); }} className={`w-full px-3 py-2 text-xs flex items-center gap-2 cursor-pointer ${p.isMono ? '' : p.isLight ? 'text-emerald-700' : 'text-emerald-400'} ${p.hoverBg}`}>
                                   <RotateCcw size={13} /> Restore
                                 </button>
                               )}
                               {isAdmin && (
-                                <button type="button" onClick={() => { handleTrashOrDelete(item); setOpenMenuId(null); }} className={`w-full px-3 py-2 text-xs flex items-center gap-2 cursor-pointer ${p.isMono ? '' : 'text-rose-500'} ${p.hoverBg}`}>
+                                <button type="button" onClick={() => { handleTrashOrDelete(item); setOpenMenuId(null); }} className={`w-full px-3 py-2 text-xs flex items-center gap-2 cursor-pointer ${p.isMono ? '' : p.isLight ? 'text-rose-700' : 'text-rose-400'} ${p.hoverBg}`}>
                                   <Trash2 size={13} /> {inTrash ? 'Delete Forever' : 'Move to Trash'}
                                 </button>
                               )}
@@ -2392,7 +2556,7 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
                               <div className="inline-flex items-center gap-1">
                                 {inTrash ? (
                                   isAdmin && (
-                                    <button type="button" onClick={() => void handleRestoreItem(item)} title="Restore" className={`w-8 h-8 rounded-lg flex items-center justify-center cursor-pointer text-emerald-500 ${p.hoverBg}`}>
+                                    <button type="button" onClick={() => void handleRestoreItem(item)} title="Restore" className={`w-8 h-8 rounded-lg flex items-center justify-center cursor-pointer ${p.isMono ? '' : p.isLight ? 'text-emerald-700' : 'text-emerald-400'} ${p.hoverBg}`}>
                                       <RotateCcw size={14} />
                                     </button>
                                   )
@@ -2416,7 +2580,7 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
                                   </>
                                 )}
                                 {isAdmin && (
-                                  <button type="button" onClick={() => handleTrashOrDelete(item)} title={inTrash ? 'Delete Forever' : 'Move to Trash'} className={`w-8 h-8 rounded-lg flex items-center justify-center cursor-pointer ${p.muted} hover:text-rose-500 ${p.hoverBg}`}>
+                                  <button type="button" onClick={() => handleTrashOrDelete(item)} title={inTrash ? 'Delete Forever' : 'Move to Trash'} className={`w-8 h-8 rounded-lg flex items-center justify-center cursor-pointer ${p.muted} ${p.isMono ? '' : p.isLight ? 'hover:text-rose-700' : 'hover:text-rose-400'} ${p.hoverBg}`}>
                                     <Trash2 size={14} />
                                   </button>
                                 )}
@@ -2570,9 +2734,22 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
           maxUploadMb={vaultSettings.maxUploadMb}
           defaultDuplicateMode={vaultSettings.defaultDuplicateMode}
           isSecret={isSecretScopeActive}
-          onItemUploaded={(item) => {
-            if (isSecretScopeActive) setSecretItems((prev) => upsertItemList(prev, item));
-            else setMainItems((prev) => upsertItemList(prev, item));
+          onItemUploaded={(item, revision) => {
+            if (isSecretScopeActive) {
+              setSecretItems((prev) => upsertItemList(prev, item));
+              if (typeof revision === 'number') {
+                secretRevisionRef.current = revision;
+                setSecretRevision(revision);
+              }
+              publishVaultBroadcast({ sourceId: sourceIdRef.current, scope: 'private', action: 'upsert', item, timestamp: Date.now() });
+            } else {
+              setMainItems((prev) => upsertItemList(prev, item));
+              if (typeof revision === 'number') {
+                mainRevisionRef.current = revision;
+                setMainRevision(revision);
+              }
+              publishVaultBroadcast({ sourceId: sourceIdRef.current, scope: 'vault', action: 'upsert', item, timestamp: Date.now() });
+            }
           }}
           onClose={() => setUploadOpen(false)}
         />

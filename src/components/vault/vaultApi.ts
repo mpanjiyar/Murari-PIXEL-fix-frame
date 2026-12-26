@@ -163,11 +163,13 @@ export async function vaultRequest<T = any>(
               : 'Received an unexpected server response. Please refresh and retry.'
             : response.status === 401
               ? 'Authentication required.'
-              : response.status === 429
-                ? 'Too many attempts. Please wait briefly and try again.'
-                : response.status >= 500
-                  ? 'Vault service is temporarily unavailable. Please retry.'
-                  : 'Request could not be completed. Please try again.');
+              : response.status === 404
+                ? 'Vault endpoint could not be reached. Please refresh the page and try again.'
+                : response.status === 429
+                  ? 'Too many attempts. Please wait briefly and try again.'
+                  : response.status >= 500
+                    ? 'Vault service is temporarily unavailable. Please retry.'
+                    : 'Request could not be completed. Please try again.');
 
       const result: VaultApiResult<T> = {
         ok: response.ok && Boolean(data),
