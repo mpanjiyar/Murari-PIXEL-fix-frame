@@ -202,7 +202,12 @@ export const VaultAuthGate: React.FC<VaultAuthGateProps> = ({
   const confettiPieces = React.useMemo(() => buildConfettiPieces(toggleAccent), [toggleAccent]);
 
   useEffect(() => {
-    if (externalError) setError(extractVaultErrorMessage(externalError, 'Unable to verify credentials.'));
+    if (externalError) {
+      setError(extractVaultErrorMessage(externalError, 'Unable to verify credentials.'));
+      setIsVerified(false);
+      setVerifiedBurstKey(0);
+      setIsSubmitting(false);
+    }
   }, [externalError]);
 
   useEffect(() => {

@@ -204,7 +204,10 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
   const [secretRemainingSec, setSecretRemainingSec] = useState(0);
   const [secretAuthError, setSecretAuthError] = useState<string | null>(null);
   const [secretNeedsReload, setSecretNeedsReload] = useState(false);
+  const [secretGateKey, setSecretGateKey] = useState(0);
   const secretRevealTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const secretUnlockedAtRef = useRef<number>(0);
+  const vaultRootRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     return () => {
@@ -332,6 +335,20 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
     }
   }, []);
 
+  const refreshAuthStatusSilent = useCallback(async () => {
+    try {
+      const res = await vaultRequest('/api/vault/auth-status', { retry: false });
+      if (res.ok && res.data) {
+        setMainInitialized(Boolean(res.data.initialized));
+        setSecretInitialized(Boolean(res.data.secretInitialized));
+        setAdminResetAvailable(Boolean(res.data.adminResetAvailable));
+        setOwnerGoogleResetAvailable(res.data.ownerGoogleResetAvailable !== false);
+      }
+    } catch {
+      // non-fatal background refresh
+    }
+  }, []);
+
   useEffect(() => {
     if (!isOpen && !isEmbeddedTab && !isFullScreenPage) return;
     void fetchAuthStatus();
@@ -430,6 +447,7 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
   }, []);
 
   const applySecretAuthSuccess = useCallback((data: any) => {
+    secretUnlockedAtRef.current = Date.now();
     setPrivateToken(data.privateToken);
     privateTokenRef.current = data.privateToken;
     const exp = typeof data.expiresAt === 'number'
@@ -440,6 +458,8 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
     setSecretInitialized(true);
     setSecretAuthError(null);
     setSecretNeedsReload(false);
+    setActiveSecretFolder('ALL');
+    setSecretTrashMode(false);
     if (Array.isArray(data.items)) setSecretItems(data.items);
     if (Array.isArray(data.folders)) setSecretFolders(data.folders);
     if (typeof data.revision === 'number') {
@@ -619,7 +639,11 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
             setPrivateToken(res.data.privateToken);
             privateTokenRef.current = res.data.privateToken;
             if (typeof res.data.privateExpiresAt === 'number') setPrivateExpiresAt(res.data.privateExpiresAt);
-          } else if (privateTokenRef.current && res.data.privateActive === false) {
+          } else if (
+            privateTokenRef.current &&
+            res.data.privateActive === false &&
+            Date.now() - secretUnlockedAtRef.current > 5000
+          ) {
             clearSecretSession('Secret Vault locked after inactivity.', true);
           }
         }
@@ -1072,6 +1096,7 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
       secretRevealTimerRef.current = null;
     }
 
+    secretUnlockedAtRef.current = Date.now();
     if (prefersReducedMotion) {
       applySecretAuthSuccess(res.data);
       showToast('success', 'Secret Vault unlocked.');
@@ -1081,7 +1106,7 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
         secretRevealTimerRef.current = null;
         applySecretAuthSuccess(authPayload);
         showToast('success', 'Secret Vault unlocked.');
-      }, 620);
+      }, 420);
     }
     return { ok: true };
   };
@@ -1868,13 +1893,32 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
               data-active={isSecretView || isSecretUnlocked ? 'true' : 'false'}
               aria-pressed={isSecretView}
               onClick={() => {
+                if (secretRevealTimerRef.current) {
+                  clearTimeout(secretRevealTimerRef.current);
+                  secretRevealTimerRef.current = null;
+                }
                 setSecretAuthError(null);
                 setSecretNeedsReload(false);
-                setActiveView(SECRET_VAULT_KEY);
                 setSecretTrashMode(false);
+                setActiveSecretFolder('ALL');
+                setActiveView(SECRET_VAULT_KEY);
                 setSidebarOpen(false);
+                if (!privateTokenRef.current) {
+                  setSecretGateKey((k) => k + 1);
+                  void refreshAuthStatusSilent();
+                }
+                if (isEmbeddedTab && vaultRootRef.current) {
+                  const prefersReduced =
+                    typeof window !== 'undefined' &&
+                    typeof window.matchMedia === 'function' &&
+                    window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+                  vaultRootRef.current.scrollIntoView({
+                    behavior: prefersReduced ? 'auto' : 'smooth',
+                    block: 'start'
+                  });
+                }
               }}
-              className={`group vault-spring-trigger ${
+              className={`group vault-spring-trigger isolate z-10 touch-manipulation ${
                 p.isMono
                   ? 'vault-spring-trigger--mono'
                   : p.isLight
@@ -2026,7 +2070,7 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
   const inTrash = isSecretScopeActive ? secretTrashMode : isMainTrash;
 
   return (
-    <div className={`${shellClass} ${p.shellBg} flex relative`}>
+    <div ref={vaultRootRef} className={`${shellClass} ${p.shellBg} flex relative scroll-mt-20`}>
       {/* Desktop Sidebar */}
       <aside className={`hidden lg:block w-[264px] shrink-0 ${isEmbeddedTab ? 'self-stretch' : 'sticky top-0 h-screen'}`}>
         {sidebarContent}
@@ -2156,7 +2200,7 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
         <main className="flex-1 p-4 sm:p-6 max-w-7xl w-full mx-auto space-y-5">
           {isSecretView && !isSecretUnlocked && isAdmin ? (
             <VaultAuthGate
-              key="secret-vault-gate"
+              key={`secret-vault-gate-${secretGateKey}`}
               mode="private"
               currentTheme={currentTheme}
               initialized={secretInitialized}

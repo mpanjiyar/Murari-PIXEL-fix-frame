@@ -463,6 +463,8 @@ html, body {
   --vault-glow-rgb: 59, 130, 246;
   --vault-glow-secondary-rgb: 34, 211, 238;
   position: relative;
+  isolation: isolate;
+  touch-action: manipulation;
   transform: translate3d(0, 0, 0) scale(1);
   transition:
     transform 0.44s cubic-bezier(0.22, 1.48, 0.36, 1),

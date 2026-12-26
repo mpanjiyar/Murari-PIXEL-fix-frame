@@ -4125,7 +4125,7 @@ export function registerVaultRoutes(app: express.Application) {
     return res.json({ success: true, message: "Secret Vault locked." });
   });
 
-  app.post("/api/vault/private-folder/stream-ticket", requireVaultAuth, requireSecretVaultAuth, (req, res) => {
+  app.post("/api/vault/private-folder/stream-ticket", requireVaultAuth, requireVaultAdmin, requireSecretVaultAuth, (req, res) => {
     const vaultJti = (req as any).vaultSession.jti as string;
     const secretJti = (req as any).secretVaultJti as string;
     const ticket = issueSecretStreamTicket(vaultJti, secretJti, Date.now());
