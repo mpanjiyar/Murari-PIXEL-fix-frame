@@ -1,5 +1,95 @@
 [
   {
+    "id": "evt_1798302399280_a46144",
+    "timestamp": "2026-12-26T16:26:39.280Z",
+    "event": "auth_success",
+    "scope": "main",
+    "status": "success",
+    "message": "Main Vault unlocked (Administrator).",
+    "ipMasked": "2405:201:••••",
+    "device": "Windows · Chrome"
+  },
+  {
+    "id": "evt_1798302399270_7d27e5",
+    "timestamp": "2026-12-26T16:26:39.270Z",
+    "event": "session_locked",
+    "scope": "main",
+    "status": "success",
+    "message": "Main Vault locked by user.",
+    "ipMasked": "2405:201:••••",
+    "device": "Windows · Chrome"
+  },
+  {
+    "id": "evt_1798302399265_2a3df7",
+    "timestamp": "2026-12-26T16:26:39.265Z",
+    "event": "session_locked",
+    "scope": "main",
+    "status": "success",
+    "message": "Main Vault locked by user.",
+    "ipMasked": "2405:201:••••",
+    "device": "Windows · Chrome"
+  },
+  {
+    "id": "evt_1798302399258_44597d",
+    "timestamp": "2026-12-26T16:26:39.258Z",
+    "event": "session_locked",
+    "scope": "main",
+    "status": "success",
+    "message": "Main Vault locked by user.",
+    "ipMasked": "2405:201:••••",
+    "device": "Windows · Chrome"
+  },
+  {
+    "id": "evt_1798302399247_db492d",
+    "timestamp": "2026-12-26T16:26:39.247Z",
+    "event": "session_locked",
+    "scope": "main",
+    "status": "success",
+    "message": "Main Vault locked by user.",
+    "ipMasked": "2405:201:••••",
+    "device": "Windows · Chrome"
+  },
+  {
+    "id": "evt_1798302379907_2661a1",
+    "timestamp": "2026-12-26T16:26:19.907Z",
+    "event": "doc_created",
+    "scope": "main",
+    "status": "success",
+    "message": "Created \"12.26\".",
+    "ipMasked": "2405:201:••••",
+    "device": "Windows · Chrome"
+  },
+  {
+    "id": "evt_1798302335245_f25104",
+    "timestamp": "2026-12-26T16:25:35.245Z",
+    "event": "doc_created",
+    "scope": "secret",
+    "status": "success",
+    "message": "Created a Secret Vault item.",
+    "ipMasked": "2405:201:••••",
+    "device": "Windows · Chrome"
+  },
+  {
+    "id": "evt_1798302317574_3b6088",
+    "timestamp": "2026-12-26T16:25:17.574Z",
+    "event": "auth_success",
+    "scope": "secret",
+    "status": "success",
+    "message": "Secret Vault unlocked.",
+    "ipMasked": "2405:201:••••",
+    "device": "Windows · Chrome"
+  },
+  {
+    "id": "evt_1798302290056_4b423b",
+    "timestamp": "2026-12-26T16:24:50.056Z",
+    "event": "auth_success",
+    "scope": "main",
+    "status": "success",
+    "message": "Main Vault unlocked (Administrator).",
+    "ipMasked": "2405:201:••••",
+    "device": "Windows · Chrome"
+  },
+  {
     "id": "evt_1798298324187_77066c",
     "timestamp": "2026-12-26T15:18:44.187Z",
     "event": "auth_failed",

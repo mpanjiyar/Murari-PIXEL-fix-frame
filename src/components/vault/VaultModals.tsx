@@ -87,7 +87,7 @@ const ModalFrame: React.FC<{
       <div
         role="dialog"
         aria-modal="true"
-        className={`vault-modal-enter w-full ${maxWidth} max-h-[92vh] flex flex-col rounded-t-2xl sm:rounded-2xl border overflow-hidden ${p.modalBg} ${p.monoFont}`}
+        className={`vault-modal-enter w-full ${maxWidth} max-h-[92vh] flex flex-col rounded-t-2xl sm:rounded-2xl border overflow-hidden [&_h2]:font-['Plus_Jakarta_Sans','DM_Sans',sans-serif] [&_h2]:tracking-[-0.02em] [&_h3]:font-['Plus_Jakarta_Sans','DM_Sans',sans-serif] [&_h3]:tracking-[-0.015em] ${p.modalBg} ${p.monoFont}`}
       >
         {children}
       </div>

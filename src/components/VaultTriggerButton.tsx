@@ -36,15 +36,15 @@ export const VaultTriggerButton: React.FC<VaultTriggerButtonProps> = ({
 
   const surfaceClasses = isActive
     ? isMono
-      ? 'bg-white text-zinc-950 border-white shadow-[0_8px_24px_-6px_rgba(255,255,255,0.4)]'
+      ? 'bg-white text-zinc-950 border-white shadow-[0_1px_0_rgba(255,255,255,0.6)_inset,0_10px_28px_-6px_rgba(255,255,255,0.45),0_0_0_1px_rgba(255,255,255,0.4)]'
       : isLight
-      ? 'bg-brand text-white border-brand shadow-lg shadow-brand/30'
-      : 'bg-blue-600 text-white border-sky-400/80 shadow-[0_8px_26px_-6px_rgba(59,130,246,0.6)]'
+      ? 'bg-brand text-white border-brand shadow-[0_1px_0_rgba(255,255,255,0.32)_inset,0_10px_24px_-6px_color-mix(in_srgb,var(--brand-accent)_48%,transparent),0_2px_6px_rgba(15,23,42,0.14)]'
+      : 'bg-blue-600 text-white border-sky-300/85 shadow-[0_1px_0_rgba(255,255,255,0.35)_inset,0_10px_28px_-6px_rgba(59,130,246,0.65),0_2px_8px_rgba(2,6,23,0.45)]'
     : isLight
-    ? 'bg-white text-slate-800 border-slate-200/90 shadow-[0_2px_10px_-2px_rgba(15,23,42,0.08)] hover:border-brand/60 hover:text-slate-950 hover:shadow-lg hover:shadow-brand/20'
+    ? 'bg-white text-slate-800 border-slate-300/95 shadow-[0_1px_0_rgba(255,255,255,0.95)_inset,0_2px_4px_rgba(15,23,42,0.06),0_8px_18px_-8px_rgba(15,23,42,0.18)] hover:border-brand/70 hover:text-slate-950 hover:shadow-[0_1px_0_rgba(255,255,255,1)_inset,0_8px_22px_-6px_color-mix(in_srgb,var(--brand-accent)_28%,transparent),0_2px_6px_rgba(15,23,42,0.1)]'
     : isMono
-    ? 'bg-zinc-900/95 text-zinc-200 border-zinc-700/80 shadow-[0_4px_14px_rgba(0,0,0,0.45)] hover:border-white/70 hover:text-white hover:bg-zinc-800'
-    : 'bg-[#0D1424] text-slate-100 border-sky-300/20 shadow-[0_4px_18px_rgba(2,6,23,0.55)] hover:border-sky-400/70 hover:text-white hover:bg-[#111B31]';
+    ? 'bg-zinc-900/95 text-zinc-100 border-zinc-600/90 shadow-[0_1px_0_rgba(255,255,255,0.16)_inset,0_4px_12px_rgba(0,0,0,0.55),0_12px_24px_-10px_rgba(0,0,0,0.75)] hover:border-white/85 hover:text-white hover:bg-zinc-800'
+    : 'bg-[#0D1527] text-slate-100 border-sky-400/35 shadow-[0_1px_0_rgba(186,230,253,0.2)_inset,0_4px_14px_rgba(2,6,23,0.6),0_12px_26px_-10px_rgba(37,99,235,0.34)] hover:border-sky-300/80 hover:text-white hover:bg-[#121D36] hover:shadow-[0_1px_0_rgba(186,230,253,0.32)_inset,0_10px_28px_-8px_rgba(59,130,246,0.52),0_4px_12px_rgba(2,6,23,0.55)]';
 
   const dialAccentClass = isActive
     ? isMono
@@ -78,12 +78,25 @@ export const VaultTriggerButton: React.FC<VaultTriggerButtonProps> = ({
       aria-pressed={isActive}
       data-active={isActive ? 'true' : 'false'}
       title={ariaLabel}
-      className={`group vault-spring-trigger vault-spring-trigger--icon ${triggerToneClass} inline-flex items-center justify-center shrink-0 border cursor-pointer select-none focus:outline-none focus-visible:ring-2 ${
+      className={`group vault-spring-trigger vault-spring-trigger--icon ${triggerToneClass} inline-flex items-center justify-center shrink-0 border-[1.25px] cursor-pointer select-none focus:outline-none focus-visible:ring-2 ${
         isMono ? 'focus-visible:ring-white' : isLight ? 'focus-visible:ring-brand' : 'focus-visible:ring-sky-400'
       } focus-visible:ring-offset-1 ${
         isLight ? 'focus-visible:ring-offset-white' : 'focus-visible:ring-offset-[#060A13]'
       } ${dimensions} ${surfaceClasses} ${className}`}
     >
+      {/* Crisp top-edge specular hairline highlight */}
+      <span
+        aria-hidden="true"
+        className={`pointer-events-none absolute inset-x-1.5 top-[1px] h-px rounded-full ${
+          isActive
+            ? 'bg-white/55'
+            : isLight
+            ? 'bg-white/90'
+            : isMono
+            ? 'bg-white/25'
+            : 'bg-sky-200/35'
+        }`}
+      />
       {/* Subtle inner ambient sheen on hover/active */}
       <span
         aria-hidden="true"

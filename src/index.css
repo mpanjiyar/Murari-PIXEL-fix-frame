@@ -12,6 +12,32 @@
   --color-brand-hover: var(--brand-accent-hover);
 }
 
+/* Scoped typography system for TechVanta Vault (does not alter main portfolio sections) */
+.vault-font-ui {
+  font-family: 'DM Sans', ui-sans-serif, system-ui, -apple-system, sans-serif;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  font-feature-settings: 'cv02', 'cv03', 'cv04', 'cv11';
+  letter-spacing: 0.005em;
+}
+
+.vault-font-display {
+  font-family: 'Plus Jakarta Sans', 'DM Sans', ui-sans-serif, system-ui, sans-serif;
+  letter-spacing: -0.02em;
+  text-wrap: balance;
+}
+
+.vault-font-mono {
+  font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-variant-numeric: tabular-nums;
+}
+
+.vault-font-ui.font-mono,
+.vault-font-ui .font-mono {
+  font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-variant-numeric: tabular-nums;
+}
+
 /* 
  * MOBILE PREMIUM GRAPHICS & LAYOUT OPTIMIZATION ENGINE
  * Target screens: max-width 639px (standard mobile device viewport breakpoint)
@@ -37,6 +63,24 @@
   /* Isolated paint & layout containment for 60fps gallery scrolling without breaking observers */
   .gallery-card-opt {
     contain: layout style paint;
+  }
+
+  /* Skip off-screen layout/paint for large below-the-fold sections */
+  .perf-section {
+    content-visibility: auto;
+    contain-intrinsic-size: auto 600px;
+  }
+
+  /* Contain modal/drawer scroll chaining on mobile */
+  .overscroll-contain-safe {
+    overscroll-behavior-y: contain;
+    -webkit-overflow-scrolling: touch;
+  }
+}
+
+@keyframes shimmer {
+  100% {
+    transform: translateX(100%);
   }
 }
 
@@ -319,6 +363,16 @@
   .overflow-y-auto, .overflow-x-auto {
     -webkit-overflow-scrolling: touch;
   }
+
+  /* Lighter backdrop blur on mobile GPUs prevents scroll jank while keeping glassy feel */
+  .backdrop-blur-3xl,
+  .backdrop-blur-2xl,
+  .backdrop-blur-xl {
+    --tw-backdrop-blur: blur(8px);
+  }
+  .backdrop-blur-lg {
+    --tw-backdrop-blur: blur(6px);
+  }
 }
 
 /* Global Rendering & Interaction Optimization */
@@ -326,10 +380,28 @@
   -webkit-tap-highlight-color: transparent;
 }
 
+button,
+a,
+[role="button"],
+summary,
+select,
+input,
+textarea {
+  touch-action: manipulation;
+}
+
 html, body {
   overflow-x: clip;
   scroll-behavior: smooth;
   text-rendering: optimizeLegibility;
+}
+
+/* Safe-area padding helper for notched mobile viewports */
+@supports (padding: max(0px)) {
+  body {
+    padding-left: env(safe-area-inset-left, 0px);
+    padding-right: env(safe-area-inset-right, 0px);
+  }
 }
 
 /* Respect user accessibility preferences */
@@ -465,6 +537,10 @@ html, body {
   position: relative;
   isolation: isolate;
   touch-action: manipulation;
+  box-shadow:
+    0 1px 0 rgba(255, 255, 255, 0.14) inset,
+    0 3px 10px -2px rgba(2, 6, 23, 0.28),
+    0 8px 20px -10px rgba(var(--vault-glow-rgb), 0.28);
   transform: translate3d(0, 0, 0) scale(1);
   transition:
     transform 0.44s cubic-bezier(0.22, 1.48, 0.36, 1),

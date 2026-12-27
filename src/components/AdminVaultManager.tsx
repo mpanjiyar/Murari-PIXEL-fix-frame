@@ -190,39 +190,64 @@ export const AdminVaultManager: React.FC<AdminVaultManagerProps> = ({ adminKey, 
     }
   }, []);
 
-  // Quiet background keepalive (no 1Hz re-render loop)
+  // Activity-gated keepalive: only extends session after genuine user interaction (never defeats 5-min idle auto-lock)
+  const lastActivityRef = useRef<number>(Date.now());
+  const lastPingRef = useRef<number>(0);
+  const pingInFlightRef = useRef<boolean>(false);
   useEffect(() => {
     if (!vaultToken || !expiresAt) return;
-    const pingIfNeeded = async () => {
-      const left = expiresAt - Date.now();
-      if (left > 90_000) return;
-      const res = await vaultRequest('/api/vault/session/ping', {
-        method: 'POST',
-        token: tokenRef.current,
-        retry: false
-      });
-      if (res.status === 401) {
-        clearSession('Session expired. Please sign in again.');
-        return;
-      }
-      if (res.ok && res.data?.token) {
-        setVaultToken(res.data.token);
-        tokenRef.current = res.data.token;
-        if (typeof res.data.expiresAt === 'number') setExpiresAt(res.data.expiresAt);
-        if (res.data.role === 'admin' || res.data.role === 'viewer') setUserRole(res.data.role);
+    lastActivityRef.current = Date.now();
+    const sendActivityPing = async () => {
+      const now = Date.now();
+      if (pingInFlightRef.current) return;
+      if (now - lastPingRef.current < 25_000) return;
+      if (lastActivityRef.current <= lastPingRef.current) return;
+      pingInFlightRef.current = true;
+      lastPingRef.current = now;
+      try {
+        const res = await vaultRequest('/api/vault/session/ping', {
+          method: 'POST',
+          token: tokenRef.current,
+          retry: false
+        });
+        if (res.status === 401) {
+          clearSession('Session expired. Please sign in again.');
+          return;
+        }
+        if (res.ok && res.data?.token) {
+          setVaultToken(res.data.token);
+          tokenRef.current = res.data.token;
+          if (typeof res.data.expiresAt === 'number') setExpiresAt(res.data.expiresAt);
+          if (res.data.role === 'admin' || res.data.role === 'viewer') setUserRole(res.data.role);
+        }
+      } finally {
+        pingInFlightRef.current = false;
       }
     };
-    const timer = setInterval(() => { void pingIfNeeded(); }, 30_000);
-    return () => clearInterval(timer);
+    const onActivity = () => {
+      lastActivityRef.current = Date.now();
+      void sendActivityPing();
+    };
+    const evts: Array<keyof WindowEventMap> = ['pointerdown', 'keydown', 'touchstart', 'scroll'];
+    evts.forEach((ev) => window.addEventListener(ev, onActivity, { passive: true }));
+    const expiryCheck = setInterval(() => {
+      if (expiresAt && Date.now() >= expiresAt) {
+        clearSession('Session locked automatically after inactivity.');
+      }
+    }, 5_000);
+    return () => {
+      evts.forEach((ev) => window.removeEventListener(ev, onActivity));
+      clearInterval(expiryCheck);
+    };
   }, [vaultToken, expiresAt, clearSession]);
 
-  const refreshFiles = useCallback(async (forceFull = true) => {
+  const refreshFiles = useCallback(async (forceFull = true, passive = false) => {
     if (!tokenRef.current) return;
-    setRefreshing(true);
+    if (!passive) setRefreshing(true);
     const rev = mainRevisionRef.current;
     const url = !forceFull && rev > 0 ? `/api/vault/items?since=${rev}` : '/api/vault/items';
-    const res = await vaultRequest(url, { token: tokenRef.current, retry: true });
-    setRefreshing(false);
+    const res = await vaultRequest(url, { token: tokenRef.current, retry: true, passive });
+    if (!passive) setRefreshing(false);
     if (res.status === 401) {
       clearSession('Session expired. Please sign in again.');
       return;
@@ -233,6 +258,7 @@ export const AdminVaultManager: React.FC<AdminVaultManagerProps> = ({ adminKey, 
         if (Array.isArray(res.data.folders)) setFolders(res.data.folders);
       }
       if (typeof res.data.revision === 'number') mainRevisionRef.current = res.data.revision;
+      if (typeof res.data.expiresAt === 'number') setExpiresAt(res.data.expiresAt);
     }
   }, [clearSession]);
 
@@ -265,7 +291,8 @@ export const AdminVaultManager: React.FC<AdminVaultManagerProps> = ({ adminKey, 
         const res = await vaultRequest('/api/vault/stream-ticket', {
           method: 'POST',
           token: tokenRef.current,
-          retry: false
+          retry: false,
+          passive: true
         });
         if (closed) return;
         if (res.status === 401) {
@@ -284,7 +311,7 @@ export const AdminVaultManager: React.FC<AdminVaultManagerProps> = ({ adminKey, 
         try {
           const payload = JSON.parse(ev.data);
           if (typeof payload.revision === 'number' && payload.revision !== mainRevisionRef.current) {
-            void refreshFiles(false);
+            void refreshFiles(false, true);
           }
         } catch { /* ignore */ }
       });
@@ -330,11 +357,11 @@ export const AdminVaultManager: React.FC<AdminVaultManagerProps> = ({ adminKey, 
       else if (msg.action === 'upsert' && msg.item) setItems((prev) => upsertItemList(prev, msg.item!));
       else if (msg.action === 'delete' && msg.id) setItems((prev) => prev.filter((it) => it.id !== msg.id));
       else if (msg.action === 'folders' && msg.folders) setFolders(msg.folders);
-      else if (msg.action === 'sync') void refreshFiles(false);
+      else if (msg.action === 'sync') void refreshFiles(false, true);
     });
 
     const onFocus = () => {
-      if (document.visibilityState === 'visible') void refreshFiles(false);
+      if (document.visibilityState === 'visible') void refreshFiles(false, true);
     };
     window.addEventListener('focus', onFocus);
     document.addEventListener('visibilitychange', onFocus);
@@ -676,7 +703,7 @@ export const AdminVaultManager: React.FC<AdminVaultManagerProps> = ({ adminKey, 
           </div>
           <div className="min-w-0">
             <div className="flex items-center gap-2">
-              <h2 className={`text-base font-semibold truncate ${p.heading}`}>TechVanta Vault Admin</h2>
+              <h2 className={`text-lg font-semibold leading-tight truncate vault-font-display ${p.heading}`}>TechVanta Vault Admin</h2>
               <span className={`text-xs font-medium shrink-0 ${p.accentText}`}>· Admin</span>
             </div>
             <p className={`text-xs ${p.muted}`}>Storage overview, permissions, sync status, and Main Vault management.</p>

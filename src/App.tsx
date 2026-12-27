@@ -96,9 +96,9 @@ import {
   RotateCcw
 } from 'lucide-react';
 import { motion, AnimatePresence, Reorder } from 'motion/react';
-import { BIOS_BOOT_KEYS_DATABASE, BiosBootKeyInfo } from './biosData';
-import { BEEP_CODES_DATABASE, BeepCodeInfo } from './beepData';
-import { SHORTCUTS_DATABASE, ShortcutCategory, KeyboardShortcut } from './shortcutsData';
+import type { BiosBootKeyInfo } from './biosData';
+import type { BeepCodeInfo } from './beepData';
+import type { ShortcutCategory, KeyboardShortcut } from './shortcutsData';
 import {
   INITIAL_GALLERY_ITEMS,
   INITIAL_IT_SERVICES,
@@ -153,10 +153,14 @@ const PrivacyPolicyPage = React.lazy(() => import('./components/PrivacyPolicyPag
 const loadPixelFixVaultModule = () => import('./components/PixelFixVault');
 const PixelFixVault = React.lazy(() => loadPixelFixVaultModule().then(m => ({ default: m.PixelFixVault })));
 if (typeof window !== 'undefined') {
-  const schedulePrefetch = (window as any).requestIdleCallback || ((cb: () => void) => setTimeout(cb, 1200));
-  schedulePrefetch(() => {
-    loadPixelFixVaultModule().catch(() => {});
-  });
+  const navConn = (navigator as Navigator & { connection?: { saveData?: boolean; effectiveType?: string } }).connection;
+  const isConstrained = Boolean(navConn?.saveData || navConn?.effectiveType === '2g' || navConn?.effectiveType === 'slow-2g');
+  if (!isConstrained) {
+    const schedulePrefetch = (window as any).requestIdleCallback || ((cb: () => void) => setTimeout(cb, 2800));
+    schedulePrefetch(() => {
+      loadPixelFixVaultModule().catch(() => {});
+    }, { timeout: 5000 });
+  }
 }
 const AdminVaultManager = React.lazy(() => import('./components/AdminVaultManager').then(m => ({ default: m.AdminVaultManager })));
 const AdminPartnerDealsManager = React.lazy(() => import('./components/AdminPartnerDealsManager').then(m => ({ default: m.AdminPartnerDealsManager })));
@@ -872,6 +876,36 @@ export default function App() {
   // Keyboard Shortcuts States
   const [selectedShortcutCategory, setSelectedShortcutCategory] = useState<string>('');
   const [shortcutsSearchQuery, setShortcutsSearchQuery] = useState<string>('');
+
+  // On-demand lazy-loaded technical reference datasets (keeps initial JS bundle lean)
+  const [biosDatabase, setBiosDatabase] = useState<BiosBootKeyInfo[]>([]);
+  const [beepDatabase, setBeepDatabase] = useState<BeepCodeInfo[]>([]);
+  const [shortcutsDatabase, setShortcutsDatabase] = useState<ShortcutCategory[]>([]);
+
+  useEffect(() => {
+    let active = true;
+    if (activeTab === 'bios') {
+      if (biosDatabase.length === 0) {
+        import('./biosData').then((m) => {
+          if (active) setBiosDatabase(m.BIOS_BOOT_KEYS_DATABASE);
+        }).catch(() => {});
+      }
+      if (shortcutsDatabase.length === 0) {
+        import('./shortcutsData').then((m) => {
+          if (active) setShortcutsDatabase(m.SHORTCUTS_DATABASE);
+        }).catch(() => {});
+      }
+    } else if (activeTab === 'beep') {
+      if (beepDatabase.length === 0) {
+        import('./beepData').then((m) => {
+          if (active) setBeepDatabase(m.BEEP_CODES_DATABASE);
+        }).catch(() => {});
+      }
+    }
+    return () => {
+      active = false;
+    };
+  }, [activeTab, biosDatabase.length, beepDatabase.length, shortcutsDatabase.length]);
 
   // Automatically reset visible beep count when filters change to ensure lightning fast, lag-free rendering
   useEffect(() => {
@@ -4602,7 +4636,7 @@ export default function App() {
   }, [itServices, photoServices, packageCategoryFilter, packageSearchQuery]);
 
   const filteredBiosKeys = useMemo(() => {
-    return BIOS_BOOT_KEYS_DATABASE.filter(item => {
+    return biosDatabase.filter(item => {
       // 1. Device Type Filter (laptop, desktop, motherboard)
       if (selectedBiosType !== 'all') {
         if (selectedBiosType === 'laptop' && item.type !== 'laptop' && item.type !== 'all') return false;
@@ -4633,10 +4667,10 @@ export default function App() {
 
       return true;
     });
-  }, [selectedBiosType, selectedBiosBrand, biosSearchQuery]);
+  }, [biosDatabase, selectedBiosType, selectedBiosBrand, biosSearchQuery]);
 
   const filteredBeepKeys = useMemo(() => {
-    let result = BEEP_CODES_DATABASE;
+    let result = beepDatabase;
 
     // Filter by Brand/OEM
     if (selectedBeepBrand !== 'all') {
@@ -4713,14 +4747,14 @@ export default function App() {
     }
 
     return result;
-  }, [selectedBeepBrand, selectedBeepComponent, selectedBeepSeverity, customSequence, beepSearchQuery]);
+  }, [beepDatabase, selectedBeepBrand, selectedBeepComponent, selectedBeepSeverity, customSequence, beepSearchQuery]);
 
   const filteredShortcuts = useMemo(() => {
     const query = shortcutsSearchQuery.toLowerCase().trim();
     if (!query) return null;
 
     const results: { categoryId: string; categoryName: string; categoryColor: string; shortcut: KeyboardShortcut }[] = [];
-    SHORTCUTS_DATABASE.forEach(category => {
+    shortcutsDatabase.forEach(category => {
       category.shortcuts.forEach(shortcut => {
         const matchesDesc = shortcut.description.toLowerCase().includes(query);
         const matchesKeys = shortcut.keys.some(k => k.toLowerCase().includes(query));
@@ -4735,7 +4769,7 @@ export default function App() {
       });
     });
     return results;
-  }, [shortcutsSearchQuery]);
+  }, [shortcutsDatabase, shortcutsSearchQuery]);
 
   const playBeepPattern = (itemId: string, beats: ('S' | 'L' | 'P')[]) => {
     try {
@@ -4829,7 +4863,7 @@ export default function App() {
   }
 
   return (
-    <div className={`min-h-screen w-full overflow-x-hidden ${s.bg} transition-colors duration-300 relative selection:bg-brand selection:text-white pb-12`}>
+    <div className={`min-h-[100dvh] w-full overflow-x-clip ${s.bg} transition-colors duration-300 relative selection:bg-brand selection:text-white pb-12`}>
       {/* Admin Quick Status Control Ribbon */}
       {isAuthorized && (
         <div className="sticky top-0 z-50 bg-brand text-white py-2 px-4 shadow-xl flex flex-col sm:flex-row items-center justify-between text-xs font-semibold gap-2">
@@ -4954,7 +4988,7 @@ export default function App() {
               }}
               aria-label="Pixel Frame"
               title="Pixel Frame"
-              className={`group flex items-center justify-center rounded-lg p-1 transition-all duration-300 cursor-pointer shrink-0 ${
+              className={`group flex items-center justify-center rounded-lg p-1 transition-colors duration-200 cursor-pointer shrink-0 ${
                 currentTheme === 'light'
                   ? 'hover:bg-slate-100/80'
                   : 'hover:bg-white/5'
@@ -4964,6 +4998,7 @@ export default function App() {
                 <img
                   src={logoUrl}
                   alt="Pixel Frame Logo"
+                  decoding="async"
                   className="w-7 h-7 sm:w-8 sm:h-8 shrink-0 object-contain rounded-md transition-transform duration-300 group-hover:scale-105"
                   referrerPolicy="no-referrer"
                 />
@@ -4999,7 +5034,7 @@ export default function App() {
                   }}
                   onMouseEnter={() => setHoveredTab(tab.id)}
                   onMouseLeave={() => setHoveredTab(null)}
-                  className={`relative px-2 lg:px-3 xl:px-3.5 py-1.5 rounded-full text-[8.5px] lg:text-[9px] xl:text-[9.5px] uppercase tracking-[0.06em] lg:tracking-[0.12em] xl:tracking-[0.14em] font-black transition-all duration-300 outline-none cursor-pointer text-center select-none whitespace-nowrap ${
+                  className={`relative px-2 lg:px-3 xl:px-3.5 py-1.5 rounded-full text-[8.5px] lg:text-[9px] xl:text-[9.5px] uppercase tracking-[0.06em] lg:tracking-[0.12em] xl:tracking-[0.14em] font-black transition-colors duration-200 outline-none cursor-pointer text-center select-none whitespace-nowrap ${
                     activeTab === tab.id
                       ? 'text-white'
                       : currentTheme === 'light'
@@ -5047,7 +5082,7 @@ export default function App() {
               <button
                 onClick={() => setCurrentTheme('normal')}
                 title="Cyber Dark (Brand Accent)"
-                className={`p-1.5 rounded-md text-xs transition-all cursor-pointer ${
+                className={`p-1.5 rounded-md text-xs transition-colors cursor-pointer ${
                   currentTheme === 'normal'
                     ? 'bg-brand text-white shadow-sm'
                     : 'text-slate-500 hover:text-brand'
@@ -5058,7 +5093,7 @@ export default function App() {
               <button
                 onClick={() => setCurrentTheme('mono')}
                 title="Noir Monochrome"
-                className={`p-1.5 rounded-md text-xs transition-all cursor-pointer ${
+                className={`p-1.5 rounded-md text-xs transition-colors cursor-pointer ${
                   currentTheme === 'mono'
                     ? 'bg-zinc-800 text-white'
                     : 'text-slate-500 hover:text-slate-300 dark:hover:text-white'
@@ -5069,7 +5104,7 @@ export default function App() {
               <button
                 onClick={() => setCurrentTheme('light')}
                 title="Alabaster Elegant"
-                className={`p-1.5 rounded-md text-xs transition-all cursor-pointer ${
+                className={`p-1.5 rounded-md text-xs transition-colors cursor-pointer ${
                   currentTheme === 'light'
                     ? 'bg-white text-slate-900 shadow-sm border border-slate-200'
                     : 'text-slate-500 hover:text-slate-900'
@@ -5087,7 +5122,7 @@ export default function App() {
                 setReelsModalInitialTab('checkout');
                 setIsReelsModalOpen(true);
               }}
-              className="hidden xl:inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-[10px] font-mono font-black uppercase tracking-wider bg-gradient-to-r from-amber-400 via-orange-400 to-amber-500 text-slate-950 shadow-md hover:shadow-amber-500/30 border border-amber-300/40 transition-all cursor-pointer whitespace-nowrap shrink-0"
+              className="hidden xl:inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-[10px] font-mono font-black uppercase tracking-wider bg-gradient-to-r from-amber-400 via-orange-400 to-amber-500 text-slate-950 shadow-md hover:shadow-amber-500/30 border border-amber-300/40 transition-[transform,box-shadow] cursor-pointer whitespace-nowrap shrink-0"
             >
               <Sparkles size={11} className="stroke-[2.5]" />
               <span>PUJA OFFER · ₹199</span>
@@ -5098,14 +5133,14 @@ export default function App() {
               whileTap={{ scale: 0.92 }}
               whileHover={{ scale: 1.05 }}
               onClick={() => setIsMobileMenuOpen(!isMobileMenuOpen)}
-              className={`md:hidden p-2 rounded-lg border transition-all cursor-pointer shrink-0 ${
+              className={`md:hidden min-w-[40px] min-h-[40px] flex items-center justify-center rounded-lg border transition-colors cursor-pointer shrink-0 ${
                 currentTheme === 'light'
                   ? 'border-slate-200 hover:bg-slate-100 text-slate-700'
                   : 'border-white/10 hover:bg-white/5 text-slate-300'
               }`}
               aria-label="Toggle Navigation Menu"
             >
-              {isMobileMenuOpen ? <X size={16} /> : <Menu size={16} />}
+              {isMobileMenuOpen ? <X size={18} /> : <Menu size={18} />}
             </motion.button>
           </div>
 
@@ -5198,6 +5233,7 @@ export default function App() {
                       <img
                         src={logoUrl}
                         alt="Pixel Frame Logo"
+                        decoding="async"
                         className="w-6 h-6 shrink-0 object-contain rounded-md"
                         referrerPolicy="no-referrer"
                       />
@@ -7222,6 +7258,8 @@ export default function App() {
                       <img
                         src={t.avatar || 'https://images.unsplash.com/photo-1544005313-94ddf0286df2?auto=format&fit=crop&q=80&w=150'}
                         alt={`${t.name} avatar`}
+                        loading="lazy"
+                        decoding="async"
                         className={`w-7 h-7 sm:w-9 sm:h-9 rounded-full object-cover border shrink-0 ${
                           currentTheme === 'light' ? 'border-slate-200' : 'border-white/10'
                         }`}
@@ -7525,6 +7563,8 @@ export default function App() {
                       <img
                         src={t.avatar || 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?q=80&w=150'}
                         alt="customer avatar reviews"
+                        loading="lazy"
+                        decoding="async"
                         className={`w-7 h-7 sm:w-10 sm:h-10 rounded-full object-cover border ${
                           currentTheme === 'light' ? 'border-slate-200' : 'border-white/10'
                         }`}
@@ -9116,7 +9156,7 @@ export default function App() {
 
               <div className="flex flex-col items-end gap-1 shrink-0">
                 <span className={`text-[10px] font-mono uppercase font-bold tracking-wider px-3 py-1 rounded-full border ${s.badge}`}>
-                  {BIOS_BOOT_KEYS_DATABASE.length} Manufacturers Cached
+                  {biosDatabase.length > 0 ? `${biosDatabase.length} Manufacturers Cached` : 'Loading database...'}
                 </span>
                 <span className="text-[10px] text-emerald-500 font-bold flex items-center gap-1">
                   <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" /> Offline Access Ready
@@ -9213,7 +9253,7 @@ export default function App() {
                         — OR TAP A BRAND BELOW TO DISCOVER KEYS —
                       </p>
                       <div className="grid grid-cols-2 sm:grid-cols-4 md:grid-cols-6 gap-2 max-w-4xl mx-auto">
-                        {Array.from(new Set(BIOS_BOOT_KEYS_DATABASE.map(item => item.brand)))
+                        {Array.from(new Set(biosDatabase.map(item => item.brand)))
                           .sort()
                           .map(bName => (
                             <button
@@ -9436,7 +9476,7 @@ export default function App() {
                     >
                       {/* Uniform Width and Height Category Cards */}
                       <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-3 max-w-4xl mx-auto">
-                        {SHORTCUTS_DATABASE.map((category) => {
+                        {shortcutsDatabase.map((category) => {
                           const isActive = selectedShortcutCategory === category.id;
                           
                           // Accent mapping for premium styling and vibrant dynamic interactive states
@@ -9524,7 +9564,7 @@ export default function App() {
                       {/* Active Category Shortcuts List - Smooth Height Expand/Collapse */}
                       <AnimatePresence initial={false}>
                         {(() => {
-                          const activeCat = SHORTCUTS_DATABASE.find(c => c.id === selectedShortcutCategory);
+                          const activeCat = shortcutsDatabase.find(c => c.id === selectedShortcutCategory);
                           if (!activeCat) return null;
                           return (
                             <motion.div
@@ -9783,7 +9823,7 @@ export default function App() {
                   const components: Record<string, number> = { 'ram': 0, 'cpu': 0, 'gpu/video': 0, 'motherboard/chipset': 0, 'bios/cmos': 0, 'thermal': 0, 'keyboard': 0, 'display': 0 };
                   const severities: Record<string, number> = { 'critical': 0, 'high': 0, 'medium': 0, 'low': 0 };
 
-                  BEEP_CODES_DATABASE.forEach(item => {
+                  beepDatabase.forEach(item => {
                     const bKey = item.biosBrand.toLowerCase();
                     const cKey = item.affectedComponent.toLowerCase();
                     const sKey = item.severity.toLowerCase();
@@ -10038,7 +10078,7 @@ export default function App() {
                           <span className="block text-[9px] uppercase font-black tracking-wider text-slate-400 font-mono">BIOS Brand / OEM</span>
                           <div className="flex flex-wrap gap-1.5">
                             {[
-                              { id: 'all', label: 'All BIOS', count: BEEP_CODES_DATABASE.length },
+                              { id: 'all', label: 'All BIOS', count: beepDatabase.length },
                               { id: 'ami bios', label: 'AMI', count: brands['ami bios'] },
                               { id: 'award bios', label: 'Award', count: brands['award bios'] },
                               { id: 'phoenix bios', label: 'Phoenix', count: brands['phoenix bios'] },
@@ -10080,7 +10120,7 @@ export default function App() {
                           <span className="block text-[9px] uppercase font-black tracking-wider text-slate-400 font-mono">Hardware Subsystem</span>
                           <div className="flex flex-wrap gap-1.5">
                             {[
-                              { id: 'all', label: 'All Components', count: BEEP_CODES_DATABASE.length },
+                              { id: 'all', label: 'All Components', count: beepDatabase.length },
                               { id: 'ram', label: 'RAM', count: components['ram'] },
                               { id: 'cpu', label: 'CPU', count: components['cpu'] },
                               { id: 'gpu/video', label: 'GPU', count: components['gpu/video'] },
@@ -10123,7 +10163,7 @@ export default function App() {
                           <span className="block text-[9px] uppercase font-black tracking-wider text-slate-400 font-mono">Severity Level</span>
                           <div className="flex flex-wrap gap-1.5">
                             {[
-                              { id: 'all', label: 'All Severities', count: BEEP_CODES_DATABASE.length },
+                              { id: 'all', label: 'All Severities', count: beepDatabase.length },
                               { id: 'critical', label: 'Critical', count: severities['critical'] },
                               { id: 'high', label: 'High', count: severities['high'] },
                               { id: 'medium', label: 'Medium', count: severities['medium'] },
@@ -10936,6 +10976,8 @@ export default function App() {
                                       <img
                                         src={img.url}
                                         alt={img.title}
+                                        loading="lazy"
+                                        decoding="async"
                                         referrerPolicy="no-referrer"
                                         className="w-full h-full object-cover transition-transform duration-300 hover:scale-105"
                                       />
@@ -13179,7 +13221,7 @@ export default function App() {
                         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 p-4 bg-green-500/5 rounded-2xl border border-green-500/15">
                           <div className="flex items-center space-x-3 text-left">
                             {driveUser.photoURL ? (
-                              <img src={driveUser.photoURL} alt={driveUser.displayName || 'Google Account'} className="w-10 h-10 rounded-full border border-green-500/20" referrerPolicy="no-referrer" />
+                              <img src={driveUser.photoURL} alt={driveUser.displayName || 'Google Account'} loading="lazy" decoding="async" className="w-10 h-10 rounded-full border border-green-500/20" referrerPolicy="no-referrer" />
                             ) : (
                               <span className="w-10 h-10 rounded-full bg-green-500/10 flex items-center justify-center font-extrabold text-green-400 font-mono">
                                 {driveUser.email?.[0].toUpperCase() || 'G'}
@@ -13767,7 +13809,7 @@ export default function App() {
               animate={{ scale: 1, y: 0 }}
               exit={{ scale: 0.95, y: 15 }}
               onClick={(e) => e.stopPropagation()}
-              className="relative w-full max-w-4xl max-h-[90vh] overflow-y-auto rounded-3xl"
+              className="relative w-full max-w-4xl max-h-[90dvh] overflow-y-auto overscroll-contain-safe rounded-3xl"
             >
               <button
                 onClick={() => setIsSmpsCalculatorOpen(false)}
@@ -13804,7 +13846,7 @@ export default function App() {
               animate={{ scale: 1, y: 0 }}
               exit={{ scale: 0.95, y: 15 }}
               onClick={(e) => e.stopPropagation()}
-              className={`relative w-full max-w-xl max-h-[92vh] overflow-y-auto rounded-3xl border p-6 sm:p-8 shadow-2xl ${s.card}`}
+              className={`relative w-full max-w-xl max-h-[92dvh] overflow-y-auto overscroll-contain-safe rounded-3xl border p-6 sm:p-8 shadow-2xl ${s.card}`}
             >
               {/* Close Button */}
               <button
@@ -14087,7 +14129,7 @@ export default function App() {
       </AnimatePresence>
 
       {/* COMPANION FOOTER FOOTER MATRIX */}
-      <footer className={`mt-20 border-t py-16 px-4 lg:px-8 text-left text-xs ${
+      <footer className={`perf-section mt-20 border-t py-16 px-4 lg:px-8 text-left text-xs ${
         currentTheme === 'light'
           ? 'bg-slate-100/80 border-slate-200 text-slate-600'
           : 'bg-[#08080C] border-white/10 text-slate-500'
@@ -14115,6 +14157,8 @@ export default function App() {
                 <img
                   src={logoUrl}
                   alt="Pixel Frame Logo"
+                  loading="lazy"
+                  decoding="async"
                   className="w-7 h-7 sm:w-8 sm:h-8 shrink-0 object-contain rounded-md"
                   referrerPolicy="no-referrer"
                 />
@@ -14223,7 +14267,7 @@ export default function App() {
                 animate={{ opacity: 1, scale: 1, y: 0 }}
                 exit={{ opacity: 0, scale: 0.95, y: 10 }}
                 transition={{ duration: 0.25 }}
-                className={`w-full max-w-2xl p-6 md:p-8 rounded-[32px] border text-left shadow-2xl relative max-h-[90vh] overflow-y-auto ${
+                className={`w-full max-w-2xl p-6 md:p-8 rounded-[32px] border text-left shadow-2xl relative max-h-[90dvh] overflow-y-auto overscroll-contain-safe ${
                   currentTheme === 'light' 
                     ? 'bg-white border-slate-350 text-slate-900 shadow-slate-200' 
                     : 'bg-zinc-950 border-zinc-800 text-white'
@@ -14383,7 +14427,7 @@ export default function App() {
               exit={{ opacity: 0, scale: 0.96 }}
               className={`w-full ${
                 editingItem.type === 'affiliate_link' ? 'max-w-4xl' : 'max-w-xl'
-              } p-4 sm:p-6 rounded-3xl border text-left shadow-2xl relative max-h-[95vh] lg:max-h-[90vh] overflow-y-auto ${
+              } p-4 sm:p-6 rounded-3xl border text-left shadow-2xl relative max-h-[94dvh] lg:max-h-[90dvh] overflow-y-auto overscroll-contain-safe ${
                 currentTheme === 'light' ? 'bg-white border-slate-300 text-slate-900' : 'bg-zinc-950 border-white/10 text-white'
               }`}
             >
@@ -15479,6 +15523,8 @@ export default function App() {
                                   <img
                                     src={editingItem.data.imageUrl}
                                     alt="Live preview"
+                                    loading="lazy"
+                                    decoding="async"
                                     className="w-full h-full object-contain"
                                   />
                                 </div>

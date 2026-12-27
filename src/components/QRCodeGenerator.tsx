@@ -754,7 +754,7 @@ export const QRCodeGenerator: React.FC<QRCodeGeneratorProps> = ({
               animate={{ scale: 1, y: 0, opacity: 1 }}
               exit={{ scale: 0.96, y: 15, opacity: 0 }}
               transition={{ type: 'spring', stiffness: 380, damping: 28 }}
-              className={`relative w-full max-w-4xl rounded-3xl border shadow-3xl overflow-hidden p-6 md:p-8 z-10 max-h-[92vh] overflow-y-auto ${
+              className={`relative w-full max-w-4xl rounded-3xl border shadow-3xl overflow-hidden p-6 md:p-8 z-10 max-h-[92dvh] overflow-y-auto overscroll-contain-safe ${
                 isLight
                   ? 'bg-white border-slate-200 text-slate-800'
                   : isMono
@@ -1401,6 +1401,7 @@ export const QRCodeGenerator: React.FC<QRCodeGeneratorProps> = ({
                           <img
                             src={qrPngUrl}
                             alt="Live QR Barcode"
+                            decoding="async"
                             className="w-48 h-auto object-contain"
                             referrerPolicy="no-referrer"
                           />

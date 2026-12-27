@@ -1124,7 +1124,7 @@ export const ReelsPackModal: React.FC<ReelsPackModalProps> = ({
         initial={{ opacity: 0, scale: 0.95, y: 15 }}
         animate={{ opacity: 1, scale: 1, y: 0 }}
         exit={{ opacity: 0, scale: 0.95, y: 15 }}
-        className={`relative w-full ${orderStatus === 'APPROVED' ? 'max-w-5xl' : 'max-w-4xl'} max-h-[92vh] flex flex-col rounded-3xl shadow-2xl overflow-hidden z-10 border text-left ${
+        className={`relative w-full ${orderStatus === 'APPROVED' ? 'max-w-5xl' : 'max-w-4xl'} max-h-[92dvh] flex flex-col rounded-3xl shadow-2xl overflow-hidden z-10 border text-left ${
           isLight
             ? 'bg-white text-slate-900 border-amber-300 shadow-amber-500/10'
             : 'bg-[#0c0d14] text-white border-amber-500/30 shadow-2xl'
@@ -1637,6 +1637,8 @@ export const ReelsPackModal: React.FC<ReelsPackModalProps> = ({
                           <img
                             src={qrCodeDataUrl}
                             alt="BharatPe UPI Payment QR"
+                            loading="lazy"
+                            decoding="async"
                             className="w-44 h-44 sm:w-48 sm:h-48 object-contain"
                           />
                         ) : (

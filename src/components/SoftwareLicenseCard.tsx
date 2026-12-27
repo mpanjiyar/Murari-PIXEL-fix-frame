@@ -29,7 +29,7 @@ export const SoftwareLicenseCard = React.memo<SoftwareLicenseCardProps>(
           const textMessage = `Hi Murari, I am interested in purchasing a software license for "${license.name}" priced at ${license.price}. Please provide the payment details and guide me on how to get the activation key. Thanks!`;
           window.open(`https://wa.me/918638875231?text=${encodeURIComponent(textMessage)}`, '_blank');
         }}
-        className={`relative p-3.5 sm:p-5 rounded-2xl border text-left cursor-pointer transition-all duration-300 flex flex-col justify-between h-full group select-none overflow-hidden hover:border-green-500/40 hover:scale-[1.015] hover:bg-green-500/5 ${cardStyle}`}
+        className={`relative p-3.5 sm:p-5 rounded-2xl border text-left cursor-pointer transition-[transform,border-color,background-color] duration-250 flex flex-col justify-between h-full group select-none overflow-hidden gallery-card-opt hover:border-green-500/40 hover:scale-[1.015] hover:bg-green-500/5 ${cardStyle}`}
       >
         {isAuthorized && (
           <div className="absolute top-3 right-3 flex items-center gap-1 z-20">
@@ -148,10 +148,10 @@ export const SoftwareLicenseCard = React.memo<SoftwareLicenseCardProps>(
                 target="_blank"
                 rel="noopener noreferrer"
                 onClick={(e) => e.stopPropagation()}
-                className="bg-brand hover:bg-brand-hover text-white p-1 sm:p-1.5 rounded-lg flex items-center justify-center transition-all duration-200 cursor-pointer shadow-md shadow-brand/10 hover:scale-105 active:scale-95"
+                className="bg-brand hover:bg-brand-hover text-white p-2 sm:p-1.5 rounded-lg flex items-center justify-center transition-[transform,background-color] duration-150 cursor-pointer shadow-md shadow-brand/10 hover:scale-105 active:scale-95"
                 title="Buy Online"
               >
-                <ExternalLink size={11} className="stroke-[2.5]" />
+                <ExternalLink size={12} className="stroke-[2.5]" />
               </a>
             )}
             <button
@@ -161,10 +161,10 @@ export const SoftwareLicenseCard = React.memo<SoftwareLicenseCardProps>(
                 const textMessage = `Hi Murari, I am interested in purchasing a software license for "${license.name}" priced at ${license.price}. Please provide the payment details and guide me on how to get the activation key. Thanks!`;
                 window.open(`https://wa.me/918638875231?text=${encodeURIComponent(textMessage)}`, '_blank');
               }}
-              className="bg-green-600 hover:bg-green-700 text-white p-1 sm:p-1.5 rounded-lg flex items-center justify-center transition-all duration-200 cursor-pointer shadow-md shadow-green-600/10 hover:scale-105 active:scale-95"
+              className="bg-green-600 hover:bg-green-700 text-white p-2 sm:p-1.5 rounded-lg flex items-center justify-center transition-[transform,background-color] duration-150 cursor-pointer shadow-md shadow-green-600/10 hover:scale-105 active:scale-95"
               title="Inquire on WhatsApp"
             >
-              <WhatsAppIcon size={11} />
+              <WhatsAppIcon size={12} />
             </button>
           </div>
         </div>

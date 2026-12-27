@@ -233,6 +233,7 @@ export const ReviewQRCode: React.FC<ReviewQRCodeProps> = ({
                 className="w-full h-full object-contain"
                 referrerPolicy="no-referrer"
                 loading="lazy"
+                decoding="async"
               />
             </div>
             

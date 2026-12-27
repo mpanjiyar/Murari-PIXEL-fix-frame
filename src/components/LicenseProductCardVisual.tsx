@@ -40,6 +40,8 @@ export const LicenseProductCardVisual: React.FC<LicenseProductCardVisualProps> =
         <img 
           src={customImageUrl} 
           alt={licenseName}
+          loading="lazy"
+          decoding="async"
           referrerPolicy="no-referrer"
           className="w-full h-full object-cover group-hover/img:scale-105 transition-transform duration-500"
         />
@@ -141,21 +143,21 @@ export const LicenseProductCardVisual: React.FC<LicenseProductCardVisualProps> =
   }
 
   return (
-    <div className={`w-full h-full relative overflow-hidden flex flex-col justify-between p-4 select-none bg-gradient-to-br ${brand.gradient} ${brand.glowColor} group-hover:shadow-[0_12px_35px_rgba(0,0,0,0.5)] transition-all duration-500 rounded-xl border ${brand.borderColor}`}>
+    <div className={`w-full h-full relative overflow-hidden flex flex-col justify-between p-4 select-none bg-gradient-to-br ${brand.gradient} ${brand.glowColor} group-hover:shadow-[0_12px_35px_rgba(0,0,0,0.5)] transition-[box-shadow,border-color] duration-300 rounded-xl border ${brand.borderColor}`}>
       
       {/* 3D Tech Grid & Ambient Light Spotlights */}
       <div className="absolute inset-0 bg-[linear-gradient(rgba(255,255,255,0.03)_1px,transparent_1px),linear-gradient(90deg,rgba(255,255,255,0.03)_1px,transparent_1px)] bg-[size:10px_10px] pointer-events-none" />
-      <div className="absolute -top-12 -left-12 w-28 h-28 rounded-full bg-white/5 blur-2xl pointer-events-none group-hover:scale-150 transition-transform duration-700" />
-      <div className="absolute -bottom-12 -right-12 w-28 h-28 rounded-full bg-cyan-500/10 blur-2xl pointer-events-none group-hover:scale-150 transition-transform duration-700" />
+      <div className="absolute -top-12 -left-12 w-28 h-28 rounded-full bg-white/10 opacity-40 pointer-events-none group-hover:scale-125 transition-transform duration-500" />
+      <div className="absolute -bottom-12 -right-12 w-28 h-28 rounded-full bg-cyan-400/15 opacity-45 pointer-events-none group-hover:scale-125 transition-transform duration-500" />
 
       {/* Futuristic Header with Status Badge */}
       <div className="flex items-center justify-between z-10">
         <div className="flex items-center gap-1 text-[8px] font-mono tracking-widest text-white/60">
-          <Cpu size={10} className="text-white/80 animate-pulse" />
+          <Cpu size={10} className="text-white/80" />
           <span>DIGITAL PRODUCT CARD</span>
         </div>
-        <div className="flex items-center gap-1 px-1.5 py-0.5 rounded bg-white/10 backdrop-blur-md border border-white/10 text-[7px] font-black uppercase text-emerald-400 tracking-wider">
-          <span className="w-1 h-1 rounded-full bg-emerald-400 animate-ping" />
+        <div className="flex items-center gap-1 px-1.5 py-0.5 rounded bg-black/35 border border-white/15 text-[7px] font-black uppercase text-emerald-400 tracking-wider">
+          <span className="w-1 h-1 rounded-full bg-emerald-400" />
           <span>Verified Genuine</span>
         </div>
       </div>
@@ -169,7 +171,7 @@ export const LicenseProductCardVisual: React.FC<LicenseProductCardVisualProps> =
         </div>
         
         {/* Brand Icon */}
-        <div className="w-8 h-8 rounded-full bg-white/10 backdrop-blur-md border border-white/10 flex items-center justify-center text-white/90 shadow-inner group-hover:rotate-[360deg] transition-transform duration-700">
+        <div className="w-8 h-8 rounded-full bg-white/15 border border-white/15 flex items-center justify-center text-white/90 shadow-inner group-hover:rotate-[360deg] transition-transform duration-700">
           <IconComponent size={14} className="stroke-[2]" />
         </div>
       </div>
@@ -182,20 +184,11 @@ export const LicenseProductCardVisual: React.FC<LicenseProductCardVisualProps> =
         </h4>
         
         {/* Mock Serial Code Overlay with Shimmer Effect */}
-        <div className="mt-2.5 bg-black/40 backdrop-blur-sm border border-white/5 p-1.5 rounded-lg text-center font-mono text-[8px] text-emerald-300 font-extrabold tracking-widest relative overflow-hidden group-hover:border-emerald-500/20 transition-colors">
+        <div className="mt-2.5 bg-black/50 border border-white/10 p-1.5 rounded-lg text-center font-mono text-[8px] text-emerald-300 font-extrabold tracking-widest relative overflow-hidden group-hover:border-emerald-500/25 transition-colors">
           <span className="relative z-10 block line-clamp-1">{brand.serialMock}</span>
-          <div className="absolute inset-0 bg-gradient-to-r from-transparent via-white/10 to-transparent -translate-x-full animate-[shimmer_2s_infinite] pointer-events-none" />
+          <div className="absolute inset-0 bg-gradient-to-r from-transparent via-white/10 to-transparent -translate-x-full animate-[shimmer_2.4s_infinite] pointer-events-none" />
         </div>
       </div>
-
-      {/* Card Retexture Styling for Shimmer Sweep */}
-      <style>{`
-        @keyframes shimmer {
-          100% {
-            transform: translateX(100%);
-          }
-        }
-      `}</style>
     </div>
   );
 };

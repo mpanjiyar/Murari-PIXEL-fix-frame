@@ -18,6 +18,7 @@ export interface VaultRequestOptions {
   timeoutMs?: number;
   retry?: boolean;
   signal?: AbortSignal;
+  passive?: boolean;
 }
 
 export function extractVaultErrorMessage(value: unknown, fallback = ''): string {
@@ -102,7 +103,8 @@ export async function vaultRequest<T = any>(
     body,
     timeoutMs = 20000,
     retry = true,
-    signal
+    signal,
+    passive = false
   } = options;
 
   const delays = retry ? [0, 300, 900] : [0];
@@ -135,6 +137,7 @@ export async function vaultRequest<T = any>(
       headers['x-private-folder-token'] = privateToken;
       headers['x-secret-vault-token'] = privateToken;
     }
+    if (passive) headers['x-vault-passive'] = '1';
 
     try {
       const response = await fetch(url, {

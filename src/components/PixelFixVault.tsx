@@ -183,6 +183,8 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
   const [vaultExpiresAt, setVaultExpiresAt] = useState<number | null>(null);
   const vaultExpiresAtRef = useRef<number | null>(null);
   const keepaliveInFlightRef = useRef<boolean>(false);
+  const lastUserActivityRef = useRef<number>(Date.now());
+  const [vaultRemainingSec, setVaultRemainingSec] = useState(0);
   const [mainAuthError, setMainAuthError] = useState<string | null>(null);
   const [mainNeedsReload, setMainNeedsReload] = useState(false);
   const mainRevealTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -201,6 +203,7 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
   const [privateToken, setPrivateToken] = useState<string | null>(null);
   const privateTokenRef = useRef<string | null>(null);
   const [privateExpiresAt, setPrivateExpiresAt] = useState<number | null>(null);
+  const privateExpiresAtRef = useRef<number | null>(null);
   const [secretRemainingSec, setSecretRemainingSec] = useState(0);
   const [secretAuthError, setSecretAuthError] = useState<string | null>(null);
   const [secretNeedsReload, setSecretNeedsReload] = useState(false);
@@ -363,6 +366,7 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
     privateTokenRef.current = null;
     secretStreamTicketRef.current = null;
     setPrivateExpiresAt(null);
+    privateExpiresAtRef.current = null;
     setSecretRemainingSec(0);
     setSecretItems([]);
     setSecretFolders([]);
@@ -387,6 +391,7 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
     setAllowDownload(true);
     setVaultExpiresAt(null);
     vaultExpiresAtRef.current = null;
+    setVaultRemainingSec(0);
     setMainItems([]);
     setMainFolders([]);
     setMainRevision(0);
@@ -424,11 +429,14 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
           ? data.permissions.allowDownload
           : true
     );
+    const now = Date.now();
     const exp = typeof data.expiresAt === 'number'
       ? data.expiresAt
-      : Date.now() + ((Number(data.expiresIn) || 300) * 1000);
+      : now + ((Number(data.expiresIn) || 300) * 1000);
     setVaultExpiresAt(exp);
     vaultExpiresAtRef.current = exp;
+    setVaultRemainingSec(Math.max(0, Math.round((exp - now) / 1000)));
+    lastUserActivityRef.current = now;
     setMainInitialized(true);
     setMainAuthError(null);
     setMainNeedsReload(false);
@@ -447,14 +455,17 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
   }, []);
 
   const applySecretAuthSuccess = useCallback((data: any) => {
-    secretUnlockedAtRef.current = Date.now();
+    const now = Date.now();
+    secretUnlockedAtRef.current = now;
+    lastUserActivityRef.current = now;
     setPrivateToken(data.privateToken);
     privateTokenRef.current = data.privateToken;
     const exp = typeof data.expiresAt === 'number'
       ? data.expiresAt
-      : Date.now() + ((Number(data.expiresIn) || 300) * 1000);
+      : now + ((Number(data.expiresIn) || 300) * 1000);
     setPrivateExpiresAt(exp);
-    setSecretRemainingSec(Math.max(0, Math.round((exp - Date.now()) / 1000)));
+    privateExpiresAtRef.current = exp;
+    setSecretRemainingSec(Math.max(0, Math.round((exp - now) / 1000)));
     setSecretInitialized(true);
     setSecretAuthError(null);
     setSecretNeedsReload(false);
@@ -471,19 +482,21 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
     }
   }, []);
 
-  const syncMainVault = useCallback(async (forceFull = false) => {
+  const syncMainVault = useCallback(async (forceFull = false, passive = false) => {
     const token = vaultTokenRef.current;
     if (!token) return;
     if (typeof navigator !== 'undefined' && navigator.onLine === false) {
       setSyncStatus('offline');
       return;
     }
-    setIsSyncing(true);
-    setSyncStatus('syncing');
+    if (!passive) {
+      setIsSyncing(true);
+      setSyncStatus('syncing');
+    }
     const rev = mainRevisionRef.current;
     const url = !forceFull && rev > 0 ? `/api/vault/items?since=${rev}` : '/api/vault/items';
-    const res = await vaultRequest(url, { token, retry: true });
-    setIsSyncing(false);
+    const res = await vaultRequest(url, { token, retry: true, passive });
+    if (!passive) setIsSyncing(false);
     if (res.status === 401) {
       clearMainSession('Your Vault session expired. Please sign in again.', true);
       return;
@@ -500,10 +513,15 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
       mainRevisionRef.current = res.data.revision;
       setMainRevision(res.data.revision);
     }
+    if (typeof res.data.expiresAt === 'number') {
+      vaultExpiresAtRef.current = res.data.expiresAt;
+      setVaultExpiresAt(res.data.expiresAt);
+      setVaultRemainingSec(Math.max(0, Math.round((res.data.expiresAt - Date.now()) / 1000)));
+    }
     setSyncStatus('live');
   }, [clearMainSession]);
 
-  const syncSecretVault = useCallback(async (forceFull = false) => {
+  const syncSecretVault = useCallback(async (forceFull = false, passive = false) => {
     const token = vaultTokenRef.current;
     const sToken = privateTokenRef.current;
     if (!token || !sToken) return;
@@ -511,7 +529,7 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
     const url = !forceFull && rev > 0
       ? `/api/vault/private-folder/items?since=${rev}`
       : '/api/vault/private-folder/items';
-    const res = await vaultRequest(url, { token, privateToken: sToken, retry: true });
+    const res = await vaultRequest(url, { token, privateToken: sToken, retry: true, passive });
     if (res.status === 401) {
       if (res.code === 'VAULT_AUTH_REQUIRED') {
         clearMainSession('Your Vault session expired. Please sign in again.', true);
@@ -532,6 +550,11 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
       if (typeof res.data.revision === 'number') {
         secretRevisionRef.current = res.data.revision;
         setSecretRevision(res.data.revision);
+      }
+      if (typeof res.data.expiresAt === 'number') {
+        privateExpiresAtRef.current = res.data.expiresAt;
+        setPrivateExpiresAt(res.data.expiresAt);
+        setSecretRemainingSec(Math.max(0, Math.round((res.data.expiresAt - Date.now()) / 1000)));
       }
     }
   }, [clearMainSession, clearSecretSession]);
@@ -583,29 +606,47 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
     };
   }, [flushOfflineQueue, syncMainVault, syncSecretVault]);
 
-  // Only tick every second while Secret Vault is actually unlocked — eliminates idle 1Hz lag in Main Vault.
+  // Unified 1Hz inactivity countdown for BOTH Main Vault and Secret Vault
   useEffect(() => {
-    if (!privateToken || !privateExpiresAt) return;
+    if (!isMainUnlocked) return;
     const tick = () => {
-      const sLeft = Math.max(0, Math.round((privateExpiresAt - Date.now()) / 1000));
-      setSecretRemainingSec(sLeft);
-      if (sLeft <= 0) {
-        clearSecretSession('Secret Vault locked automatically after inactivity.', true);
+      const now = Date.now();
+      const vExp = vaultExpiresAtRef.current;
+      if (vExp) {
+        const vLeft = Math.max(0, Math.round((vExp - now) / 1000));
+        setVaultRemainingSec(vLeft);
+        if (vLeft <= 0) {
+          clearMainSession('Vault locked automatically after inactivity.', true);
+          return;
+        }
+      }
+      const sExp = privateExpiresAtRef.current;
+      if (privateTokenRef.current && sExp) {
+        const sLeft = Math.max(0, Math.round((sExp - now) / 1000));
+        setSecretRemainingSec(sLeft);
+        if (sLeft <= 0) {
+          clearSecretSession('Secret Vault locked automatically after inactivity.', true);
+        }
       }
     };
     tick();
     const interval = setInterval(tick, 1000);
     return () => clearInterval(interval);
-  }, [privateToken, privateExpiresAt, clearSecretSession]);
+  }, [isMainUnlocked, vaultExpiresAt, privateExpiresAt, clearMainSession, clearSecretSession]);
 
-  // Keep Main Vault session alive silently via /session/ping (preserves vaultJti so Secret Vault & SSE stay connected).
+  // Activity-gated keepalive: ONLY refreshes expiry when the user genuinely interacts.
+  // Never pings unconditionally on idle tabs so the configured 5-minute auto-lock always fires accurately.
   const lastPingRef = useRef<number>(0);
   useEffect(() => {
     if (!isMainUnlocked) return;
-    const sendPing = async (force = false) => {
+    lastUserActivityRef.current = Date.now();
+    lastPingRef.current = Date.now();
+
+    const sendActivityPing = async () => {
       const now = Date.now();
       if (keepaliveInFlightRef.current) return;
-      if (!force && now - lastPingRef.current < 35000) return;
+      if (now - lastPingRef.current < 20_000) return;
+      if (lastUserActivityRef.current <= lastPingRef.current) return;
       if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
       keepaliveInFlightRef.current = true;
       lastPingRef.current = now;
@@ -621,6 +662,7 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
           return;
         }
         if (res.ok && res.data) {
+          const ts = Date.now();
           if (res.data.token) {
             setVaultToken(res.data.token);
             vaultTokenRef.current = res.data.token;
@@ -634,15 +676,20 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
           if (typeof res.data.expiresAt === 'number') {
             setVaultExpiresAt(res.data.expiresAt);
             vaultExpiresAtRef.current = res.data.expiresAt;
+            setVaultRemainingSec(Math.max(0, Math.round((res.data.expiresAt - ts) / 1000)));
           }
           if (res.data.privateActive && res.data.privateToken) {
             setPrivateToken(res.data.privateToken);
             privateTokenRef.current = res.data.privateToken;
-            if (typeof res.data.privateExpiresAt === 'number') setPrivateExpiresAt(res.data.privateExpiresAt);
+            if (typeof res.data.privateExpiresAt === 'number') {
+              setPrivateExpiresAt(res.data.privateExpiresAt);
+              privateExpiresAtRef.current = res.data.privateExpiresAt;
+              setSecretRemainingSec(Math.max(0, Math.round((res.data.privateExpiresAt - ts) / 1000)));
+            }
           } else if (
             privateTokenRef.current &&
             res.data.privateActive === false &&
-            Date.now() - secretUnlockedAtRef.current > 5000
+            ts - secretUnlockedAtRef.current > 5000
           ) {
             clearSecretSession('Secret Vault locked after inactivity.', true);
           }
@@ -652,19 +699,15 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
       }
     };
 
-    const handleActivity = () => { void sendPing(false); };
-    const events: Array<keyof WindowEventMap> = ['pointerdown', 'keydown', 'scroll'];
+    const handleActivity = () => {
+      lastUserActivityRef.current = Date.now();
+      void sendActivityPing();
+    };
+    const events: Array<keyof WindowEventMap> = ['pointerdown', 'keydown', 'touchstart', 'scroll'];
     events.forEach((ev) => window.addEventListener(ev, handleActivity, { passive: true }));
-    const keepaliveTimer = setInterval(() => {
-      const exp = vaultExpiresAtRef.current;
-      if (exp && exp - Date.now() <= 90_000) {
-        void sendPing(true);
-      }
-    }, 30_000);
 
     return () => {
       events.forEach((ev) => window.removeEventListener(ev, handleActivity));
-      clearInterval(keepaliveTimer);
     };
   }, [isMainUnlocked, clearMainSession, clearSecretSession]);
 
@@ -682,7 +725,7 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
       if (pollTimer) clearInterval(pollTimer);
       pollTimer = setInterval(() => {
         if (!closed && document.visibilityState === 'visible') {
-          void syncMainVault(false);
+          void syncMainVault(false, true);
         }
       }, intervalMs);
     };
@@ -690,7 +733,7 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
     const scheduleReconnect = () => {
       if (closed || reconnectTimer) return;
       const delay = backoffMs;
-      backoffMs = Math.min(12000, Math.round(backoffMs * 1.7));
+      backoffMs = Math.min(10000, Math.round(backoffMs * 1.6));
       reconnectTimer = setTimeout(() => {
         reconnectTimer = null;
         if (!closed && typeof navigator !== 'undefined' && navigator.onLine !== false) {
@@ -712,7 +755,8 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
         const ticketRes = await vaultRequest('/api/vault/stream-ticket', {
           method: 'POST',
           token: vaultTokenRef.current,
-          retry: false
+          retry: false,
+          passive: true
         });
         if (closed) return;
         if (ticketRes.status === 401) {
@@ -722,7 +766,7 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
         if (!ticketRes.ok || !ticketRes.data?.ticket) {
           sseLive = false;
           setSyncStatus(typeof navigator !== 'undefined' && navigator.onLine === false ? 'offline' : 'syncing');
-          restartPoll(8000);
+          restartPoll(4000);
           scheduleReconnect();
           return;
         }
@@ -736,11 +780,11 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
         backoffMs = 1000;
         sseLive = true;
         setSyncStatus('live');
-        restartPoll(20000);
+        restartPoll(10000);
         try {
           const payload = JSON.parse(ev.data);
           if (typeof payload.revision === 'number' && payload.revision !== mainRevisionRef.current) {
-            void syncMainVault(false);
+            void syncMainVault(false, true);
           }
         } catch { /* ignore */ }
       });
@@ -794,7 +838,7 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
         if (typeof navigator !== 'undefined' && navigator.onLine === false) {
           setSyncStatus('offline');
         }
-        restartPoll(8000);
+        restartPoll(4000);
         scheduleReconnect();
       };
     };
@@ -804,13 +848,13 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
       const now = Date.now();
       if (now - lastFocusSyncRef.current < 2000) return;
       lastFocusSyncRef.current = now;
-      void syncMainVault(false);
-      if (privateTokenRef.current) void syncSecretVault(false);
+      void syncMainVault(false, true);
+      if (privateTokenRef.current) void syncSecretVault(false, true);
       if (!sseLive && !reconnectTimer) void connectSse();
     };
 
     void connectSse();
-    restartPoll(12000);
+    restartPoll(6000);
     window.addEventListener('focus', handleFocusSync);
     document.addEventListener('visibilitychange', handleFocusSync);
 
@@ -837,7 +881,7 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
       if (pollTimer) clearInterval(pollTimer);
       pollTimer = setInterval(() => {
         if (!closed && document.visibilityState === 'visible') {
-          void syncSecretVault(false);
+          void syncSecretVault(false, true);
         }
       }, intervalMs);
     };
@@ -845,7 +889,7 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
     const scheduleReconnect = () => {
       if (closed || reconnectTimer) return;
       const delay = backoffMs;
-      backoffMs = Math.min(12000, Math.round(backoffMs * 1.7));
+      backoffMs = Math.min(10000, Math.round(backoffMs * 1.6));
       reconnectTimer = setTimeout(() => {
         reconnectTimer = null;
         if (!closed && typeof navigator !== 'undefined' && navigator.onLine !== false) {
@@ -868,7 +912,8 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
           method: 'POST',
           token: vaultTokenRef.current,
           privateToken: privateTokenRef.current,
-          retry: false
+          retry: false,
+          passive: true
         });
         if (closed) return;
         if (ticketRes.status === 401 || ticketRes.status === 403) {
@@ -876,7 +921,7 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
           return;
         }
         if (!ticketRes.ok || !ticketRes.data?.ticket) {
-          restartPoll(8000);
+          restartPoll(4000);
           scheduleReconnect();
           return;
         }
@@ -888,11 +933,11 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
       });
       es.addEventListener('connected', (ev: MessageEvent) => {
         backoffMs = 1000;
-        restartPoll(20000);
+        restartPoll(10000);
         try {
           const payload = JSON.parse(ev.data);
           if (typeof payload.revision === 'number' && payload.revision !== secretRevisionRef.current) {
-            void syncSecretVault(false);
+            void syncSecretVault(false, true);
           }
         } catch { /* ignore */ }
       });
@@ -942,13 +987,13 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
       es.onerror = () => {
         es?.close();
         es = null;
-        restartPoll(8000);
+        restartPoll(4000);
         scheduleReconnect();
       };
     };
 
     void connectSecretSse();
-    restartPoll(10000);
+    restartPoll(6000);
     return () => {
       closed = true;
       es?.close();
@@ -1276,11 +1321,17 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
     const saved: VaultItem = res.data.item;
     if (isSecretScopeActive) {
       setSecretItems((prev) => upsertItemList(prev, saved));
-      if (typeof res.data.revision === 'number') setSecretRevision(res.data.revision);
+      if (typeof res.data.revision === 'number') {
+        secretRevisionRef.current = res.data.revision;
+        setSecretRevision(res.data.revision);
+      }
       publishVaultBroadcast({ sourceId: sourceIdRef.current, scope: 'private', action: 'upsert', item: saved, timestamp: Date.now() });
     } else {
       setMainItems((prev) => upsertItemList(prev, saved));
-      if (typeof res.data.revision === 'number') setMainRevision(res.data.revision);
+      if (typeof res.data.revision === 'number') {
+        mainRevisionRef.current = res.data.revision;
+        setMainRevision(res.data.revision);
+      }
       publishVaultBroadcast({ sourceId: sourceIdRef.current, scope: 'vault', action: 'upsert', item: saved, timestamp: Date.now() });
     }
     showToast('success', payload.id ? 'Note updated.' : 'Encrypted note created.');
@@ -1307,11 +1358,17 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
     const updated: VaultItem = res.data.item;
     if (isSecretScopeActive) {
       setSecretItems((prev) => upsertItemList(prev, updated));
-      if (typeof res.data.revision === 'number') setSecretRevision(res.data.revision);
+      if (typeof res.data.revision === 'number') {
+        secretRevisionRef.current = res.data.revision;
+        setSecretRevision(res.data.revision);
+      }
       publishVaultBroadcast({ sourceId: sourceIdRef.current, scope: 'private', action: 'upsert', item: updated, timestamp: Date.now() });
     } else {
       setMainItems((prev) => upsertItemList(prev, updated));
-      if (typeof res.data.revision === 'number') setMainRevision(res.data.revision);
+      if (typeof res.data.revision === 'number') {
+        mainRevisionRef.current = res.data.revision;
+        setMainRevision(res.data.revision);
+      }
       publishVaultBroadcast({ sourceId: sourceIdRef.current, scope: 'vault', action: 'upsert', item: updated, timestamp: Date.now() });
     }
     showToast('success', 'Item updated.');
@@ -1342,11 +1399,17 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
         if (isPermanent) {
           if (isSecretScopeActive) {
             setSecretItems((prev) => prev.filter((i) => i.id !== item.id));
-            if (typeof res.data?.revision === 'number') setSecretRevision(res.data.revision);
+            if (typeof res.data?.revision === 'number') {
+              secretRevisionRef.current = res.data.revision;
+              setSecretRevision(res.data.revision);
+            }
             publishVaultBroadcast({ sourceId: sourceIdRef.current, scope: 'private', action: 'delete', id: item.id, timestamp: Date.now() });
           } else {
             setMainItems((prev) => prev.filter((i) => i.id !== item.id));
-            if (typeof res.data?.revision === 'number') setMainRevision(res.data.revision);
+            if (typeof res.data?.revision === 'number') {
+              mainRevisionRef.current = res.data.revision;
+              setMainRevision(res.data.revision);
+            }
             publishVaultBroadcast({ sourceId: sourceIdRef.current, scope: 'vault', action: 'delete', id: item.id, timestamp: Date.now() });
           }
           showToast('success', 'Item permanently deleted.');
@@ -1354,11 +1417,17 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
           const trashed: VaultItem = res.data.item;
           if (isSecretScopeActive) {
             setSecretItems((prev) => upsertItemList(prev, trashed));
-            if (typeof res.data?.revision === 'number') setSecretRevision(res.data.revision);
+            if (typeof res.data?.revision === 'number') {
+              secretRevisionRef.current = res.data.revision;
+              setSecretRevision(res.data.revision);
+            }
             publishVaultBroadcast({ sourceId: sourceIdRef.current, scope: 'private', action: 'upsert', item: trashed, timestamp: Date.now() });
           } else {
             setMainItems((prev) => upsertItemList(prev, trashed));
-            if (typeof res.data?.revision === 'number') setMainRevision(res.data.revision);
+            if (typeof res.data?.revision === 'number') {
+              mainRevisionRef.current = res.data.revision;
+              setMainRevision(res.data.revision);
+            }
             publishVaultBroadcast({ sourceId: sourceIdRef.current, scope: 'vault', action: 'upsert', item: trashed, timestamp: Date.now() });
           }
           showToast('success', 'Moved to Trash.');
@@ -1686,14 +1755,14 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
 
   const shellClass = isEmbeddedTab
     ? `min-h-[680px] rounded-2xl border overflow-hidden ${p.border}`
-    : 'min-h-screen';
+    : 'min-h-[100dvh]';
 
   if (bootLoading) {
     return (
-      <div className={`${shellClass} ${p.shellBg} flex items-center justify-center p-6`}>
+      <div className={`${shellClass} ${p.shellBg} ${p.monoFont} flex items-center justify-center p-6`}>
         <div className="flex flex-col items-center gap-3">
           <Loader2 size={24} className={`animate-spin ${p.accentText}`} />
-          <span className={`text-sm ${p.muted}`}>Initializing encrypted workspace...</span>
+          <span className={`text-sm font-medium ${p.muted}`}>Initializing encrypted workspace...</span>
         </div>
       </div>
     );
@@ -1701,7 +1770,7 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
 
   if (!vaultToken) {
     return (
-      <div className={`${shellClass} ${pMain.authBackdrop} flex flex-col justify-center`}>
+      <div className={`${shellClass} ${pMain.authBackdrop} ${pMain.monoFont} flex flex-col justify-center`}>
         <VaultAuthGate
           key="main-vault-gate"
           mode="vault"
@@ -1810,10 +1879,10 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
             {isSecretView ? <ShieldAlert size={18} /> : <Lock size={17} />}
           </div>
           <div className="min-w-0">
-            <div className={`text-sm font-semibold truncate ${p.heading}`}>
+            <div className={`text-[15px] font-semibold leading-tight truncate vault-font-display ${p.heading}`}>
               {isSecretView ? 'Secret Vault' : 'TechVanta Vault'}
             </div>
-            <div className={`text-[11px] ${p.subtle}`}>
+            <div className={`text-xs leading-tight mt-0.5 ${p.subtle}`}>
               {isSecretView ? 'Isolated layer' : 'AES-256 encrypted'}
             </div>
           </div>
@@ -2070,9 +2139,9 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
   const inTrash = isSecretScopeActive ? secretTrashMode : isMainTrash;
 
   return (
-    <div ref={vaultRootRef} className={`${shellClass} ${p.shellBg} flex relative scroll-mt-20`}>
+    <div ref={vaultRootRef} className={`${shellClass} ${p.shellBg} ${p.monoFont} flex relative scroll-mt-20`}>
       {/* Desktop Sidebar */}
-      <aside className={`hidden lg:block w-[264px] shrink-0 ${isEmbeddedTab ? 'self-stretch' : 'sticky top-0 h-screen'}`}>
+      <aside className={`hidden lg:block w-[264px] shrink-0 ${isEmbeddedTab ? 'self-stretch' : 'sticky top-0 h-[100dvh]'}`}>
         {sidebarContent}
       </aside>
 
@@ -2098,7 +2167,7 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
               <Menu size={18} />
             </button>
             <div className="min-w-0">
-              <h1 className={`text-base sm:text-lg font-semibold truncate ${p.heading}`}>
+              <h1 className={`text-base sm:text-lg font-semibold leading-tight truncate vault-font-display ${p.heading}`}>
                 {isSecretScopeActive && activeSecretFolder !== 'ALL' && !secretTrashMode
                   ? activeSecretFolder
                   : isSecretScopeActive && secretTrashMode
@@ -2106,14 +2175,14 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
                     : pageHeading}
               </h1>
               {breadcrumbs.length > 1 && (
-                <div className={`flex items-center gap-1 text-[11px] truncate ${p.subtle}`}>
+                <div className={`flex items-center gap-1 text-xs mt-0.5 truncate ${p.subtle}`}>
                   {breadcrumbs.map((b, i) => (
                     <React.Fragment key={b.id}>
                       {i > 0 && <ChevronRight size={11} />}
                       <button
                         type="button"
                         onClick={() => (isSecretScopeActive ? setActiveSecretFolder(b.name) : setActiveView(b.name))}
-                        className="hover:underline cursor-pointer truncate"
+                        className="hover:underline cursor-pointer truncate whitespace-nowrap"
                       >
                         {b.name}
                       </button>
@@ -2125,13 +2194,13 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
-            <div className={`hidden sm:flex items-center gap-1.5 text-xs px-2.5 h-9 rounded-lg border ${p.border} ${p.subtleSurface} ${p.muted}`}>
+            <div className={`hidden sm:flex items-center gap-1.5 text-xs font-medium px-2.5 h-9 whitespace-nowrap shrink-0 ${p.muted}`}>
               {syncStatus === 'offline' ? (
-                <WifiOff size={13} className={p.isMono ? '' : 'text-amber-500'} />
+                <WifiOff size={13} className={p.isMono ? '' : p.isLight ? 'text-amber-700' : 'text-amber-400'} />
               ) : isSyncing ? (
                 <RefreshCw size={13} className={`animate-spin ${p.accentText}`} />
               ) : (
-                <Wifi size={13} className={p.isMono ? '' : 'text-emerald-500'} />
+                <Wifi size={13} className={p.isMono ? '' : p.isLight ? 'text-emerald-700' : 'text-emerald-400'} />
               )}
               <span>
                 {syncStatus === 'offline'
@@ -2142,16 +2211,44 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
               </span>
             </div>
 
+            {!isSecretScopeActive && vaultExpiresAt && (
+              <span
+                title="Main Vault auto-locks after 5 minutes of inactivity"
+                className={`hidden md:inline-flex items-center gap-1.5 text-xs font-mono px-2.5 h-9 rounded-lg border tabular-nums whitespace-nowrap shrink-0 transition-colors ${
+                  vaultRemainingSec <= 60
+                    ? p.isMono
+                      ? 'border-white/70 bg-zinc-900 text-white'
+                      : p.isLight
+                        ? 'border-amber-300 bg-amber-50 text-amber-800'
+                        : 'border-amber-400/45 bg-amber-500/12 text-amber-300'
+                    : `${p.border} ${p.subtleSurface} ${p.muted}`
+                }`}
+              >
+                <Clock size={12} /> {formatCountdown(vaultRemainingSec)}
+              </span>
+            )}
+
             {isSecretScopeActive && (
               <>
-                <span className={`hidden md:inline-flex items-center gap-1.5 text-[11px] font-mono px-2.5 h-9 rounded-lg border tabular-nums ${p.border} ${p.subtleSurface} ${p.accentText}`}>
+                <span
+                  title="Secret Vault auto-locks after inactivity"
+                  className={`hidden md:inline-flex items-center gap-1.5 text-xs font-mono px-2.5 h-9 rounded-lg border tabular-nums whitespace-nowrap shrink-0 transition-colors ${
+                    secretRemainingSec <= 60
+                      ? p.isMono
+                        ? 'border-white/70 bg-zinc-900 text-white'
+                        : p.isLight
+                          ? 'border-amber-300 bg-amber-50 text-amber-800'
+                          : 'border-amber-400/45 bg-amber-500/12 text-amber-300'
+                      : `${p.border} ${p.subtleSurface} ${p.accentText}`
+                  }`}
+                >
                   <Clock size={12} /> {formatCountdown(secretRemainingSec)}
                 </span>
                 <button
                   type="button"
                   onClick={() => setPasswordModalMode('private')}
                   title="Change Secret Vault password"
-                  className={`h-9 px-2.5 rounded-lg text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer ${p.secondaryBtn}`}
+                  className={`h-9 px-3 rounded-lg text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 ${p.secondaryBtn}`}
                 >
                   <KeyRound size={13} />
                   <span className="hidden xl:inline">Password</span>
@@ -2159,7 +2256,7 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
                 <button
                   type="button"
                   onClick={() => void handleLockSecret()}
-                  className={`h-9 px-2.5 rounded-lg text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer ${p.secondaryBtn}`}
+                  className={`h-9 px-3 rounded-lg text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 ${p.secondaryBtn}`}
                 >
                   <Lock size={13} />
                   <span className="hidden sm:inline">Lock Secret</span>
@@ -2168,7 +2265,7 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
             )}
 
             {!isAdmin && (
-              <span className={`hidden sm:inline-flex items-center text-[11px] font-medium px-2.5 h-9 rounded-lg border ${p.border} ${p.subtleSurface} ${p.muted}`}>
+              <span className={`hidden sm:inline-flex items-center text-xs font-medium px-2 h-9 whitespace-nowrap shrink-0 ${p.muted}`}>
                 Read-only
               </span>
             )}
@@ -2178,7 +2275,7 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
                 <button
                   type="button"
                   onClick={() => setEditorItem(null)}
-                  className={`h-9 px-3 rounded-xl text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer ${p.secondaryBtn}`}
+                  className={`h-9 px-3.5 rounded-xl text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 ${p.secondaryBtn}`}
                 >
                   <Plus size={14} />
                   <span className="hidden sm:inline">New Note</span>
@@ -2186,7 +2283,7 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
                 <button
                   type="button"
                   onClick={() => setUploadOpen(true)}
-                  className={`h-9 px-3.5 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer transition-colors ${p.primaryBtn}`}
+                  className={`h-9 px-4 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap shrink-0 ${p.primaryBtn}`}
                 >
                   <Upload size={14} />
                   <span className="hidden sm:inline">Upload</span>
@@ -2258,11 +2355,11 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
             </div>
           ) : (
             <>
-              {/* Compact Summary Strip (unboxed tabular metadata) */}
+              {/* Compact Summary Strip (unboxed tabular metadata with hairline rule) */}
               {!inTrash && (
-                <div className={`flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 rounded-xl border text-xs vault-fade-up ${p.panelAlt}`}>
+                <div className={`flex flex-wrap items-center justify-between gap-2 pb-3 border-b text-xs vault-fade-up ${p.border}`}>
                   <div className={`flex flex-wrap items-center gap-x-2.5 gap-y-1 tabular-nums ${p.muted}`}>
-                    <span className={`font-medium ${p.heading}`}>
+                    <span className={`font-semibold ${p.heading}`}>
                       {activeItemsSource.filter((it) => !it.deletedAt).length} file{activeItemsSource.filter((it) => !it.deletedAt).length === 1 ? '' : 's'}
                     </span>
                     <span aria-hidden="true">·</span>
@@ -2278,7 +2375,7 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
                       {activeFoldersSource.length} folder{activeFoldersSource.length === 1 ? '' : 's'}
                     </span>
                   </div>
-                  <div className={`inline-flex items-center gap-1.5 text-[11px] font-medium ${p.accentText}`}>
+                  <div className={`inline-flex items-center gap-1.5 text-xs font-medium ${p.accentText}`}>
                     <ShieldCheck size={13} />
                     <span>{isSecretScopeActive ? 'Isolated encryption active' : 'AES-256 encrypted'}</span>
                   </div>

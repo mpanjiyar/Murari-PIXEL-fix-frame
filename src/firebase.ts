@@ -10,13 +10,18 @@ export const db = firebaseConfig.firestoreDatabaseId
   : getFirestore(app);
 export const auth = getAuth(app);
 
-// Validate client-side Firestore connectivity once in browser contexts
+// Validate client-side Firestore connectivity lazily during idle time (avoids startup contention)
 if (typeof window !== 'undefined') {
-  getDocFromServer(doc(db, 'test', 'connection')).catch((error) => {
-    if (error instanceof Error && error.message.includes('the client is offline')) {
-      console.error('Please check your Firebase configuration.');
-    }
-  });
+  const scheduleCheck =
+    (window as Window & { requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number }).requestIdleCallback ||
+    ((cb: () => void) => window.setTimeout(cb, 2500));
+  scheduleCheck(() => {
+    getDocFromServer(doc(db, 'test', 'connection')).catch((error) => {
+      if (error instanceof Error && error.message.includes('the client is offline')) {
+        console.error('Please check your Firebase configuration.');
+      }
+    });
+  }, { timeout: 4000 });
 }
 
 export enum OperationType {

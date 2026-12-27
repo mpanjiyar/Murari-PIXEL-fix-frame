@@ -94,7 +94,7 @@ export const VaultDashboardPanel: React.FC<VaultDashboardPanelProps> = ({
     setError(null);
     const res = await vaultRequest<{ success: boolean; overview: VaultAdminOverview }>(
       '/api/vault/admin/overview',
-      { token: activeToken, retry: true }
+      { token: activeToken, retry: true, passive: silent }
     );
     if (res.status === 401) {
       setLoading(false);
@@ -301,8 +301,8 @@ export const VaultDashboardPanel: React.FC<VaultDashboardPanelProps> = ({
       {/* Header */}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h2 className={`text-lg font-semibold tracking-tight ${p.heading}`}>Security & Storage Overview</h2>
-          <p className={`text-xs mt-0.5 ${p.muted}`}>
+          <h2 className={`text-xl font-semibold leading-tight vault-font-display ${p.heading}`}>Security & Storage Overview</h2>
+          <p className={`text-xs mt-1 leading-relaxed ${p.muted}`}>
             Secret Vault filenames and metadata stay hidden even in administrative summaries.
           </p>
         </div>
@@ -324,7 +324,7 @@ export const VaultDashboardPanel: React.FC<VaultDashboardPanelProps> = ({
             <span>Encrypted Storage</span>
             <HardDrive size={15} className={p.accentText} />
           </div>
-          <div className={`text-2xl font-semibold tabular-nums ${p.heading}`}>
+          <div className={`text-2xl font-semibold tabular-nums vault-font-display ${p.heading}`}>
             {formatBytes(overview.storage.totalLogicalBytes)}
           </div>
           <div className={`h-1.5 rounded-full overflow-hidden flex ${p.subtleSurface}`}>
@@ -370,9 +370,9 @@ export const VaultDashboardPanel: React.FC<VaultDashboardPanelProps> = ({
         <div className={`rounded-2xl border p-5 space-y-2.5 ${p.panel}`}>
           <div className={`flex items-center justify-between text-xs ${p.muted}`}>
             <span>Protection Status</span>
-            <ShieldCheck size={15} className={p.isMono ? 'text-white' : 'text-emerald-500'} />
+            <ShieldCheck size={15} className={p.isMono ? 'text-white' : p.isLight ? 'text-emerald-700' : 'text-emerald-400'} />
           </div>
-          <div className={`text-lg font-semibold ${p.heading}`}>
+          <div className={`text-lg font-semibold vault-font-display ${p.heading}`}>
             {overview.security.encryptionActive ? overview.security.encryptionAlgorithm : 'Standard'}
           </div>
           <div className={`text-xs ${p.muted}`}>
@@ -477,27 +477,33 @@ export const VaultDashboardPanel: React.FC<VaultDashboardPanelProps> = ({
             </span>
           </div>
           <div className="p-5 grid grid-cols-2 gap-3 flex-1">
-            <div className={`rounded-xl border p-3 ${p.panelAlt}`}>
-              <div className={`text-[11px] ${p.muted}`}>Main Revision</div>
-              <div className={`text-lg font-semibold tabular-nums mt-0.5 ${p.heading}`}>
+            <div className={`rounded-xl border p-3.5 min-w-0 ${p.panelAlt}`}>
+              <div className={`text-xs ${p.muted}`}>Main Revision</div>
+              <div
+                className={`text-sm font-semibold font-mono tabular-nums truncate mt-1 ${p.heading}`}
+                title={`#${overview.sync?.mainRevision ?? 0}`}
+              >
                 #{overview.sync?.mainRevision ?? 0}
               </div>
             </div>
-            <div className={`rounded-xl border p-3 ${p.panelAlt}`}>
-              <div className={`text-[11px] ${p.muted}`}>Secret Revision</div>
-              <div className={`text-lg font-semibold tabular-nums mt-0.5 ${p.heading}`}>
+            <div className={`rounded-xl border p-3.5 min-w-0 ${p.panelAlt}`}>
+              <div className={`text-xs ${p.muted}`}>Secret Revision</div>
+              <div
+                className={`text-sm font-semibold font-mono tabular-nums truncate mt-1 ${p.heading}`}
+                title={`#${overview.sync?.secretRevision ?? 0}`}
+              >
                 #{overview.sync?.secretRevision ?? 0}
               </div>
             </div>
-            <div className={`rounded-xl border p-3 ${p.panelAlt}`}>
-              <div className={`text-[11px] ${p.muted}`}>Connected Streams</div>
-              <div className={`text-lg font-semibold tabular-nums mt-0.5 ${p.heading}`}>
+            <div className={`rounded-xl border p-3.5 min-w-0 ${p.panelAlt}`}>
+              <div className={`text-xs ${p.muted}`}>Connected Streams</div>
+              <div className={`text-lg font-semibold font-mono tabular-nums mt-0.5 ${p.heading}`}>
                 {overview.sync?.connectedClients ?? 0}
               </div>
             </div>
-            <div className={`rounded-xl border p-3 ${p.panelAlt}`}>
-              <div className={`text-[11px] ${p.muted}`}>Server Clock</div>
-              <div className={`text-xs font-semibold tabular-nums mt-1.5 ${p.heading}`}>
+            <div className={`rounded-xl border p-3.5 min-w-0 ${p.panelAlt}`}>
+              <div className={`text-xs ${p.muted}`}>Server Clock</div>
+              <div className={`text-xs font-medium font-mono tabular-nums mt-1.5 leading-snug ${p.heading}`}>
                 {overview.sync?.serverTime ? formatExactDate(overview.sync.serverTime) : '—'}
               </div>
             </div>

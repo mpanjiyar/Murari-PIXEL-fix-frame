@@ -232,7 +232,7 @@ export const DurgaPujaOfferPopup: React.FC<DurgaPujaOfferPopupProps> = ({
               animate={{ opacity: 1, scale: 1, y: 0 }}
               exit={{ opacity: 0, scale: 0.94, y: 12 }}
               transition={{ type: 'spring', damping: 26, stiffness: 320 }}
-              className={`relative w-full max-w-lg md:max-w-xl max-h-[90vh] flex flex-col rounded-2xl sm:rounded-3xl border overflow-hidden shadow-2xl z-10 my-auto text-left transition-colors duration-200 ${
+              className={`relative w-full max-w-lg md:max-w-xl max-h-[90dvh] flex flex-col rounded-2xl sm:rounded-3xl border overflow-hidden shadow-2xl z-10 my-auto text-left transition-colors duration-200 ${
                 isLight
                   ? 'bg-white border-amber-300/80 shadow-[0_25px_60px_-15px_rgba(245,158,11,0.25)]'
                   : isMono
@@ -280,6 +280,7 @@ export const DurgaPujaOfferPopup: React.FC<DurgaPujaOfferPopupProps> = ({
                           <img
                             src={config.customLogoUrl}
                             alt="Offer Logo"
+                            decoding="async"
                             className="w-4 h-4 object-contain rounded-xs"
                           />
                         </a>
@@ -287,6 +288,7 @@ export const DurgaPujaOfferPopup: React.FC<DurgaPujaOfferPopupProps> = ({
                         <img
                           src={config.customLogoUrl}
                           alt="Offer Logo"
+                          decoding="async"
                           className="w-4 h-4 object-contain rounded-xs"
                         />
                       )

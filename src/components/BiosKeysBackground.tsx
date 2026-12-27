@@ -54,9 +54,15 @@ export const BiosKeysBackground: React.FC<BiosKeysBackgroundProps> = ({ currentT
 
   return (
     <div className="absolute inset-0 overflow-hidden pointer-events-none z-0">
-      {/* Dynamic Glow Accents in the corners */}
-      <div className="absolute top-1/4 left-1/10 w-96 h-96 bg-gradient-radial from-brand/4 to-transparent blur-3xl rounded-full" />
-      <div className="absolute bottom-1/4 right-1/10 w-[450px] h-[450px] bg-gradient-radial from-indigo-500/4 to-transparent blur-3xl rounded-full" />
+      {/* Dynamic Glow Accents in the corners (radial gradients avoid expensive GPU blur filters) */}
+      <div
+        className="absolute top-1/4 left-1/10 w-96 h-96 rounded-full"
+        style={{ background: 'radial-gradient(circle, rgba(233, 0, 5, 0.06) 0%, transparent 70%)' }}
+      />
+      <div
+        className="absolute bottom-1/4 right-1/10 w-[450px] h-[450px] rounded-full"
+        style={{ background: 'radial-gradient(circle, rgba(99, 102, 241, 0.06) 0%, transparent 70%)' }}
+      />
       
       {/* Digital Grid Layout overlay */}
       <div 

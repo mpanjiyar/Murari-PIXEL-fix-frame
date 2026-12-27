@@ -673,6 +673,8 @@ export const AdminPartnerDealsManager: React.FC<AdminPartnerDealsManagerProps> =
                       <img
                         src={deal.imageUrl || defaultNewDeal.imageUrl}
                         alt={deal.title}
+                        loading="lazy"
+                        decoding="async"
                         className="w-full h-full object-contain"
                         onError={(e) => {
                           (e.target as HTMLImageElement).src = defaultNewDeal.imageUrl;
@@ -1027,6 +1029,8 @@ export const AdminPartnerDealsManager: React.FC<AdminPartnerDealsManagerProps> =
                       <img
                         src={formData.imageUrl || defaultNewDeal.imageUrl}
                         alt="Preview"
+                        loading="lazy"
+                        decoding="async"
                         className="w-full h-full object-contain"
                         onError={(e) => {
                           (e.target as HTMLImageElement).src = defaultNewDeal.imageUrl;

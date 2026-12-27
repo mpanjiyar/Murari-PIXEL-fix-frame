@@ -1002,15 +1002,24 @@ export function StandaloneReelsOfferPage({
         }}
       />
 
-      {/* Ambient Lighting & Glows */}
+      {/* Ambient Lighting & Glows (radial gradients replace expensive blur-[140px] GPU filters) */}
       <div className="fixed inset-0 pointer-events-none overflow-hidden z-0">
-        <div className="absolute -top-40 left-1/2 -translate-x-1/2 w-[700px] h-[400px] bg-gradient-to-b from-red-600/20 via-amber-600/10 to-transparent blur-3xl rounded-full" />
-        <div className="absolute top-[40%] -left-40 w-[500px] h-[500px] bg-red-600/10 blur-[140px] rounded-full" />
-        <div className="absolute top-[60%] -right-40 w-[500px] h-[500px] bg-amber-500/10 blur-[140px] rounded-full" />
+        <div
+          className="absolute -top-40 left-1/2 -translate-x-1/2 w-[700px] h-[400px] rounded-full"
+          style={{ background: 'radial-gradient(ellipse, rgba(220, 38, 38, 0.18) 0%, rgba(217, 119, 6, 0.08) 45%, transparent 75%)' }}
+        />
+        <div
+          className="absolute top-[40%] -left-40 w-[500px] h-[500px] rounded-full"
+          style={{ background: 'radial-gradient(circle, rgba(220, 38, 38, 0.10) 0%, transparent 68%)' }}
+        />
+        <div
+          className="absolute top-[60%] -right-40 w-[500px] h-[500px] rounded-full"
+          style={{ background: 'radial-gradient(circle, rgba(245, 158, 11, 0.10) 0%, transparent 68%)' }}
+        />
       </div>
 
       {/* A. Dedicated Navigation Bar */}
-      <header className="sticky top-0 z-40 backdrop-blur-xl bg-black/70 border-b border-white/10 px-4 sm:px-6 py-3.5 transition-all">
+      <header className="sticky top-0 z-40 backdrop-blur-md bg-black/75 border-b border-white/10 px-4 sm:px-6 py-3.5 transition-colors">
         <div className="max-w-7xl mx-auto flex items-center justify-between gap-4">
           {/* Brand Logo & Campaign */}
           <div className="flex items-center gap-3">
@@ -1881,6 +1890,8 @@ export function StandaloneReelsOfferPage({
                         <img
                           src={qrCodeDataUrl}
                           alt="BharatPe UPI Payment QR"
+                          loading="lazy"
+                          decoding="async"
                           className="w-48 h-48 sm:w-52 sm:h-52 object-contain"
                         />
                       ) : (

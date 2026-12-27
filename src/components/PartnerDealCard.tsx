@@ -69,7 +69,7 @@ export const PartnerDealCard = React.memo<PartnerDealCardProps>(
     return (
       <div
         key={item.id}
-        className="relative flex flex-col h-full group transition-all duration-200"
+        className="relative flex flex-col h-full group gallery-card-opt"
       >
         {/* Main Card Anchor */}
         <a
@@ -77,7 +77,7 @@ export const PartnerDealCard = React.memo<PartnerDealCardProps>(
           target="_blank"
           rel="noopener noreferrer"
           onClick={() => onTrackClick(item.id)}
-          className={`flex flex-col h-full rounded-xl sm:rounded-2xl border overflow-hidden transition-all duration-300 relative text-left select-none group hover:-translate-y-1.5 transform-gpu will-change-transform ${
+          className={`flex flex-col h-full rounded-xl sm:rounded-2xl border overflow-hidden transition-[transform,border-color,box-shadow] duration-250 relative text-left select-none group hover:-translate-y-1 ${
             currentTheme === 'light'
               ? 'bg-white border-slate-200/80 shadow-[0_4px_18px_-4px_rgba(0,0,0,0.03)] hover:border-amber-500/40 hover:shadow-[0_16px_32px_-8px_rgba(245,158,11,0.12),0_8px_16px_-8px_rgba(0,0,0,0.04)]'
               : currentTheme === 'mono'
@@ -127,22 +127,22 @@ export const PartnerDealCard = React.memo<PartnerDealCardProps>(
             {/* Source Micro-Badges */}
             <div className="absolute top-1.5 left-1.5 sm:top-2.5 sm:left-2.5 z-20 flex items-center gap-1 flex-wrap">
               {item.isSyncedLicense ? (
-                <span className="px-1.5 sm:px-2 py-0.5 rounded-full bg-cyan-500/90 text-white font-mono text-[7px] sm:text-[8px] font-black tracking-widest uppercase flex items-center gap-0.5 sm:gap-1 shadow-sm backdrop-blur-md animate-pulse">
+                <span className="px-1.5 sm:px-2 py-0.5 rounded-full bg-cyan-500 text-white font-mono text-[7px] sm:text-[8px] font-black tracking-widest uppercase flex items-center gap-0.5 sm:gap-1 shadow-sm">
                   <Cpu size={8} className="stroke-[2.5]" />
                   <span>KEY</span>
                 </span>
               ) : isFlipkart ? (
-                <span className="px-1.5 sm:px-2 py-0.5 rounded-full bg-[#2874F0] text-white font-mono text-[7px] sm:text-[8px] font-black tracking-widest uppercase flex items-center gap-0.5 sm:gap-1 shadow-sm backdrop-blur-md">
+                <span className="px-1.5 sm:px-2 py-0.5 rounded-full bg-[#2874F0] text-white font-mono text-[7px] sm:text-[8px] font-black tracking-widest uppercase flex items-center gap-0.5 sm:gap-1 shadow-sm">
                   <ShoppingBag size={8} className="stroke-[2.5]" />
                   <span>FLIPKART</span>
                 </span>
               ) : isAmazon ? (
-                <span className="px-1.5 sm:px-2 py-0.5 rounded-full bg-[#FF9900] text-black font-mono text-[7px] sm:text-[8px] font-black tracking-widest uppercase flex items-center gap-0.5 sm:gap-1 shadow-sm backdrop-blur-md font-bold">
+                <span className="px-1.5 sm:px-2 py-0.5 rounded-full bg-[#FF9900] text-black font-mono text-[7px] sm:text-[8px] font-black tracking-widest uppercase flex items-center gap-0.5 sm:gap-1 shadow-sm font-bold">
                   <ShoppingBag size={8} className="stroke-[2.5]" />
                   <span>AMAZON</span>
                 </span>
               ) : (
-                <span className="px-1.5 sm:px-2 py-0.5 rounded-full bg-emerald-500/90 text-white font-mono text-[7px] sm:text-[8px] font-black tracking-widest uppercase flex items-center gap-0.5 sm:gap-1 shadow-sm backdrop-blur-md">
+                <span className="px-1.5 sm:px-2 py-0.5 rounded-full bg-emerald-500 text-white font-mono text-[7px] sm:text-[8px] font-black tracking-widest uppercase flex items-center gap-0.5 sm:gap-1 shadow-sm">
                   <ExternalLink size={8} className="stroke-[2.5]" />
                   <span>DEAL</span>
                 </span>
@@ -235,8 +235,8 @@ export const PartnerDealCard = React.memo<PartnerDealCardProps>(
         {/* Admin Control Bar */}
         {isAuthorized && (
           <div className="absolute top-1.5 right-1.5 sm:top-2 sm:right-2 flex items-center gap-1 z-25">
-            <span className="px-1 sm:px-1.5 py-0.5 rounded bg-black/70 backdrop-blur-md border border-white/10 text-white font-mono text-[7px] sm:text-[8px] font-semibold tracking-wider flex items-center gap-0.5">
-              <span className="w-1 h-1 rounded-full bg-amber-500 animate-pulse" />
+            <span className="px-1 sm:px-1.5 py-0.5 rounded bg-black/80 border border-white/10 text-white font-mono text-[7px] sm:text-[8px] font-semibold tracking-wider flex items-center gap-0.5">
+              <span className="w-1 h-1 rounded-full bg-amber-500" />
               <span>{item.clicks || 0}</span>
             </span>
 
@@ -246,10 +246,10 @@ export const PartnerDealCard = React.memo<PartnerDealCardProps>(
                 ev.stopPropagation();
                 onEditItem(item, index);
               }}
-              className="w-6 h-6 sm:w-7 sm:h-7 rounded-lg bg-black/70 backdrop-blur-md hover:bg-amber-500 text-slate-300 hover:text-white flex items-center justify-center transition-all cursor-pointer border border-white/10 hover:border-amber-400"
+              className="w-7 h-7 sm:w-7 sm:h-7 rounded-lg bg-black/80 hover:bg-amber-500 text-slate-300 hover:text-white flex items-center justify-center transition-colors cursor-pointer border border-white/10 hover:border-amber-400"
               title="Edit deal parameters"
             >
-              <Edit size={10} className="stroke-[2.5]" />
+              <Edit size={11} className="stroke-[2.5]" />
             </button>
 
             <button
@@ -258,10 +258,10 @@ export const PartnerDealCard = React.memo<PartnerDealCardProps>(
                 ev.stopPropagation();
                 onDeleteItem(item);
               }}
-              className="w-6 h-6 sm:w-7 sm:h-7 rounded-lg bg-black/70 backdrop-blur-md hover:bg-red-500 text-slate-300 hover:text-white flex items-center justify-center transition-all cursor-pointer border border-white/10 hover:border-red-400"
+              className="w-7 h-7 sm:w-7 sm:h-7 rounded-lg bg-black/80 hover:bg-red-500 text-slate-300 hover:text-white flex items-center justify-center transition-colors cursor-pointer border border-white/10 hover:border-red-400"
               title="Delete deal"
             >
-              <X size={10} className="stroke-[2.5]" />
+              <X size={11} className="stroke-[2.5]" />
             </button>
           </div>
         )}

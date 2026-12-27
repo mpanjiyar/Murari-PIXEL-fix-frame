@@ -430,7 +430,7 @@ export const VaultAuthGate: React.FC<VaultAuthGateProps> = ({
             </span>
           </div>
           <div className="min-w-0">
-            <h2 className={`text-lg font-semibold tracking-tight truncate ${p.heading}`}>
+            <h2 className={`text-xl font-semibold leading-tight truncate vault-font-display ${p.heading}`}>
               {showResetMode
                 ? isSecret ? 'Recover Secret Vault' : 'Recover Main Vault'
                 : titleOverride
@@ -439,7 +439,7 @@ export const VaultAuthGate: React.FC<VaultAuthGateProps> = ({
                     ? isSecret ? 'Initialize Secret Vault' : 'Initialize TechVanta Vault'
                     : isSecret ? 'Secret Vault' : 'TechVanta Vault'}
             </h2>
-            <p className={`text-xs mt-0.5 leading-relaxed ${p.muted}`}>
+            <p className={`text-xs mt-1 leading-relaxed ${p.muted}`}>
               {showResetMode
                 ? 'Verify ownership to set a new independent password.'
                 : subtitleOverride
@@ -809,7 +809,7 @@ export const VaultAuthGate: React.FC<VaultAuthGateProps> = ({
       )}
 
       {/* Security footnote */}
-      <div className={`mt-6 pt-4 border-t flex items-center justify-between text-[11px] ${p.border} ${p.subtle}`}>
+      <div className={`mt-6 pt-4 border-t flex items-center justify-between text-xs ${p.border} ${p.subtle}`}>
         <span>AES-256 encrypted storage</span>
         <span>Auto-lock protected</span>
       </div>

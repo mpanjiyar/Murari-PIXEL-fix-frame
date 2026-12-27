@@ -1401,10 +1401,21 @@ function issueDownloadTicket(
   });
 }
 
+function isPassiveRequest(req?: express.Request): boolean {
+  if (!req) return false;
+  const header = req.headers["x-vault-passive"];
+  if (typeof header === "string" && (header === "1" || header.toLowerCase() === "true")) return true;
+  if (typeof req.query?.passive === "string" && (req.query.passive === "1" || req.query.passive.toLowerCase() === "true")) {
+    return true;
+  }
+  return false;
+}
+
 function verifyMainTokenString(
   rawToken: string,
   now = Date.now(),
-  req?: express.Request
+  req?: express.Request,
+  extendSession = true
 ): { valid: boolean; jti?: string; role?: VaultRole; expiresAt?: number } {
   if (!rawToken) return { valid: false };
   const payload = verifySignedTokenPayload(rawToken, "v");
@@ -1425,13 +1436,14 @@ function verifyMainTokenString(
     return { valid: false };
   }
 
-  const nextExp = now + getMainTimeoutMs();
+  const nextExp = extendSession ? now + getMainTimeoutMs() : effectiveExp;
+  const nextLastActive = extendSession ? now : (local?.lastActiveAt || payload.iat);
   activeTokens.set(payload.jti, {
     jti: payload.jti,
     scope: "main",
     role: resolvedRole,
     createdAt: local?.createdAt || payload.iat,
-    lastActiveAt: now,
+    lastActiveAt: nextLastActive,
     expiresAt: nextExp,
     ipMasked: local?.ipMasked || (req ? maskIp(getClientIp(req)) : "Hidden"),
     device: local?.device || (req ? summarizeDevice(req) : "Unknown device")
@@ -1443,7 +1455,8 @@ function verifySecretTokenString(
   rawSecretToken: string,
   expectedVaultJti: string,
   now = Date.now(),
-  req?: express.Request
+  req?: express.Request,
+  extendSession = true
 ): { valid: boolean; jti?: string; expiresAt?: number } {
   if (!rawSecretToken || !expectedVaultJti) return { valid: false };
   const payload = verifySignedTokenPayload(rawSecretToken, "p");
@@ -1458,13 +1471,14 @@ function verifySecretTokenString(
     return { valid: false };
   }
 
-  const nextExp = now + getSecretTimeoutMs();
+  const nextExp = extendSession ? now + getSecretTimeoutMs() : effectiveExp;
+  const nextLastActive = extendSession ? now : (local?.lastActiveAt || payload.iat);
   activeSecretTokens.set(payload.jti, {
     jti: payload.jti,
     scope: "secret",
     vaultJti: expectedVaultJti,
     createdAt: local?.createdAt || payload.iat,
-    lastActiveAt: now,
+    lastActiveAt: nextLastActive,
     expiresAt: nextExp,
     ipMasked: local?.ipMasked || (req ? maskIp(getClientIp(req)) : "Hidden"),
     device: local?.device || (req ? summarizeDevice(req) : "Unknown device")
@@ -1606,7 +1620,8 @@ export function verifyVaultSession(req: express.Request): {
 } {
   const token = extractSessionToken(req);
   const now = Date.now();
-  const verified = verifyMainTokenString(token, now, req);
+  const extend = !isPassiveRequest(req);
+  const verified = verifyMainTokenString(token, now, req, extend);
   if (!verified.valid || !verified.jti || !verified.expiresAt || !verified.role) return { isAuthorized: false };
   return {
     isAuthorized: true,
@@ -1651,12 +1666,14 @@ const requireSecretVaultAuth: express.RequestHandler = (req, res, next) => {
   if (!vaultSession?.isAuthorized || !vaultSession.jti || !secretToken) {
     return sendVaultError(res, 401, "SECRET_VAULT_LOCKED", "Secret Vault is locked. Enter your Secret Vault password.");
   }
-  const verified = verifySecretTokenString(secretToken, vaultSession.jti, Date.now(), req);
+  const extend = !isPassiveRequest(req);
+  const verified = verifySecretTokenString(secretToken, vaultSession.jti, Date.now(), req, extend);
   if (!verified.valid || !verified.jti) {
     return sendVaultError(res, 401, "SECRET_VAULT_LOCKED", "Your Secret Vault session expired. Please unlock again.");
   }
   (req as any).secretVaultToken = secretToken;
   (req as any).secretVaultJti = verified.jti;
+  (req as any).secretVaultExpiresAt = verified.expiresAt;
   return next();
 };
 
@@ -2806,12 +2823,19 @@ export function registerVaultRoutes(app: express.Application) {
       try {
         const sinceParam = typeof req.query.since === "string" ? Number(req.query.since) : NaN;
         const rev = getRevision();
+        const now = Date.now();
+        const expiresAt = scope === "secret"
+          ? ((req as any).secretVaultExpiresAt as number | undefined)
+          : ((req as any).vaultSession?.expiresAt as number | undefined);
+        const expiryMeta = typeof expiresAt === "number"
+          ? { serverTime: now, expiresAt, expiresIn: Math.max(0, Math.round((expiresAt - now) / 1000)) }
+          : { serverTime: now };
         if (Number.isFinite(sinceParam) && sinceParam === rev) {
-          return res.json({ success: true, unchanged: true, revision: rev });
+          return res.json({ success: true, unchanged: true, revision: rev, ...expiryMeta });
         }
         const items = loadItems();
         const folders = loadFolders(items);
-        return res.json({ success: true, unchanged: false, items, folders, revision: rev });
+        return res.json({ success: true, unchanged: false, items, folders, revision: rev, ...expiryMeta });
       } catch {
         return sendVaultError(res, 500, "LOAD_ERROR", `Could not load ${label} items.`);
       }
@@ -2910,7 +2934,7 @@ export function registerVaultRoutes(app: express.Application) {
           updatedAt: new Date().toISOString()
         };
         folders[idx] = updatedFolder;
-        const revision = saveFolders(folders);
+        let revision = saveFolders(folders);
 
         let items: VaultItem[] | undefined;
         if (nextName !== existing.name) {
@@ -2927,8 +2951,10 @@ export function registerVaultRoutes(app: express.Application) {
             }
             return it;
           });
-          if (anyMoved) saveItems(updatedItems, { type: "sync" });
-          items = updatedItems;
+          if (anyMoved) {
+            revision = saveItems(updatedItems, { type: "sync" });
+            items = updatedItems;
+          }
         }
 
         appendAuditLog(req, "folder_updated", scope, "success", `Updated ${auditFolderName(nextName)}.`);
@@ -2961,7 +2987,7 @@ export function registerVaultRoutes(app: express.Application) {
           }
         }
         folders.splice(idx, 1);
-        const revision = saveFolders(folders);
+        let revision = saveFolders(folders);
 
         const allItems = loadItems();
         let anyMoved = false;
@@ -2975,7 +3001,9 @@ export function registerVaultRoutes(app: express.Application) {
           }
           return it;
         });
-        if (anyMoved) saveItems(updatedItems, { type: "sync" });
+        if (anyMoved) {
+          revision = saveItems(updatedItems, { type: "sync" });
+        }
 
         appendAuditLog(req, "folder_deleted", scope, "warning", `Removed ${auditFolderName(target.name)}; items moved safely.`);
         return res.json({ success: true, folders, items: updatedItems, revision });

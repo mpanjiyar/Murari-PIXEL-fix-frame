@@ -12,7 +12,8 @@ export default defineConfig(() => {
       },
     },
     build: {
-      chunkSizeWarningLimit: 900,
+      reportCompressedSize: false,
+      chunkSizeWarningLimit: 1000,
       rollupOptions: {
         output: {
           manualChunks(id) {
