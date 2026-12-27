@@ -31,8 +31,8 @@ const COLLECTION_FILTERS: ReadonlyArray<{ id: GalleryTagFilter; label: string }>
   { id: 'Client Favorites', label: 'Favorites' },
 ];
 
-const INITIAL_RENDER_BATCH = 36;
-const EXPAND_BATCH_SIZE = 36;
+const INITIAL_RENDER_BATCH = 12;
+const EXPAND_BATCH_SIZE = 12;
 
 export interface GallerySectionProps {
   galleryItems: GalleryItem[];
@@ -90,46 +90,35 @@ export const GallerySection: React.FC<GallerySectionProps> = React.memo(
 
     // Reset render window cleanly when active filters shrink or change
     useEffect(() => {
-      setRenderCount(Math.max(INITIAL_RENDER_BATCH, Math.min(deferredItems.length, INITIAL_RENDER_BATCH)));
+      setRenderCount(Math.min(deferredItems.length || INITIAL_RENDER_BATCH, INITIAL_RENDER_BATCH));
     }, [activeGalleryFilter, activeGalleryTagFilter, gallerySearchQuery, deferredItems.length]);
 
-    // Prewarm server cache for the current visible + upcoming gallery items in parallel
+    // Prewarm only the immediate visible + next batch (avoids saturating bandwidth on slow connections)
     useEffect(() => {
       if (deferredItems.length > 0) {
-        prewarmGalleryImages(deferredItems.slice(0, 60), 800);
+        const end = Math.min(renderCount + 8, 24);
+        prewarmGalleryImages(deferredItems.slice(0, end), 800);
       }
-    }, [deferredItems]);
+    }, [deferredItems, renderCount]);
 
-    // Auto-expand large collections progressively on scroll (1200px lookahead) AND smoothly during idle time
+    // Smoothly expand large collections as the user scrolls near the bottom
     useEffect(() => {
       if (renderCount >= deferredItems.length) return;
 
-      const expand = () => {
-        setRenderCount((prev) => Math.min(prev + EXPAND_BATCH_SIZE, deferredItems.length));
-      };
-
-      // Also auto-expand smoothly in the background so users never wait on scroll triggers
-      const idleTimer = window.setTimeout(expand, 180);
-
       const el = sentinelRef.current;
-      if (!el || typeof IntersectionObserver === 'undefined') {
-        return () => window.clearTimeout(idleTimer);
-      }
+      if (!el || typeof IntersectionObserver === 'undefined') return;
 
       const observer = new IntersectionObserver(
         (entries) => {
           if (entries.some((e) => e.isIntersecting)) {
-            expand();
+            setRenderCount((prev) => Math.min(prev + EXPAND_BATCH_SIZE, deferredItems.length));
           }
         },
-        { rootMargin: '1200px 0px', threshold: 0.01 }
+        { rootMargin: '900px 0px', threshold: 0.01 }
       );
       observer.observe(el);
 
-      return () => {
-        window.clearTimeout(idleTimer);
-        observer.disconnect();
-      };
+      return () => observer.disconnect();
     }, [renderCount, deferredItems.length]);
 
     const visibleItems = useMemo(
@@ -411,8 +400,8 @@ export const GallerySection: React.FC<GallerySectionProps> = React.memo(
                   cardStyle={cardStyle}
                   currentTheme={currentTheme}
                   isAuthorized={isAuthorized}
-                  priority={idx < 8}
-                  eagerLoad={idx < 36}
+                  priority={idx < 4}
+                  eagerLoad={idx < 8}
                   onPreview={onPreview}
                   onEdit={onEdit}
                   onDelete={onDelete}
@@ -435,9 +424,23 @@ export const GallerySection: React.FC<GallerySectionProps> = React.memo(
               )}
             </div>
 
-            {/* Automatic progressive reveal sentinel for very large collections (36+ photos) */}
+            {/* Progressive reveal sentinel + clean Load More action */}
             {renderCount < deferredItems.length && (
-              <div ref={sentinelRef} className="h-4 w-full" aria-hidden="true" />
+              <div ref={sentinelRef} className="flex justify-center pt-2">
+                <button
+                  type="button"
+                  onClick={() =>
+                    setRenderCount((prev) => Math.min(prev + EXPAND_BATCH_SIZE, deferredItems.length))
+                  }
+                  className={`min-h-[42px] px-5 py-2.5 rounded-xl text-xs font-semibold border transition-colors cursor-pointer tabular-nums ${
+                    currentTheme === 'light'
+                      ? 'bg-white border-slate-200 text-slate-700 hover:border-brand hover:text-brand'
+                      : 'bg-zinc-900/70 border-white/10 text-zinc-200 hover:border-brand hover:text-white'
+                  }`}
+                >
+                  Load more photos ({deferredItems.length - renderCount} remaining)
+                </button>
+              </div>
             )}
           </div>
         )}

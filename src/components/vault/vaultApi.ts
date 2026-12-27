@@ -307,6 +307,198 @@ export function uploadVaultFileWithProgress(
   });
 }
 
+const CHUNK_THRESHOLD_BYTES = 2.5 * 1024 * 1024;
+const UPLOAD_CHUNK_SIZE_BYTES = 2 * 1024 * 1024;
+const CHECKSUM_MAX_BYTES = 25 * 1024 * 1024;
+
+function blobToBase64(blob: Blob): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const str = typeof reader.result === 'string' ? reader.result : '';
+      const commaIdx = str.indexOf(',');
+      resolve(commaIdx >= 0 ? str.slice(commaIdx + 1) : str);
+    };
+    reader.onerror = () => reject(new Error('Could not read file data.'));
+    reader.readAsDataURL(blob);
+  });
+}
+
+async function computeFileSha256Hex(file: File): Promise<string | undefined> {
+  if (file.size > CHECKSUM_MAX_BYTES) return undefined;
+  if (typeof crypto === 'undefined' || !crypto.subtle) return undefined;
+  try {
+    const buf = await file.arrayBuffer();
+    const digest = await crypto.subtle.digest('SHA-256', buf);
+    const bytes = new Uint8Array(digest);
+    let hex = '';
+    for (let i = 0; i < bytes.length; i++) {
+      hex += bytes[i].toString(16).padStart(2, '0');
+    }
+    return hex;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * Reliable upload helper:
+ * - Files <= 2.5 MB use single-request XHR upload with progress.
+ * - Larger files use chunked init -> chunk (2 MB binary chunks) -> complete so
+ *   serverless/proxy body limits cannot break uploads.
+ * - Always sends persistent clientRequestId so retries never create duplicates.
+ */
+export async function uploadVaultFileChunked(
+  apiBase: string,
+  file: File,
+  meta: {
+    name?: string;
+    description?: string;
+    folder?: string;
+    duplicateMode?: string;
+    clientRequestId: string;
+  },
+  options: {
+    token: string;
+    privateToken?: string | null;
+    onProgress?: (percent: number) => void;
+    signal?: AbortSignal;
+  }
+): Promise<VaultApiResult<any>> {
+  const expectedChecksum = await computeFileSha256Hex(file);
+  if (options.signal?.aborted) {
+    return { ok: false, status: 0, data: null, rawText: '', networkError: true, errorMessage: 'Upload cancelled.' };
+  }
+
+  if (file.size <= CHUNK_THRESHOLD_BYTES) {
+    const base64Data = await blobToBase64(file);
+    if (options.signal?.aborted) {
+      return { ok: false, status: 0, data: null, rawText: '', networkError: true, errorMessage: 'Upload cancelled.' };
+    }
+    return uploadVaultFileWithProgress(
+      `${apiBase}/upload`,
+      {
+        name: meta.name || file.name,
+        fileName: file.name,
+        description: meta.description || '',
+        folder: meta.folder,
+        mimeType: file.type || 'application/octet-stream',
+        base64Data,
+        duplicateMode: meta.duplicateMode,
+        clientRequestId: meta.clientRequestId,
+        ...(expectedChecksum ? { expectedChecksum } : {})
+      },
+      options
+    );
+  }
+
+  const totalChunks = Math.max(1, Math.ceil(file.size / UPLOAD_CHUNK_SIZE_BYTES));
+  const initRes = await vaultRequest<{ success: boolean; uploadId?: string; alreadyCompleted?: boolean; item?: any; revision?: number; replaced?: boolean; skipped?: boolean }>(
+    `${apiBase}/upload/init`,
+    {
+      method: 'POST',
+      token: options.token,
+      privateToken: options.privateToken,
+      signal: options.signal,
+      headers: { 'x-client-request-id': meta.clientRequestId },
+      body: {
+        name: meta.name || file.name,
+        fileName: file.name,
+        description: meta.description || '',
+        folder: meta.folder,
+        mimeType: file.type || 'application/octet-stream',
+        totalSize: file.size,
+        totalChunks,
+        duplicateMode: meta.duplicateMode,
+        clientRequestId: meta.clientRequestId,
+        ...(expectedChecksum ? { expectedChecksum } : {})
+      }
+    }
+  );
+
+  if (!initRes.ok) return initRes;
+  if (initRes.data?.alreadyCompleted && initRes.data?.item) {
+    options.onProgress?.(100);
+    return initRes;
+  }
+  const uploadId = initRes.data?.uploadId;
+  if (!uploadId) {
+    return { ok: false, status: 500, data: null, rawText: '', networkError: false, errorMessage: 'Server did not return an upload ID.' };
+  }
+
+  const cancelRemote = () => {
+    void vaultRequest(`${apiBase}/upload/${encodeURIComponent(uploadId)}`, {
+      method: 'DELETE',
+      token: options.token,
+      privateToken: options.privateToken,
+      retry: false
+    }).catch(() => {});
+  };
+
+  for (let idx = 0; idx < totalChunks; idx++) {
+    if (options.signal?.aborted) {
+      cancelRemote();
+      return { ok: false, status: 0, data: null, rawText: '', networkError: true, errorMessage: 'Upload cancelled.' };
+    }
+    const start = idx * UPLOAD_CHUNK_SIZE_BYTES;
+    const end = Math.min(file.size, start + UPLOAD_CHUNK_SIZE_BYTES);
+    const chunkBase64 = await blobToBase64(file.slice(start, end));
+
+    let chunkOk = false;
+    let lastChunkRes: VaultApiResult<any> | null = null;
+    for (let attempt = 0; attempt < 3; attempt++) {
+      if (attempt > 0) {
+        await new Promise((r) => setTimeout(r, attempt * 600));
+      }
+      if (options.signal?.aborted) {
+        cancelRemote();
+        return { ok: false, status: 0, data: null, rawText: '', networkError: true, errorMessage: 'Upload cancelled.' };
+      }
+      const res = await vaultRequest(`${apiBase}/upload/chunk`, {
+        method: 'POST',
+        token: options.token,
+        privateToken: options.privateToken,
+        signal: options.signal,
+        retry: false,
+        timeoutMs: 30000,
+        body: { uploadId, chunkIndex: idx, base64Data: chunkBase64 }
+      });
+      lastChunkRes = res;
+      if (res.ok) {
+        chunkOk = true;
+        break;
+      }
+      if (res.status >= 400 && res.status < 500 && res.status !== 408 && res.status !== 429) {
+        break;
+      }
+    }
+
+    if (!chunkOk) {
+      cancelRemote();
+      return lastChunkRes || { ok: false, status: 0, data: null, rawText: '', networkError: true, errorMessage: 'Failed to upload file chunk.' };
+    }
+    options.onProgress?.(Math.min(95, Math.round(((idx + 1) / totalChunks) * 94)));
+  }
+
+  const completeRes = await vaultRequest(`${apiBase}/upload/complete`, {
+    method: 'POST',
+    token: options.token,
+    privateToken: options.privateToken,
+    signal: options.signal,
+    timeoutMs: 45000,
+    headers: { 'x-client-request-id': meta.clientRequestId },
+    body: {
+      uploadId,
+      clientRequestId: meta.clientRequestId,
+      ...(expectedChecksum ? { expectedChecksum } : {})
+    }
+  });
+  if (completeRes.ok && completeRes.data?.success) {
+    options.onProgress?.(100);
+  }
+  return completeRes;
+}
+
 export async function fetchVaultBlob(
   url: string,
   token: string,

@@ -136,22 +136,25 @@ import { PixelFixBackground } from './components/PixelFixBackground';
 import { BiosKeysBackground } from './components/BiosKeysBackground';
 import { VaultTriggerButton } from './components/VaultTriggerButton';
 import { AdminCornerTrigger } from './components/AdminCornerTrigger';
+import { SectionErrorBoundary } from './components/SectionErrorBoundary';
+import { lazyWithRetry, retryDynamicImport } from './lib/lazyWithRetry';
 
-// Dynamic code-split lazy loaded components to keep initial bundle ultra-fast & lightweight
-const GallerySection = React.lazy(() => import('./components/GallerySection').then(m => ({ default: m.GallerySection })));
-const ReviewQRCode = React.lazy(() => import('./components/ReviewQRCode').then(m => ({ default: m.ReviewQRCode })));
-const DurgaPujaOfferPopup = React.lazy(() => import('./components/DurgaPujaOfferPopup').then(m => ({ default: m.DurgaPujaOfferPopup })));
-const ReelsPackModal = React.lazy(() => import('./components/ReelsPackModal').then(m => ({ default: m.ReelsPackModal })));
-const StandaloneReelsOfferPage = React.lazy(() => import('./components/StandaloneReelsOfferPage').then(m => ({ default: m.StandaloneReelsOfferPage })));
-const BookingAppointmentSection = React.lazy(() => import('./components/BookingAppointmentSection').then(m => ({ default: m.BookingAppointmentSection })));
-const PixelFixFaq = React.lazy(() => import('./components/PixelFixFaq').then(m => ({ default: m.PixelFixFaq })));
-const CoverageMap = React.lazy(() => import('./components/CoverageMap'));
-const SmpsCalculator = React.lazy(() => import('./components/SmpsCalculator'));
-const PhotoResizer = React.lazy(() => import('./components/PhotoResizer'));
-const QRCodeGenerator = React.lazy(() => import('./components/QRCodeGenerator').then(m => ({ default: m.QRCodeGenerator })));
-const PrivacyPolicyPage = React.lazy(() => import('./components/PrivacyPolicyPage').then(m => ({ default: m.PrivacyPolicyPage })));
+// Dynamic code-split lazy loaded components with retry & stale-chunk recovery
+const GallerySection = lazyWithRetry(() => import('./components/GallerySection').then(m => ({ default: m.GallerySection })), 'GallerySection');
+const ReviewQRCode = lazyWithRetry(() => import('./components/ReviewQRCode').then(m => ({ default: m.ReviewQRCode })), 'ReviewQRCode');
+const DurgaPujaOfferPopup = lazyWithRetry(() => import('./components/DurgaPujaOfferPopup').then(m => ({ default: m.DurgaPujaOfferPopup })), 'DurgaPujaOfferPopup');
+const ReelsPackModal = lazyWithRetry(() => import('./components/ReelsPackModal').then(m => ({ default: m.ReelsPackModal })), 'ReelsPackModal');
+const StandaloneReelsOfferPage = lazyWithRetry(() => import('./components/StandaloneReelsOfferPage').then(m => ({ default: m.StandaloneReelsOfferPage })), 'StandaloneReelsOfferPage');
+const BookingAppointmentSection = lazyWithRetry(() => import('./components/BookingAppointmentSection').then(m => ({ default: m.BookingAppointmentSection })), 'BookingAppointmentSection');
+const PixelFixFaq = lazyWithRetry(() => import('./components/PixelFixFaq').then(m => ({ default: m.PixelFixFaq })), 'PixelFixFaq');
+const CoverageMap = lazyWithRetry(() => import('./components/CoverageMap'), 'CoverageMap');
+const SmpsCalculator = lazyWithRetry(() => import('./components/SmpsCalculator'), 'SmpsCalculator');
+const PhotoResizer = lazyWithRetry(() => import('./components/PhotoResizer'), 'PhotoResizer');
+const QRCodeGenerator = lazyWithRetry(() => import('./components/QRCodeGenerator').then(m => ({ default: m.QRCodeGenerator })), 'QRCodeGenerator');
+const PrivacyPolicyPage = lazyWithRetry(() => import('./components/PrivacyPolicyPage').then(m => ({ default: m.PrivacyPolicyPage })), 'PrivacyPolicyPage');
+const BeepDiagnostician = lazyWithRetry(() => import('./components/BeepDiagnostician').then(m => ({ default: m.BeepDiagnostician })), 'BeepDiagnostician');
 const loadPixelFixVaultModule = () => import('./components/PixelFixVault');
-const PixelFixVault = React.lazy(() => loadPixelFixVaultModule().then(m => ({ default: m.PixelFixVault })));
+const PixelFixVault = lazyWithRetry(() => loadPixelFixVaultModule().then(m => ({ default: m.PixelFixVault })), 'PixelFixVault');
 if (typeof window !== 'undefined') {
   const navConn = (navigator as Navigator & { connection?: { saveData?: boolean; effectiveType?: string } }).connection;
   const isConstrained = Boolean(navConn?.saveData || navConn?.effectiveType === '2g' || navConn?.effectiveType === 'slow-2g');
@@ -162,11 +165,14 @@ if (typeof window !== 'undefined') {
     }, { timeout: 5000 });
   }
 }
-const AdminVaultManager = React.lazy(() => import('./components/AdminVaultManager').then(m => ({ default: m.AdminVaultManager })));
-const AdminPartnerDealsManager = React.lazy(() => import('./components/AdminPartnerDealsManager').then(m => ({ default: m.AdminPartnerDealsManager })));
-const AdminPurchaseManager = React.lazy(() => import('./components/AdminPurchaseManager').then(m => ({ default: m.AdminPurchaseManager })));
-const AdminNotificationsPanel = React.lazy(() => import('./components/AdminNotificationsPanel').then(m => ({ default: m.AdminNotificationsPanel })));
-const AdminAnalyticsChart = React.lazy(() => import('./components/AdminAnalyticsChart'));
+const AdminVaultManager = lazyWithRetry(() => import('./components/AdminVaultManager').then(m => ({ default: m.AdminVaultManager })), 'AdminVaultManager');
+const AdminPartnerDealsManager = lazyWithRetry(() => import('./components/AdminPartnerDealsManager').then(m => ({ default: m.AdminPartnerDealsManager })), 'AdminPartnerDealsManager');
+const AdminPurchaseManager = lazyWithRetry(() => import('./components/AdminPurchaseManager').then(m => ({ default: m.AdminPurchaseManager })), 'AdminPurchaseManager');
+const AdminNotificationsPanel = lazyWithRetry(() => import('./components/AdminNotificationsPanel').then(m => ({ default: m.AdminNotificationsPanel })), 'AdminNotificationsPanel');
+const AdminAnalyticsChart = lazyWithRetry(() => import('./components/AdminAnalyticsChart'), 'AdminAnalyticsChart');
+const TypingSpeedTest = lazyWithRetry(() => import('./components/tools/TypingSpeedTest').then(m => ({ default: m.TypingSpeedTest })), 'TypingSpeedTest');
+const SmartCalculator = lazyWithRetry(() => import('./components/tools/SmartCalculator').then(m => ({ default: m.SmartCalculator })), 'SmartCalculator');
+import { TypingTestTriggerButton, CalculatorTriggerButton } from './components/tools/ToolTriggerButtons';
 
 import { initAuth, googleSignIn, googleSignOut } from './lib/driveAuth';
 import { uploadBackupToDrive, listBackupsOnDrive, downloadBackupFromDrive, deleteBackupFromDrive, upsertLiveSyncBackup, getOrCreateFolder, uploadPhotoFileToDrive } from './lib/driveService';
@@ -597,7 +603,8 @@ const renderShortcutIcon = (iconName: string, size: number = 16, className: stri
 
 export default function App() {
   // Navigation & Primary Settings
-  const [activeTab, setActiveTab] = useState<'home' | 'about' | 'pixelfix' | 'pixelframe' | 'gallery' | 'contact' | 'dashboard' | 'affiliate' | 'packages' | 'bios' | 'beep' | 'smps' | 'privacy' | 'vault'>('home');
+  const [activeTab, setActiveTab] = useState<'home' | 'about' | 'pixelfix' | 'pixelframe' | 'gallery' | 'contact' | 'dashboard' | 'affiliate' | 'packages' | 'bios' | 'beep' | 'smps' | 'privacy' | 'vault' | 'typing' | 'calculator'>('home');
+  const [calcInitialTab, setCalcInitialTab] = useState<'standard' | 'gst' | 'currency'>('standard');
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
   const [hoveredTab, setHoveredTab] = useState<string | null>(null);
   const [isDiagDropdownOpen, setIsDiagDropdownOpen] = useState(false);
@@ -640,6 +647,26 @@ export default function App() {
     setActiveTab('home');
     if (window.location.hash) {
       window.history.pushState(null, '', '/');
+    }
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  }, []);
+
+  const openTypingTest = useCallback(() => {
+    setActiveTab('typing');
+    setIsVaultOpen(false);
+    if (window.location.hash !== '#typing-test') {
+      window.history.pushState(null, '', '/#typing-test');
+    }
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  }, []);
+
+  const openSmartCalculator = useCallback((initial: 'standard' | 'gst' | 'currency' = 'standard') => {
+    setCalcInitialTab(initial);
+    setActiveTab('calculator');
+    setIsVaultOpen(false);
+    const targetHash = initial === 'gst' ? '#gst-calculator' : initial === 'currency' ? '#currency-converter' : '#calculator';
+    if (window.location.hash !== targetHash) {
+      window.history.pushState(null, '', `/${targetHash}`);
     }
     window.scrollTo({ top: 0, behavior: 'smooth' });
   }, []);
@@ -886,18 +913,18 @@ export default function App() {
     let active = true;
     if (activeTab === 'bios') {
       if (biosDatabase.length === 0) {
-        import('./biosData').then((m) => {
+        retryDynamicImport(() => import('./biosData'), 'biosData').then((m) => {
           if (active) setBiosDatabase(m.BIOS_BOOT_KEYS_DATABASE);
         }).catch(() => {});
       }
       if (shortcutsDatabase.length === 0) {
-        import('./shortcutsData').then((m) => {
+        retryDynamicImport(() => import('./shortcutsData'), 'shortcutsData').then((m) => {
           if (active) setShortcutsDatabase(m.SHORTCUTS_DATABASE);
         }).catch(() => {});
       }
     } else if (activeTab === 'beep') {
       if (beepDatabase.length === 0) {
-        import('./beepData').then((m) => {
+        retryDynamicImport(() => import('./beepData'), 'beepData').then((m) => {
           if (active) setBeepDatabase(m.BEEP_CODES_DATABASE);
         }).catch(() => {});
       }
@@ -3260,7 +3287,34 @@ export default function App() {
         return;
       }
 
-      const validTabs = ['home', 'about', 'pixelfix', 'pixelframe', 'gallery', 'contact', 'affiliate', 'bios', 'packages', 'beep', 'smps', 'privacy', 'vault'];
+      if (pathname === '/typing-test' || pathname === '/typing-test/' || hash === 'typing-test' || hash === 'typing') {
+        setActiveTab('typing');
+        setIsVaultOpen(false);
+        return;
+      }
+
+      if (pathname === '/gst-calculator' || pathname === '/gst-calculator/' || hash === 'gst-calculator') {
+        setCalcInitialTab('gst');
+        setActiveTab('calculator');
+        setIsVaultOpen(false);
+        return;
+      }
+
+      if (pathname === '/currency-converter' || pathname === '/currency-converter/' || hash === 'currency-converter') {
+        setCalcInitialTab('currency');
+        setActiveTab('calculator');
+        setIsVaultOpen(false);
+        return;
+      }
+
+      if (pathname === '/calculator' || pathname === '/calculator/' || hash === 'calculator' || hash === 'smart-calculator') {
+        setCalcInitialTab('standard');
+        setActiveTab('calculator');
+        setIsVaultOpen(false);
+        return;
+      }
+
+      const validTabs = ['home', 'about', 'pixelfix', 'pixelframe', 'gallery', 'contact', 'affiliate', 'bios', 'packages', 'beep', 'smps', 'privacy', 'vault', 'typing', 'calculator'];
       if (hash && validTabs.includes(hash)) {
         setActiveTab(hash as any);
         setIsVaultOpen(false);
@@ -3291,10 +3345,21 @@ export default function App() {
         if (window.location.pathname !== '/vault' && window.location.hash !== '#vault') {
           window.history.pushState(null, '', '/#vault');
         }
+      } else if (activeTab === 'typing') {
+        setIsVaultOpen(false);
+        if (window.location.pathname !== '/typing-test' && window.location.hash !== '#typing-test') {
+          window.history.pushState(null, '', '/#typing-test');
+        }
+      } else if (activeTab === 'calculator') {
+        setIsVaultOpen(false);
+        const curHash = window.location.hash.replace('#', '');
+        if (!['calculator', 'gst-calculator', 'currency-converter'].includes(curHash)) {
+          window.history.pushState(null, '', '/#calculator');
+        }
       } else {
         const currentHash = window.location.hash.replace('#', '');
         const urlHash = activeTab === 'pixelfix' ? 'techvanta' : activeTab;
-        if (urlHash !== currentHash || window.location.pathname === '/admin' || window.location.pathname === '/vault') {
+        if (urlHash !== currentHash || window.location.pathname === '/admin' || window.location.pathname === '/vault' || window.location.pathname === '/typing-test' || window.location.pathname === '/calculator') {
           window.history.pushState(null, '', `/#${urlHash}`);
         }
       }
@@ -3314,12 +3379,12 @@ export default function App() {
     }
   }, [galleryItems]);
 
-  // Silently warm server disk + RAM image cache in background so Gallery opens instantaneously
+  // Silently warm the first screen of gallery images in background without saturating initial bandwidth
   useEffect(() => {
     if (galleryItems.length === 0) return;
-    const delay = activeTab === 'gallery' ? 0 : 900;
+    const delay = activeTab === 'gallery' ? 0 : 1400;
     const timer = window.setTimeout(() => {
-      prewarmGalleryImages(galleryItems.slice(0, 48), 800);
+      prewarmGalleryImages(galleryItems.slice(0, 12), 800);
     }, delay);
     return () => window.clearTimeout(timer);
   }, [galleryItems, activeTab]);
@@ -4822,6 +4887,9 @@ export default function App() {
 
       setTimeout(() => {
         setActivePlayingId(null);
+        if (typeof ctx.close === 'function' && ctx.state !== 'closed') {
+          ctx.close().catch(() => {});
+        }
       }, totalDuration * 1000 + 80);
 
     } catch (err) {
@@ -4852,13 +4920,15 @@ export default function App() {
 
   if (isStandaloneOffer) {
     return (
-      <React.Suspense fallback={<ComponentLoader minHeight="min-h-screen" />}>
-        <StandaloneReelsOfferPage
-          currentTheme={currentTheme}
-          onToggleTheme={() => setCurrentTheme(prev => (prev === 'light' ? 'normal' : 'light'))}
-          isAuthorized={isAuthorized}
-        />
-      </React.Suspense>
+      <SectionErrorBoundary sectionName="Offer Page" currentTheme={currentTheme} minHeight="min-h-screen">
+        <React.Suspense fallback={<ComponentLoader minHeight="min-h-screen" />}>
+          <StandaloneReelsOfferPage
+            currentTheme={currentTheme}
+            onToggleTheme={() => setCurrentTheme(prev => (prev === 'light' ? 'normal' : 'light'))}
+            isAuthorized={isAuthorized}
+          />
+        </React.Suspense>
+      </SectionErrorBoundary>
     );
   }
 
@@ -5432,36 +5502,43 @@ export default function App() {
         )}
       </AnimatePresence>
 
-      {/* PERSISTENT DIAGNOSTIC UTILITY COMPANION BAR (100% Offline-capable) - Visible on selected diagnostic pages */}
-      {(activeTab === 'bios' || activeTab === 'beep' || activeTab === 'smps' || activeTab === 'vault') && (
-        <div className={`border-b backdrop-blur-md transition-all duration-300 relative z-20 ${
-          currentTheme === 'light' 
-            ? 'bg-gradient-to-r from-slate-50 via-white to-slate-50 border-slate-200/80 shadow-xs' 
-            : 'bg-gradient-to-r from-zinc-950 via-zinc-900/60 to-zinc-950 border-white/5 shadow-lg'
-        }`}>
-          {/* Subtle bottom decorative gradient accent line */}
-          <div className="absolute bottom-0 left-0 right-0 h-[1px] bg-gradient-to-r from-transparent via-brand/30 to-transparent" />
-          
-          <div className="max-w-7xl mx-auto px-4 lg:px-8 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 overflow-x-auto scrollbar-none">
-            <div className={`flex items-center gap-2 px-3 py-1.5 rounded-lg text-[10px] font-black uppercase tracking-widest shrink-0 font-mono transition-all duration-200 ${
-              currentTheme === 'light' 
-                ? 'bg-slate-100 text-slate-700 border border-slate-200/60' 
-                : 'bg-zinc-900 text-zinc-300 border border-white/5'
-            }`}>
-              <span className="inline-block w-1.5 h-1.5 rounded-full bg-brand animate-pulse" />
-              <span>Guwahati Diagnostics Toolbox</span>
-              <span className="text-[9px] opacity-60 font-medium px-1 bg-brand/10 text-brand rounded">100% Offline</span>
+      {/* PERSISTENT DIAGNOSTIC UTILITY BAR — Clean, compact, responsive */}
+      {(activeTab === 'bios' || activeTab === 'beep' || activeTab === 'smps' || activeTab === 'vault' || activeTab === 'typing' || activeTab === 'calculator') && (
+        <nav
+          aria-label="Diagnostics Toolbox"
+          className={`border-b relative z-20 transition-colors duration-150 ${
+            currentTheme === 'light'
+              ? 'bg-white/95 border-slate-200/90'
+              : currentTheme === 'mono'
+                ? 'bg-zinc-950/95 border-zinc-800'
+                : 'bg-zinc-950/90 border-white/10'
+          }`}
+        >
+          <div className="max-w-7xl mx-auto px-3 sm:px-5 lg:px-8 py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+            <div className="flex items-center gap-2 shrink-0">
+              <span className={`text-xs font-semibold tracking-tight whitespace-nowrap ${
+                currentTheme === 'light' ? 'text-slate-900' : 'text-white'
+              }`}>
+                Diagnostics Toolbox
+              </span>
+              <span aria-hidden="true" className={`text-xs ${currentTheme === 'light' ? 'text-slate-300' : 'text-zinc-600'}`}>·</span>
+              <span className={`text-xs whitespace-nowrap ${currentTheme === 'light' ? 'text-slate-500' : 'text-zinc-400'}`}>
+                Works offline
+              </span>
             </div>
-            <div className="flex items-center gap-2.5 shrink-0">
-              <div className={`flex items-center gap-1.5 sm:gap-2 p-1.5 rounded-2xl border transition-all duration-300 ${
+
+            <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar max-w-full pb-0.5 sm:pb-0">
+              <div className={`inline-flex items-center gap-1 p-1 rounded-xl border shrink-0 ${
                 currentTheme === 'light'
-                  ? 'bg-gradient-to-br from-slate-100/60 via-slate-50/40 to-slate-100/30 border-slate-200/50 shadow-inner'
-                  : 'bg-gradient-to-br from-zinc-900/40 via-zinc-950/20 to-zinc-900/30 border-white/5 shadow-inner'
+                  ? 'bg-slate-100/90 border-slate-200/80'
+                  : currentTheme === 'mono'
+                    ? 'bg-zinc-900 border-zinc-800'
+                    : 'bg-zinc-900/80 border-white/10'
               }`}>
                 {[
-                  { id: 'bios', label: 'BIOS Keys Finder', icon: KeyRound, desc: 'Motherboard startup key mappings' },
+                  { id: 'bios', label: 'BIOS Keys', icon: KeyRound, desc: 'Motherboard startup key mappings' },
                   { id: 'beep', label: 'Beep Diagnostician', icon: Volume2, desc: 'Motherboard acoustic POST translator' },
-                  { id: 'smps', label: 'PSU Wattage Calculator', icon: Zap, desc: 'Precision Power Supply load calculator' }
+                  { id: 'smps', label: 'PSU Calculator', icon: Zap, desc: 'Power supply wattage estimator' }
                 ].map(tool => {
                   const Icon = tool.icon;
                   const active = activeTab === tool.id;
@@ -5469,26 +5546,40 @@ export default function App() {
                     <button
                       id={`quick-tool-btn-${tool.id}`}
                       key={tool.id}
+                      type="button"
                       onClick={() => {
                         setActiveTab(tool.id as any);
                         window.scrollTo({ top: 0, behavior: 'smooth' });
                       }}
-                      className={`group flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-[11px] font-black uppercase tracking-wider transition-all duration-250 border cursor-pointer ${
-                        active 
-                          ? 'bg-gradient-to-r from-brand to-[#FF6A1A] border-transparent text-white shadow-md shadow-brand/20 scale-102' 
+                      className={`flex items-center gap-1.5 min-h-[36px] px-3 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap shrink-0 transition-colors duration-150 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand ${
+                        active
+                          ? currentTheme === 'mono'
+                            ? 'bg-white text-zinc-950 shadow-xs'
+                            : 'bg-brand text-white shadow-xs'
                           : currentTheme === 'light'
-                            ? 'bg-white border-slate-200 text-slate-700 hover:text-brand hover:border-brand/30 hover:bg-slate-50 hover:shadow-xs'
-                            : 'bg-zinc-900/80 border-white/5 text-zinc-300 hover:text-white hover:border-white/10 hover:bg-zinc-850'
+                            ? 'text-slate-700 hover:bg-white hover:text-slate-900'
+                            : 'text-zinc-300 hover:bg-white/10 hover:text-white'
                       }`}
-                      title={`${tool.label} - ${tool.desc}`}
+                      title={`${tool.label} — ${tool.desc}`}
                     >
-                      <Icon size={12} className={`transition-transform duration-350 ${active ? 'text-white' : 'text-brand group-hover:scale-125 group-hover:rotate-12 group-hover:animate-pulse'}`} />
+                      <Icon size={14} className={active ? '' : currentTheme === 'mono' ? 'text-zinc-400' : 'text-brand'} />
                       <span>{tool.label}</span>
                     </button>
                   );
                 })}
 
-                {/* Icon-Only Secure Vault Trigger in its original Diagnostics Bar slot */}
+                <TypingTestTriggerButton
+                  onClick={openTypingTest}
+                  currentTheme={currentTheme}
+                  size="sm"
+                  isActive={activeTab === 'typing'}
+                />
+                <CalculatorTriggerButton
+                  onClick={() => openSmartCalculator('standard')}
+                  currentTheme={currentTheme}
+                  size="sm"
+                  isActive={activeTab === 'calculator'}
+                />
                 <VaultTriggerButton
                   onClick={openVaultPage}
                   currentTheme={currentTheme}
@@ -5497,23 +5588,23 @@ export default function App() {
                 />
               </div>
 
-              {/* Minimalist iFixit PC & Laptop repair resource link containing only a very small laptop icon */}
               <a
                 href="https://www.ifixit.com/Device/PC_Laptop"
                 target="_blank"
                 rel="noopener noreferrer"
-                title="iFixit PC & Laptop repair guide"
-                className={`group flex items-center justify-center p-2 rounded-xl border cursor-pointer transition-all duration-200 hover:scale-110 active:scale-95 shrink-0 ${
+                title="iFixit PC & Laptop repair guides"
+                aria-label="Open iFixit PC & Laptop repair guides"
+                className={`flex items-center justify-center min-w-[38px] min-h-[38px] p-2 rounded-xl border cursor-pointer transition-colors shrink-0 ${
                   currentTheme === 'light'
-                    ? 'bg-white border-slate-200 text-slate-500 hover:text-brand hover:border-brand/30 shadow-xs hover:shadow-sm'
-                    : 'bg-zinc-900/80 border-white/5 text-zinc-400 hover:text-white hover:border-white/10'
+                    ? 'bg-white border-slate-200 text-slate-600 hover:text-brand hover:border-brand/40'
+                    : 'bg-zinc-900/80 border-white/10 text-zinc-400 hover:text-white hover:border-white/25'
                 }`}
               >
-                <Laptop size={13} className="transition-transform duration-300 group-hover:scale-115 group-hover:-rotate-12" />
+                <Laptop size={15} />
               </a>
             </div>
           </div>
-        </div>
+        </nav>
       )}
 
       {/* CORE FRAME ROUTING VIEWS */}
@@ -5526,7 +5617,7 @@ export default function App() {
               initial={{ opacity: 0, y: 15 }}
               animate={{ opacity: 1, y: 0 }}
               exit={{ opacity: 0, y: -15 }}
-              transition={{ type: "spring", stiffness: 180, damping: 20 }}
+              transition={{ duration: 0.14, ease: "easeOut" }}
               className="space-y-16"
             >
             {/* HERO STATEMENT WITH SPLIT CARD VIBE */}
@@ -5847,7 +5938,19 @@ export default function App() {
                   </p>
                 </ScrollReveal>
 
-                <div className="flex items-center gap-2.5 shrink-0 pt-0.5 sm:pt-1">
+                <div className="flex items-center gap-2 shrink-0 pt-0.5 sm:pt-1">
+                  <TypingTestTriggerButton
+                    onClick={openTypingTest}
+                    currentTheme={currentTheme}
+                    size="sm"
+                    isActive={false}
+                  />
+                  <CalculatorTriggerButton
+                    onClick={() => openSmartCalculator('standard')}
+                    currentTheme={currentTheme}
+                    size="sm"
+                    isActive={false}
+                  />
                   <VaultTriggerButton
                     onClick={openVaultPage}
                     currentTheme={currentTheme}
@@ -6177,7 +6280,7 @@ export default function App() {
                       quoteType === 'pixelfix'
                         ? 'border-brand text-brand'
                         : currentTheme === 'light'
-                          ? 'border-transparent text-slate-500 hover:text-slate-850'
+                          ? 'border-transparent text-slate-500 hover:text-slate-800'
                           : 'border-transparent text-slate-400 hover:text-white'
                     }`}
                   >
@@ -6190,7 +6293,7 @@ export default function App() {
                       quoteType === 'pixelframe'
                         ? 'border-brand text-brand'
                         : currentTheme === 'light'
-                          ? 'border-transparent text-slate-500 hover:text-slate-850'
+                          ? 'border-transparent text-slate-500 hover:text-slate-800'
                           : 'border-transparent text-slate-400 hover:text-white'
                     }`}
                   >
@@ -6521,7 +6624,7 @@ export default function App() {
                     {/* Integrated mini form fields to capture details directly */}
                     <div className={`pt-4 border-t ${s.divider} grid grid-cols-1 sm:grid-cols-2 gap-4`}>
                       <div className="space-y-2">
-                        <label className={`text-xs font-bold block ${currentTheme === 'light' ? 'text-slate-650' : 'text-slate-400'}`}>Your Full Name:</label>
+                        <label className={`text-xs font-bold block ${currentTheme === 'light' ? 'text-slate-600' : 'text-slate-400'}`}>Your Full Name:</label>
                         <LagFreeInput
                           type="text"
                           required
@@ -6532,7 +6635,7 @@ export default function App() {
                         />
                       </div>
                       <div className="space-y-2">
-                        <label className={`text-xs font-bold block ${currentTheme === 'light' ? 'text-slate-650' : 'text-slate-400'}`}>Your Phone / WhatsApp Number:</label>
+                        <label className={`text-xs font-bold block ${currentTheme === 'light' ? 'text-slate-600' : 'text-slate-400'}`}>Your Phone / WhatsApp Number:</label>
                         <LagFreeInput
                           type="tel"
                           required
@@ -6543,7 +6646,7 @@ export default function App() {
                         />
                       </div>
                       <div className="sm:col-span-2 space-y-2">
-                        <label className={`text-xs font-bold block ${currentTheme === 'light' ? 'text-slate-650' : 'text-slate-400'}`}>A Few Words (e.g., specific venue location or laptop crash issues):</label>
+                        <label className={`text-xs font-bold block ${currentTheme === 'light' ? 'text-slate-600' : 'text-slate-400'}`}>A Few Words (e.g., specific venue location or laptop crash issues):</label>
                         <LagFreeTextArea
                           value={bookingNotes}
                           rows={2}
@@ -6575,7 +6678,7 @@ export default function App() {
                       </div>
 
                       {/* Display calculations list */}
-                      <ul className={`text-xs space-y-2.5 font-mono ${currentTheme === 'light' ? 'text-slate-650' : 'text-slate-400'}`}>
+                      <ul className={`text-xs space-y-2.5 font-mono ${currentTheme === 'light' ? 'text-slate-600' : 'text-slate-400'}`}>
                         {quoteType === 'pixelfix' ? (
                           <>
                             <li className="flex justify-between">
@@ -6959,7 +7062,7 @@ export default function App() {
             initial={{ opacity: 0, y: 15 }}
             animate={{ opacity: 1, y: 0 }}
             exit={{ opacity: 0, y: -15 }}
-            transition={{ type: "spring", stiffness: 180, damping: 20 }}
+            transition={{ duration: 0.14, ease: "easeOut" }}
             className="text-left relative overflow-hidden rounded-3xl p-4 md:p-8"
           >
             {/* Ambient Background with subtle IT hardware/networking animations */}
@@ -6989,7 +7092,7 @@ export default function App() {
               />
               <ScrollReveal variant="fade-up" delay={0.15}>
                 <p className={`text-sm md:text-base ${
-                  currentTheme === 'light' ? 'text-slate-650 font-medium' : 'text-slate-300'
+                  currentTheme === 'light' ? 'text-slate-600 font-medium' : 'text-slate-300'
                 }`}>
                   Get operating system upgrades (Windows 10/11), productivity licensing configuration help for Microsoft Office, system speedups, and rapid diagnostic hardware audits on demand. Call anytime at +918638875231.
                 </p>
@@ -7024,7 +7127,7 @@ export default function App() {
                   Doorstep IT Service Packages
                 </h2>
                 <p className={`text-xs md:text-sm ${
-                  currentTheme === 'light' ? 'text-slate-650 font-medium' : 'text-slate-400'
+                  currentTheme === 'light' ? 'text-slate-600 font-medium' : 'text-slate-400'
                 }`}>
                   Choose a support tier that matches your computer speed or license configuration needs. All doorstep configurations are guided directly by certified engineers.
                 </p>
@@ -7067,7 +7170,7 @@ export default function App() {
                         )}
                       </div>
                       <h3 className={`text-xl font-black mt-1 ${currentTheme === 'light' ? 'text-slate-950 font-black' : 'text-white font-black'}`}>{srv.title}</h3>
-                      <p className={`text-xs mt-2 leading-relaxed ${currentTheme === 'light' ? 'text-slate-650' : 'text-slate-400'}`}>{srv.description}</p>
+                      <p className={`text-xs mt-2 leading-relaxed ${currentTheme === 'light' ? 'text-slate-600' : 'text-slate-400'}`}>{srv.description}</p>
                       
                       <div className="mt-3">
                         <span className={`text-[10px] font-extrabold uppercase tracking-wider ${currentTheme === 'mono' ? 'text-zinc-300' : 'text-brand'} inline-flex items-center gap-1 group-hover:underline`}>
@@ -7115,13 +7218,15 @@ export default function App() {
 
             {/* Minimalist Icon-only diagnostic shortcuts */}
             <div className="flex flex-wrap justify-center items-center gap-3 md:gap-4 py-4">
-              <span className={`w-full text-center text-xs font-black uppercase tracking-widest ${currentTheme === 'light' ? 'text-slate-850' : 'text-slate-200'} font-mono mb-2 block`}>
+              <span className={`w-full text-center text-xs font-black uppercase tracking-widest ${currentTheme === 'light' ? 'text-slate-800' : 'text-slate-200'} font-mono mb-2 block`}>
                 ⚡ Diagnostics Toolbox
               </span>
               {[
                 { id: 'bios', title: 'BIOS Keys Finder', icon: KeyRound },
                 { id: 'beep', title: 'Beep Diagnostician', icon: Volume2 },
-                { id: 'smps', title: 'PSU Wattage Calculator', icon: Zap }
+                { id: 'smps', title: 'PSU Wattage Calculator', icon: Zap },
+                { id: 'typing', title: 'Typing Speed Test', icon: Keyboard },
+                { id: 'calculator', title: 'Smart Calculator', icon: Calculator }
               ].map(tool => {
                 const ToolIcon = tool.icon;
                 const isActive = activeTab === tool.id;
@@ -7169,14 +7274,16 @@ export default function App() {
             </div>
 
             {/* Customer Inquiries FAQ Component */}
-            <React.Suspense fallback={null}>
-              <PixelFixFaq
-                currentTheme={currentTheme}
-                cardClassName={s.card}
-                contactPhone={contactPhoneIt}
-                onAskQuestion={(msg) => triggerQuickBooking('it_fix', msg)}
-              />
-            </React.Suspense>
+            <SectionErrorBoundary sectionName="FAQ" currentTheme={currentTheme} silent>
+              <React.Suspense fallback={null}>
+                <PixelFixFaq
+                  currentTheme={currentTheme}
+                  cardClassName={s.card}
+                  contactPhone={contactPhoneIt}
+                  onAskQuestion={(msg) => triggerQuickBooking('it_fix', msg)}
+                />
+              </React.Suspense>
+            </SectionErrorBoundary>
 
             {/* Assam-Based Client Reviews */}
             <div className="space-y-6 pt-4">
@@ -7279,9 +7386,11 @@ export default function App() {
               {/* Verified Google Places Feedback QR Code */}
               <ScrollReveal variant="fade-up" delay={0.25}>
                 <div className="pt-6 border-t border-slate-200/10">
-                  <React.Suspense fallback={null}>
-                    <ReviewQRCode currentTheme={currentTheme} triggerToast={triggerToast} />
-                  </React.Suspense>
+                  <SectionErrorBoundary sectionName="Review QR Code" currentTheme={currentTheme} silent>
+                    <React.Suspense fallback={null}>
+                      <ReviewQRCode currentTheme={currentTheme} triggerToast={triggerToast} />
+                    </React.Suspense>
+                  </SectionErrorBoundary>
                 </div>
               </ScrollReveal>
             </div>
@@ -7296,16 +7405,18 @@ export default function App() {
             initial={{ opacity: 0, y: 15 }}
             animate={{ opacity: 1, y: 0 }}
             exit={{ opacity: 0, y: -15 }}
-            transition={{ type: "spring", stiffness: 180, damping: 20 }}
+            transition={{ duration: 0.14, ease: "easeOut" }}
             className="text-left relative overflow-hidden rounded-3xl p-4 md:p-8"
           >
             {/* Ambient Background with subtle photography animations */}
             <PixelFrameBackground currentTheme={currentTheme} />
 
             {/* Compact QR Code Generator */}
-            <React.Suspense fallback={null}>
-              <QRCodeGenerator currentTheme={currentTheme} triggerToast={triggerToast} />
-            </React.Suspense>
+            <SectionErrorBoundary sectionName="QR Code Generator" currentTheme={currentTheme} silent>
+              <React.Suspense fallback={null}>
+                <QRCodeGenerator currentTheme={currentTheme} triggerToast={triggerToast} />
+              </React.Suspense>
+            </SectionErrorBoundary>
 
             <div className="relative z-10 space-y-12">
             {/* Header branding */}
@@ -7322,7 +7433,7 @@ export default function App() {
               />
               <ScrollReveal variant="fade-up" delay={0.15}>
                 <p className={`text-sm md:text-base ${
-                  currentTheme === 'light' ? 'text-slate-650 font-medium' : 'text-slate-300'
+                  currentTheme === 'light' ? 'text-slate-600 font-medium' : 'text-slate-300'
                 }`}>
                   Discover candidacy portraiture, high-contrast wedding frames, post-production cinematic retouching, and aerial drone recording. Check custom budget estimates and secure your booking date instantly on WhatsApp at +91{contactPhonePhotos}.
                 </p>
@@ -7359,7 +7470,7 @@ export default function App() {
                   Creative &amp; Event Packages
                 </h2>
                 <p className={`text-xs md:text-sm ${
-                  currentTheme === 'light' ? 'text-slate-650' : 'text-slate-400'
+                  currentTheme === 'light' ? 'text-slate-600' : 'text-slate-400'
                 }`}>
                   Select a tailored photography or cinematic coverage tier. Fully transparent pricing models designed to bring world-class frames to your special occasions.
                 </p>
@@ -7400,7 +7511,7 @@ export default function App() {
                         currentTheme === 'light' ? 'text-slate-950' : 'text-white'
                       }`}>{srv.title}</h3>
                       <p className={`text-xs mt-2 leading-relaxed ${
-                        currentTheme === 'light' ? 'text-slate-650' : 'text-slate-400'
+                        currentTheme === 'light' ? 'text-slate-600' : 'text-slate-400'
                       }`}>{srv.description}</p>
                       
                       <div className="mt-3">
@@ -7479,9 +7590,11 @@ export default function App() {
                   className="overflow-hidden mb-6"
                 >
                   <div className="py-2">
-                    <React.Suspense fallback={<ComponentLoader minHeight="min-h-[300px]" />}>
-                      <PhotoResizer currentTheme={currentTheme} />
-                    </React.Suspense>
+                    <SectionErrorBoundary sectionName="Photo Resizer" currentTheme={currentTheme}>
+                      <React.Suspense fallback={<ComponentLoader minHeight="min-h-[300px]" />}>
+                        <PhotoResizer currentTheme={currentTheme} />
+                      </React.Suspense>
+                    </SectionErrorBoundary>
                   </div>
                 </motion.div>
               )}
@@ -7585,9 +7698,11 @@ export default function App() {
             {/* Verified Google Places Feedback QR Code */}
             <ScrollReveal variant="fade-up" delay={0.25}>
               <div className="pt-6 border-t border-slate-200/10">
-                <React.Suspense fallback={null}>
-                  <ReviewQRCode currentTheme={currentTheme} triggerToast={triggerToast} />
-                </React.Suspense>
+                <SectionErrorBoundary sectionName="Review QR Code" currentTheme={currentTheme} silent>
+                  <React.Suspense fallback={null}>
+                    <ReviewQRCode currentTheme={currentTheme} triggerToast={triggerToast} />
+                  </React.Suspense>
+                </SectionErrorBoundary>
               </div>
             </ScrollReveal>
 
@@ -7597,30 +7712,32 @@ export default function App() {
 
         {/* FULL CLIENT PORTFOLIO GALLERY (Isolated memoized lazy component for 60fps performance) */}
         {activeTab === 'gallery' && (
-          <React.Suspense fallback={<ComponentLoader minHeight="min-h-[360px]" />}>
-            <GallerySection
-              galleryItems={galleryItems}
-              filteredItems={filteredItems}
-              isGalleryLoading={isGalleryLoading}
-              galleryTagsMap={galleryTagsMap}
-              galleryCategoryCounts={galleryCategoryCounts}
-              activeGalleryFilter={activeGalleryFilter}
-              setActiveGalleryFilter={setActiveGalleryFilter}
-              activeGalleryTagFilter={activeGalleryTagFilter}
-              setActiveGalleryTagFilter={setActiveGalleryTagFilter}
-              gallerySearchQuery={gallerySearchQuery}
-              setGallerySearchQuery={setGallerySearchQuery}
-              getCategoryLabel={getCategoryLabel}
-              currentTheme={currentTheme}
-              taglineClass={s.tagline}
-              cardStyle={s.card}
-              isAuthorized={isAuthorized}
-              onPreview={handlePreviewGalleryItem}
-              onEdit={handleEditGalleryItem}
-              onDelete={handleDeleteGalleryCardItem}
-              onAddNew={handleAddNewGalleryItem}
-            />
-          </React.Suspense>
+          <SectionErrorBoundary sectionName="Gallery" currentTheme={currentTheme} minHeight="min-h-[360px]">
+            <React.Suspense fallback={<ComponentLoader minHeight="min-h-[360px]" />}>
+              <GallerySection
+                galleryItems={galleryItems}
+                filteredItems={filteredItems}
+                isGalleryLoading={isGalleryLoading}
+                galleryTagsMap={galleryTagsMap}
+                galleryCategoryCounts={galleryCategoryCounts}
+                activeGalleryFilter={activeGalleryFilter}
+                setActiveGalleryFilter={setActiveGalleryFilter}
+                activeGalleryTagFilter={activeGalleryTagFilter}
+                setActiveGalleryTagFilter={setActiveGalleryTagFilter}
+                gallerySearchQuery={gallerySearchQuery}
+                setGallerySearchQuery={setGallerySearchQuery}
+                getCategoryLabel={getCategoryLabel}
+                currentTheme={currentTheme}
+                taglineClass={s.tagline}
+                cardStyle={s.card}
+                isAuthorized={isAuthorized}
+                onPreview={handlePreviewGalleryItem}
+                onEdit={handleEditGalleryItem}
+                onDelete={handleDeleteGalleryCardItem}
+                onAddNew={handleAddNewGalleryItem}
+              />
+            </React.Suspense>
+          </SectionErrorBoundary>
         )}
 
         {/* DETAILS ABOUT / PROFILE ORIGIN STORY */}
@@ -7630,7 +7747,7 @@ export default function App() {
             initial={{ opacity: 0, y: 15 }}
             animate={{ opacity: 1, y: 0 }}
             exit={{ opacity: 0, y: -15 }}
-            transition={{ type: "spring", stiffness: 180, damping: 20 }}
+            transition={{ duration: 0.14, ease: "easeOut" }}
             className="space-y-12 text-left max-w-5xl mx-auto"
           >
             {/* Split row bio */}
@@ -8323,7 +8440,7 @@ export default function App() {
               initial={{ opacity: 0, y: 15 }}
               animate={{ opacity: 1, y: 0 }}
               exit={{ opacity: 0, y: -15 }}
-              transition={{ type: "spring", stiffness: 180, damping: 20 }}
+              transition={{ duration: 0.14, ease: "easeOut" }}
               className="space-y-8 text-left max-w-6xl mx-auto"
             >
             {/* Breadcrumb Back Navigation */}
@@ -8720,7 +8837,7 @@ export default function App() {
             initial={{ opacity: 0, y: 15 }}
             animate={{ opacity: 1, y: 0 }}
             exit={{ opacity: 0, y: -15 }}
-            transition={{ type: "spring", stiffness: 180, damping: 20 }}
+            transition={{ duration: 0.14, ease: "easeOut" }}
             className="space-y-12 text-left max-w-6xl mx-auto"
           >
             {/* Header branding */}
@@ -8737,7 +8854,7 @@ export default function App() {
               />
               <ScrollReveal variant="fade-up" delay={0.15}>
                 <p className={`text-sm md:text-base ${
-                  currentTheme === 'light' ? 'text-slate-650 font-medium' : 'text-slate-300'
+                  currentTheme === 'light' ? 'text-slate-600 font-medium' : 'text-slate-300'
                 }`}>
                   Compare professional doorstep IT support diagnostics, custom computer builds, and high-speed photography solutions for weddings, events, and family moments. Select any package to configure custom estimates or book instantly on WhatsApp.
                 </p>
@@ -8970,18 +9087,20 @@ export default function App() {
             initial={{ opacity: 0, y: 15 }}
             animate={{ opacity: 1, y: 0 }}
             exit={{ opacity: 0, y: -15 }}
-            transition={{ type: "spring", stiffness: 180, damping: 20 }}
+            transition={{ duration: 0.14, ease: "easeOut" }}
             className="space-y-6 sm:space-y-10 text-left max-w-5xl mx-auto px-2 sm:px-4"
           >
             {/* BOOKING PAGE — MODERN AND SIMPLE UI */}
-            <React.Suspense fallback={<ComponentLoader minHeight="min-h-[320px]" />}>
-              <BookingAppointmentSection
-                currentTheme={currentTheme}
-                triggerToast={triggerToast}
-                contactPhoneIt={contactPhoneIt}
-                contactPhonePhotos={contactPhonePhotos}
-              />
-            </React.Suspense>
+            <SectionErrorBoundary sectionName="Booking Form" currentTheme={currentTheme} minHeight="min-h-[320px]">
+              <React.Suspense fallback={<ComponentLoader minHeight="min-h-[320px]" />}>
+                <BookingAppointmentSection
+                  currentTheme={currentTheme}
+                  triggerToast={triggerToast}
+                  contactPhoneIt={contactPhoneIt}
+                  contactPhonePhotos={contactPhonePhotos}
+                />
+              </React.Suspense>
+            </SectionErrorBoundary>
 
             {/* Split Direct Hotline Cards */}
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4 sm:gap-6">
@@ -9080,9 +9199,11 @@ export default function App() {
 
             {/* Verified Google Places Feedback QR Code */}
             <ScrollReveal variant="fade-up" delay={0.2}>
-              <React.Suspense fallback={null}>
-                <ReviewQRCode currentTheme={currentTheme} triggerToast={triggerToast} />
-              </React.Suspense>
+              <SectionErrorBoundary sectionName="Review QR Code" currentTheme={currentTheme} silent>
+                <React.Suspense fallback={null}>
+                  <ReviewQRCode currentTheme={currentTheme} triggerToast={triggerToast} />
+                </React.Suspense>
+              </SectionErrorBoundary>
             </ScrollReveal>
 
             {/* INTERACTIVE GEOGRAPHIC DISPATCH SERVICE AREA MAP */}
@@ -9100,16 +9221,18 @@ export default function App() {
                   </p>
                 </div>
 
-                <React.Suspense fallback={<ComponentLoader minHeight="min-h-[420px]" />}>
-                  <CoverageMap
-                    currentTheme={currentTheme}
-                    onSelectLocality={(locName) => {
-                      triggerToast(`Selected ${locName}! Updating your booking address above...`, 'info');
-                      const el = document.getElementById('booking-portal-header');
-                      if (el) el.scrollIntoView({ behavior: 'smooth' });
-                    }}
-                  />
-                </React.Suspense>
+                <SectionErrorBoundary sectionName="Coverage Map" currentTheme={currentTheme} minHeight="min-h-[420px]">
+                  <React.Suspense fallback={<ComponentLoader minHeight="min-h-[420px]" />}>
+                    <CoverageMap
+                      currentTheme={currentTheme}
+                      onSelectLocality={(locName) => {
+                        triggerToast(`Selected ${locName}! Updating your booking address above...`, 'info');
+                        const el = document.getElementById('booking-portal-header');
+                        if (el) el.scrollIntoView({ behavior: 'smooth' });
+                      }}
+                    />
+                  </React.Suspense>
+                </SectionErrorBoundary>
               </div>
             </ScrollReveal>
 
@@ -9125,7 +9248,7 @@ export default function App() {
               initial={{ opacity: 0, y: 15 }}
               animate={{ opacity: 1, y: 0 }}
               exit={{ opacity: 0, y: -15 }}
-              transition={{ type: "spring", stiffness: 180, damping: 20 }}
+              transition={{ duration: 0.14, ease: "easeOut" }}
               className="relative z-10 space-y-8 text-left max-w-4xl mx-auto"
             >
             {/* Navigation back and header */}
@@ -9149,7 +9272,7 @@ export default function App() {
                 }`}>
                   Motherboard Startup Hotkeys
                 </h1>
-                <p className={`text-xs ${currentTheme === 'light' ? 'text-slate-650' : 'text-slate-400'}`}>
+                <p className={`text-xs ${currentTheme === 'light' ? 'text-slate-600' : 'text-slate-400'}`}>
                   Dynamic BIOS and Boot Menu key maps for all major computer manufacturers.
                 </p>
               </div>
@@ -9188,7 +9311,7 @@ export default function App() {
                     {biosSearchQuery && (
                       <button
                         onClick={() => setBiosSearchQuery('')}
-                        className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-450 hover:text-brand text-[10px] font-black uppercase tracking-wider animate-fade-in"
+                        className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-brand text-[10px] font-black uppercase tracking-wider animate-fade-in"
                       >
                         Clear
                       </button>
@@ -9335,7 +9458,7 @@ export default function App() {
                                   <h3 className="text-xs font-black uppercase tracking-tight text-brand">
                                     {item.brand}
                                   </h3>
-                                  <p className={`text-[10px] font-medium leading-tight ${currentTheme === 'light' ? 'text-slate-650' : 'text-slate-400'}`}>
+                                  <p className={`text-[10px] font-medium leading-tight ${currentTheme === 'light' ? 'text-slate-600' : 'text-slate-400'}`}>
                                     {item.name}
                                   </p>
                                 </div>
@@ -9382,7 +9505,7 @@ export default function App() {
                                     ))}
                                   </div>
                                   {item.bootMenuOld && item.bootMenuOld !== item.bootMenuNew && (
-                                    <span className="text-[8px] text-slate-550 block mt-0.5">Old: {item.bootMenuOld}</span>
+                                    <span className="text-[8px] text-slate-500 block mt-0.5">Old: {item.bootMenuOld}</span>
                                   )}
                                 </div>
                               </div>
@@ -9408,7 +9531,7 @@ export default function App() {
                               {/* Pro Tip notes */}
                               <div className="mt-2 text-[9px] leading-normal flex items-start gap-1">
                                 <Sparkles size={10} className="text-brand shrink-0 mt-0.5" />
-                                <p className={currentTheme === 'light' ? 'text-slate-550' : 'text-slate-400'}>
+                                <p className={currentTheme === 'light' ? 'text-slate-500' : 'text-slate-400'}>
                                   {item.notes}
                                 </p>
                               </div>
@@ -9437,7 +9560,7 @@ export default function App() {
                       <Keyboard className="text-brand" size={18} />
                       Keyboard Shortcut Library
                     </h2>
-                    <p className={`text-xs ${currentTheme === 'light' ? 'text-slate-650' : 'text-slate-400'}`}>
+                    <p className={`text-xs ${currentTheme === 'light' ? 'text-slate-600' : 'text-slate-400'}`}>
                       Supercharge your workspace flow. Instant lookup for essential OS and professional creative/technical software shortcuts.
                     </p>
                   </div>
@@ -9456,7 +9579,7 @@ export default function App() {
                     {shortcutsSearchQuery && (
                       <button
                         onClick={() => setShortcutsSearchQuery('')}
-                        className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-450 hover:text-brand text-[10px] font-black uppercase tracking-wider animate-fade-in"
+                        className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-brand text-[10px] font-black uppercase tracking-wider animate-fade-in"
                       >
                         Clear
                       </button>
@@ -9529,7 +9652,7 @@ export default function App() {
                                 ) : (
                                   <span className={`text-[9px] font-mono font-black px-2 py-0.5 rounded-lg border transition-all duration-300 ${
                                     currentTheme === 'light'
-                                      ? 'bg-slate-50 border-slate-200/60 text-slate-450 group-hover:bg-brand/5 group-hover:text-brand group-hover:border-brand/20'
+                                      ? 'bg-slate-50 border-slate-200/60 text-slate-400 group-hover:bg-brand/5 group-hover:text-brand group-hover:border-brand/20'
                                       : 'bg-white/[0.02] border-white/5 text-slate-500 group-hover:bg-white/10 group-hover:text-brand'
                                   }`}>
                                     {category.shortcuts.length} keys
@@ -9589,7 +9712,7 @@ export default function App() {
                                     {activeCat.name} Shortcut Set
                                   </h3>
                                   <p className={`text-[11px] leading-relaxed ${
-                                    currentTheme === 'light' ? 'text-slate-550' : 'text-slate-400'
+                                    currentTheme === 'light' ? 'text-slate-500' : 'text-slate-400'
                                   }`}>
                                     {activeCat.description} All keys are structured for standard QWERTY layouts (Mac/Win system translations apply).
                                   </p>
@@ -9610,7 +9733,7 @@ export default function App() {
                                     <div className="flex items-center gap-2.5 min-w-0">
                                       <div className="w-1.5 h-1.5 rounded-full bg-brand/60 shrink-0" />
                                       <span className={`text-xs font-semibold leading-snug ${
-                                        currentTheme === 'light' ? 'text-slate-750 font-medium' : 'text-slate-200 font-medium'
+                                        currentTheme === 'light' ? 'text-slate-700 font-medium' : 'text-slate-200 font-medium'
                                       }`}>
                                         {sh.description}
                                       </span>
@@ -9621,7 +9744,7 @@ export default function App() {
                                       {sh.keys.map((keyCap, kIdx) => (
                                         <React.Fragment key={kIdx}>
                                           {kIdx > 0 && (
-                                            <span className="text-slate-350 dark:text-zinc-650 text-[10px] font-black mx-0.5 select-none">
+                                            <span className="text-slate-300 dark:text-zinc-600 text-[10px] font-black mx-0.5 select-none">
                                               +
                                             </span>
                                           )}
@@ -9672,7 +9795,7 @@ export default function App() {
                         }`}>
                           <HelpCircle size={28} className="mx-auto text-slate-400 mb-2 animate-bounce" />
                           <h4 className="text-xs font-black uppercase text-brand">No shortcuts found</h4>
-                          <p className={`text-[10px] mt-1 max-w-xs mx-auto ${currentTheme === 'light' ? 'text-slate-550' : 'text-slate-400'}`}>
+                          <p className={`text-[10px] mt-1 max-w-xs mx-auto ${currentTheme === 'light' ? 'text-slate-500' : 'text-slate-400'}`}>
                             We couldn't find any matches for "{shortcutsSearchQuery}". Try looking up general actions like "copy", "paste", "save", or "open".
                           </p>
                         </div>
@@ -9692,7 +9815,7 @@ export default function App() {
                                   {result.categoryName}
                                 </span>
                                 <span className={`text-xs font-semibold leading-snug truncate ${
-                                  currentTheme === 'light' ? 'text-slate-750 font-medium' : 'text-slate-200 font-medium'
+                                  currentTheme === 'light' ? 'text-slate-700 font-medium' : 'text-slate-200 font-medium'
                                 }`}>
                                   {result.shortcut.description}
                                 </span>
@@ -9709,7 +9832,7 @@ export default function App() {
                                     )}
                                     <kbd className={`px-2 py-1 text-[10px] font-mono font-bold rounded-lg border-b-2 shadow-xs select-none transition-all duration-200 shrink-0 ${
                                       currentTheme === 'light'
-                                        ? 'bg-slate-50 border-slate-300 text-slate-850 shadow-[inset_0_1px_0_rgba(255,255,255,0.4)]'
+                                        ? 'bg-slate-50 border-slate-300 text-slate-800 shadow-[inset_0_1px_0_rgba(255,255,255,0.4)]'
                                         : 'bg-zinc-800 border-zinc-700 text-slate-100 shadow-[inset_0_1px_0_rgba(255,255,255,0.1)]'
                                     }`}>
                                       {keyCap}
@@ -9734,769 +9857,45 @@ export default function App() {
         {activeTab === 'beep' && (
           <motion.div
             key="beep"
-            initial={{ opacity: 0, y: 15 }}
+            initial={{ opacity: 0, y: 10 }}
             animate={{ opacity: 1, y: 0 }}
-            exit={{ opacity: 0, y: -15 }}
-            transition={{ type: "spring", stiffness: 180, damping: 20 }}
-            className="space-y-8 text-left max-w-5xl mx-auto"
+            exit={{ opacity: 0, y: -8 }}
+            transition={{ duration: 0.16, ease: 'easeOut' }}
+            className="w-full"
           >
-            {/* Header Area */}
-            <div className="flex flex-col md:flex-row md:items-center justify-between gap-6 pb-6 border-b border-dashed border-slate-200 dark:border-white/10">
-              <div className="flex flex-col md:flex-row md:items-center gap-4 text-left">
-                {/* Sleek Diagnostic Logo */}
-                <div className="relative flex items-center justify-center w-16 h-16 rounded-2xl bg-zinc-950 border border-brand/30 shadow-md overflow-hidden shrink-0">
-                  <div className="absolute inset-0 bg-radial-gradient from-brand/15 to-transparent pointer-events-none" />
-                  {/* Decorative tech grid lines inside logo */}
-                  <div className="absolute inset-0 bg-[linear-gradient(rgba(255,85,0,0.06)_1px,transparent_1px),linear-gradient(90deg,rgba(255,85,0,0.06)_1px,transparent_1px)] bg-[size:6px_6px] opacity-50 pointer-events-none" />
-                  <div className="absolute w-12 h-12 rounded-full border border-dashed border-brand/20 animate-spin" style={{ animationDuration: '10s' }} />
-                  {/* Speaker mesh background pattern */}
-                  <div className="absolute inset-1 rounded-full border border-brand/10 flex items-center justify-center">
-                    <Activity size={24} className="text-brand/25 absolute animate-pulse" />
-                    <Speaker size={18} className="text-brand drop-shadow-[0_0_8px_rgba(255,85,0,0.4)]" />
-                  </div>
-                  {/* Glowing diagnostic dot */}
-                  <span className="absolute top-1.5 right-1.5 flex h-2 w-2">
-                    <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75"></span>
-                    <span className="relative inline-flex rounded-full h-2 w-2 bg-emerald-500"></span>
-                  </span>
-                </div>
-
-                <div className="space-y-1">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setActiveTab('pixelfix');
-                      window.scrollTo({ top: 0, behavior: 'smooth' });
-                    }}
-                    className="group flex items-center gap-1.5 text-xs font-black uppercase text-brand hover:text-orange-600 cursor-pointer transition-colors duration-200 mb-1"
-                  >
-                    <ArrowRight size={12} className="rotate-180 transition-transform duration-200 group-hover:-translate-x-0.5" />
-                    <span>Back to IT Services</span>
-                  </button>
-                  <div className="flex items-center gap-2 flex-wrap">
-                    <h1 className={`text-2xl md:text-3xl font-black uppercase tracking-tight ${currentTheme === 'light' ? 'text-slate-900' : 'text-white'}`}>
-                      BIOS Beep Diagnostician
-                    </h1>
-                    <span className="px-2 py-0.5 rounded bg-brand/10 text-brand text-[9px] font-mono font-bold border border-brand/20 tracking-wider uppercase">
-                      Diag-Probe ADU-X1
-                    </span>
-                  </div>
-                  <p className={`text-xs ${currentTheme === 'light' ? 'text-slate-650' : 'text-slate-400'}`}>
-                    Instant audio replication, technical fault localization, and troubleshooting guidelines for motherboard hardware issues.
-                  </p>
-                </div>
-              </div>
-
-              {/* Offline-Ready Status & Reset Controls */}
-              <div className="flex flex-wrap items-center gap-3">
-                <div className="flex items-center gap-2 bg-emerald-500/10 text-emerald-500 px-3.5 py-2 rounded-full text-[10px] font-mono uppercase tracking-widest font-black border border-emerald-500/20 shadow-xs">
-                  <span className="flex h-2 w-2 rounded-full bg-emerald-500 animate-pulse shrink-0" />
-                  <span>100% Offline-Capable Console</span>
-                </div>
-
-                {(beepSearchQuery || selectedBeepBrand !== 'all' || selectedBeepComponent !== 'all' || selectedBeepSeverity !== 'all' || customSequence.length > 0) && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setBeepSearchQuery('');
-                      setSelectedBeepBrand('all');
-                      setSelectedBeepComponent('all');
-                      setSelectedBeepSeverity('all');
-                      setCustomSequence([]);
-                    }}
-                    className="text-[10px] font-black uppercase border border-red-500/20 text-red-500 hover:bg-red-500/10 px-3 py-2 rounded-full cursor-pointer transition-colors duration-200"
-                  >
-                    Reset Workspace
-                  </button>
-                )}
-              </div>
-            </div>
-
-            {/* Main Workstation Workspace */}
-            <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
-              
-              {/* Left Column: Interactive Synthesizer & Tactile Filter Board */}
-              <div className="lg:col-span-5 space-y-6">
-                {(() => {
-                  // Calculate dynamic statistics based on other active filters to enable faceted counts
-                  const brands: Record<string, number> = { 'ami bios': 0, 'award bios': 0, 'phoenix bios': 0, 'dell': 0, 'hp': 0, 'lenovo': 0, 'asus / gigabyte / msi': 0 };
-                  const components: Record<string, number> = { 'ram': 0, 'cpu': 0, 'gpu/video': 0, 'motherboard/chipset': 0, 'bios/cmos': 0, 'thermal': 0, 'keyboard': 0, 'display': 0 };
-                  const severities: Record<string, number> = { 'critical': 0, 'high': 0, 'medium': 0, 'low': 0 };
-
-                  beepDatabase.forEach(item => {
-                    const bKey = item.biosBrand.toLowerCase();
-                    const cKey = item.affectedComponent.toLowerCase();
-                    const sKey = item.severity.toLowerCase();
-
-                    // Count brand distribution for items matching other currently active filters
-                    const brandMatchesOthers = (selectedBeepComponent === 'all' || cKey === selectedBeepComponent.toLowerCase()) &&
-                                               (selectedBeepSeverity === 'all' || sKey === selectedBeepSeverity.toLowerCase()) &&
-                                               (!beepSearchQuery || item.pattern.toLowerCase().includes(beepSearchQuery.toLowerCase()) || item.possibleCause.toLowerCase().includes(beepSearchQuery.toLowerCase()));
-
-                    // Count component distribution for items matching other currently active filters
-                    const componentMatchesOthers = (selectedBeepBrand === 'all' || bKey === selectedBeepBrand.toLowerCase()) &&
-                                                   (selectedBeepSeverity === 'all' || sKey === selectedBeepSeverity.toLowerCase()) &&
-                                                   (!beepSearchQuery || item.pattern.toLowerCase().includes(beepSearchQuery.toLowerCase()) || item.possibleCause.toLowerCase().includes(beepSearchQuery.toLowerCase()));
-
-                    // Count severity distribution for items matching other currently active filters
-                    const severityMatchesOthers = (selectedBeepBrand === 'all' || bKey === selectedBeepBrand.toLowerCase()) &&
-                                                  (selectedBeepComponent === 'all' || cKey === selectedBeepComponent.toLowerCase()) &&
-                                                  (!beepSearchQuery || item.pattern.toLowerCase().includes(beepSearchQuery.toLowerCase()) || item.possibleCause.toLowerCase().includes(beepSearchQuery.toLowerCase()));
-
-                    if (brandMatchesOthers) {
-                      if (bKey in brands) {
-                        brands[bKey]++;
-                      } else if (bKey.includes('asus') || bKey.includes('gigabyte') || bKey.includes('msi')) {
-                        brands['asus / gigabyte / msi']++;
-                      }
-                    }
-
-                    if (componentMatchesOthers) {
-                      if (cKey in components) {
-                        components[cKey]++;
-                      }
-                    }
-
-                    if (severityMatchesOthers) {
-                      if (sKey in severities) {
-                        severities[sKey]++;
-                      }
-                    }
-                  });
-
-                  return (
-                    <div className="space-y-6">
-                      {/* Modern Waveform Audio Synthesizer */}
-                      <div className={`p-6 rounded-3xl border ${s.card} relative overflow-hidden flex flex-col justify-between shadow-xs border-slate-200/60 dark:border-white/5`}>
-                        <div className="space-y-4">
-                          <div className="flex items-center justify-between">
-                            <span className="text-[10px] uppercase font-black tracking-widest text-brand font-mono flex items-center gap-1.5">
-                              <Activity size={12} className="text-brand animate-pulse" />
-                              Acoustic Tone Synthesizer
-                            </span>
-                            <span className="text-[9px] font-mono bg-zinc-950 dark:bg-black text-brand border border-brand/20 px-2 py-0.5 rounded-md font-bold shadow-xs flex items-center gap-1">
-                              <Waves size={10} className="text-emerald-500 animate-pulse" />
-                              Oscilloscope v2.0
-                            </span>
-                          </div>
-
-                          <p className={`text-[11px] leading-relaxed ${currentTheme === 'light' ? 'text-slate-600' : 'text-slate-400'}`}>
-                            Build a motherboard beep pattern. Tap pads below to sequence tones and trigger audio replication.
-                          </p>
-                          
-                          {/* Modern Waveform visualizer */}
-                          <div className="h-24 rounded-2xl relative flex items-center justify-center overflow-hidden border bg-zinc-950 border-emerald-500/25 shadow-inner">
-                            {/* Grid Lines */}
-                            <div className="absolute inset-0 bg-[linear-gradient(rgba(16,185,129,0.05)_1px,transparent_1px),linear-gradient(90deg,rgba(16,185,129,0.05)_1px,transparent_1px)] bg-[size:12px_12px] opacity-80 pointer-events-none" />
-                            <div className="absolute left-1/2 top-0 bottom-0 w-px bg-emerald-500/10 pointer-events-none" />
-                            <div className="absolute top-1/2 left-0 right-0 h-px bg-emerald-500/10 pointer-events-none" />
-
-                            {/* Animated SVG Wave */}
-                            <svg className="absolute inset-0 w-full h-full" viewBox="0 0 100 40" preserveAspectRatio="none">
-                              {activePlayingId ? (
-                                <>
-                                  <path
-                                    d="M 0 20 Q 15 5, 30 35 T 60 5 T 90 35 T 100 20"
-                                    fill="none"
-                                    stroke="#10b981"
-                                    strokeWidth="3"
-                                    className="opacity-30 blur-xs"
-                                  />
-                                  <path
-                                    d="M 0 20 Q 15 5, 30 35 T 60 5 T 90 35 T 100 20"
-                                    fill="none"
-                                    stroke="#34d399"
-                                    strokeWidth="1.5"
-                                    strokeDasharray="200"
-                                    strokeDashoffset="0"
-                                    className="animate-[dash_1.5s_linear_infinite]"
-                                  />
-                                </>
-                              ) : (
-                                <path
-                                  d="M 0 20 Q 5 19.5, 10 20.5 T 20 20 T 30 20.2 T 40 19.8 T 50 20 T 60 20.1 T 70 19.9 T 80 20 T 90 19.8 T 100 20"
-                                  fill="none"
-                                  stroke="#10b981"
-                                  strokeWidth="1"
-                                  className="opacity-70"
-                                />
-                              )}
-                            </svg>
-                            
-                            {/* Technical readouts */}
-                            <div className="absolute top-2 left-3 flex gap-4 text-[7px] font-mono text-emerald-500/50 uppercase select-none pointer-events-none">
-                              <span>CH1: {activePlayingId ? '850 Hz' : '0.00 Hz'}</span>
-                              <span>AMP: {activePlayingId ? '12.0%' : '0.0%'}</span>
-                            </div>
-                            
-                            <div className="z-10 text-center space-y-2 mt-4">
-                              {customSequence.length === 0 ? (
-                                <p className="text-[10px] text-zinc-500 font-mono italic">Acoustic track empty. Click pads below.</p>
-                              ) : (
-                                <div className="flex flex-col items-center gap-1.5">
-                                  <div className="flex items-center gap-1 flex-wrap justify-center max-w-[240px]">
-                                    {customSequence.map((beat, idx) => (
-                                      <button
-                                        key={idx}
-                                        type="button"
-                                        onClick={(e) => {
-                                          e.stopPropagation();
-                                          setCustomSequence(prev => prev.filter((_, i) => i !== idx));
-                                        }}
-                                        title="Click to remove"
-                                        className={`px-1.5 py-0.5 rounded text-[8px] font-mono font-black border transition-colors cursor-pointer hover:border-red-500/40 hover:bg-red-500/10 hover:text-red-400 group ${
-                                          beat === 'S'
-                                            ? 'bg-emerald-500/10 text-emerald-400 border-emerald-500/20'
-                                            : 'bg-brand/10 text-brand border-brand/20'
-                                        }`}
-                                      >
-                                        <span className="group-hover:hidden">{beat === 'S' ? '• S' : '▬ L'}</span>
-                                        <span className="hidden group-hover:inline">×</span>
-                                      </button>
-                                    ))}
-                                  </div>
-                                  <span className="text-[8px] font-mono text-emerald-400 uppercase tracking-widest font-black animate-pulse">
-                                    {activePlayingId === 'custom-built' ? 'Synthesizer Active' : 'Sequence Loaded'}
-                                  </span>
-                                </div>
-                              )}
-                            </div>
-                          </div>
-
-                          {/* Tactical Sound Pads */}
-                          <div className="grid grid-cols-2 gap-2">
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setCustomSequence([...customSequence, 'S']);
-                                playBeepPattern('quick-s', ['S']);
-                              }}
-                              className={`py-3 rounded-2xl border font-mono text-xs font-bold cursor-pointer transition-all duration-150 flex flex-col items-center justify-center gap-1.5 group/pad ${
-                                currentTheme === 'light'
-                                  ? 'bg-slate-50 hover:bg-slate-100 border-slate-200 hover:border-slate-350 text-slate-800 shadow-xs'
-                                  : 'bg-[#1C1C24] hover:bg-white/5 border-white/5 hover:border-white/10 text-zinc-200 shadow-md'
-                              }`}
-                            >
-                              <div className="flex items-center gap-1">
-                                <BellRing size={12} className="text-emerald-500 group-hover/pad:animate-bounce transition-transform" />
-                                <span className="text-[10px] uppercase font-black tracking-wider text-emerald-500">Short Beep</span>
-                              </div>
-                              <span className="text-[8.5px] font-mono text-slate-400 font-medium">850 Hz • 120ms • Tone [•]</span>
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setCustomSequence([...customSequence, 'L']);
-                                playBeepPattern('quick-l', ['L']);
-                              }}
-                              className={`py-3 rounded-2xl border font-mono text-xs font-bold cursor-pointer transition-all duration-150 flex flex-col items-center justify-center gap-1.5 group/pad ${
-                                currentTheme === 'light'
-                                  ? 'bg-slate-50 hover:bg-slate-100 border-slate-200 hover:border-slate-350 text-slate-800 shadow-xs'
-                                  : 'bg-[#1C1C24] hover:bg-white/5 border-white/5 hover:border-white/10 text-zinc-200 shadow-md'
-                              }`}
-                            >
-                              <div className="flex items-center gap-1">
-                                <Waves size={12} className="text-brand group-hover/pad:scale-110 transition-transform" />
-                                <span className="text-[10px] uppercase font-black tracking-wider text-brand">Long Beep</span>
-                              </div>
-                              <span className="text-[8.5px] font-mono text-slate-400 font-medium">850 Hz • 450ms • Tone [▬]</span>
-                            </button>
-                          </div>
-
-                          {/* Interactive Audio Transducer Grill with Speaker Icon */}
-                          <div className={`p-4 rounded-2xl border ${currentTheme === 'light' ? 'bg-slate-50 border-slate-200' : 'bg-zinc-950 border-white/5'} flex items-center justify-between gap-4 shadow-inner relative overflow-hidden text-left`}>
-                            <div className="flex items-center gap-3">
-                              <div className={`w-11 h-11 rounded-full flex items-center justify-center shrink-0 border ${
-                                activePlayingId ? 'bg-emerald-500/10 border-emerald-500/35 text-emerald-500 shadow-md shadow-emerald-500/10' : 'bg-slate-200/50 dark:bg-white/5 border-slate-300 dark:border-white/10 text-slate-400 dark:text-zinc-500'
-                              } transition-all duration-300 relative`}>
-                                {activePlayingId && (
-                                  <>
-                                    <span className="absolute inset-0 rounded-full border border-emerald-500 animate-[ping_1.5s_infinite_0s] opacity-30" />
-                                    <span className="absolute inset-0 rounded-full border border-emerald-500 animate-[ping_1.5s_infinite_0.5s] opacity-15" />
-                                  </>
-                                )}
-                                <Speaker size={18} className={`${activePlayingId ? 'scale-110 rotate-1 animate-[pulse_0.4s_infinite]' : ''} transition-all duration-300`} />
-                              </div>
-                              <div className="space-y-0.5">
-                                <span className="block text-[9px] font-mono uppercase tracking-wider text-brand font-black">Acoustic Transducer</span>
-                                <span className={`block text-[11px] font-semibold ${currentTheme === 'light' ? 'text-slate-800' : 'text-slate-200'}`}>
-                                  {activePlayingId ? 'Broadcasting bios_tone.wav' : 'Speaker Standby Mode'}
-                                </span>
-                              </div>
-                            </div>
-                            {/* Decorative speaker mesh detail */}
-                            <div className="flex flex-col gap-0.5 shrink-0 opacity-20 dark:opacity-35 select-none pointer-events-none">
-                              <div className="flex gap-0.5">
-                                {[...Array(6)].map((_, i) => <div key={i} className="w-1 h-1 rounded-full bg-brand" />)}
-                              </div>
-                              <div className="flex gap-0.5 ml-1">
-                                {[...Array(5)].map((_, i) => <div key={i} className="w-1 h-1 rounded-full bg-brand" />)}
-                              </div>
-                              <div className="flex gap-0.5">
-                                {[...Array(6)].map((_, i) => <div key={i} className="w-1 h-1 rounded-full bg-brand" />)}
-                              </div>
-                            </div>
-                          </div>
-                        </div>
-
-                        {customSequence.length > 0 && (
-                          <div className="flex items-center gap-2 mt-4 pt-4 border-t border-dashed border-slate-200 dark:border-white/5">
-                            <button
-                              type="button"
-                              onClick={() => playBeepPattern('custom-built', customSequence)}
-                              disabled={activePlayingId !== null}
-                              className={`flex-1 py-2.5 rounded-xl text-xs font-black uppercase tracking-wider transition-all cursor-pointer flex items-center justify-center gap-1.5 ${
-                                activePlayingId === 'custom-built'
-                                  ? 'bg-emerald-500 text-white shadow-xs'
-                                  : 'bg-brand hover:bg-orange-600 text-white shadow-xs'
-                              }`}
-                            >
-                              <Volume2 size={12} className={activePlayingId === 'custom-built' ? 'animate-bounce' : ''} />
-                              <span>{activePlayingId === 'custom-built' ? 'Transmitting...' : 'Simulate Custom'}</span>
-                            </button>
-                            
-                            <button
-                              type="button"
-                              onClick={() => setCustomSequence([])}
-                              className="px-3 py-2.5 rounded-xl border border-red-500/10 hover:bg-red-500/5 text-red-500 transition-colors cursor-pointer text-[10px] uppercase tracking-wider font-extrabold font-mono"
-                            >
-                              Reset
-                            </button>
-                          </div>
-                        )}
-                      </div>
-
-                      {/* Tactile Pill Filter Panels with Dynamic Faceted Counts */}
-                      <div className={`p-6 rounded-3xl border ${s.card} space-y-6 shadow-xs border-slate-200/60 dark:border-white/5`}>
-                        <div className="flex items-center justify-between">
-                          <span className="text-[10px] uppercase font-black tracking-widest text-brand font-mono">Control Board Filters</span>
-                          <Sliders size={12} className="text-brand" />
-                        </div>
-
-                        {/* BIOS Manufacturer Selector */}
-                        <div className="space-y-2">
-                          <span className="block text-[9px] uppercase font-black tracking-wider text-slate-400 font-mono">BIOS Brand / OEM</span>
-                          <div className="flex flex-wrap gap-1.5">
-                            {[
-                              { id: 'all', label: 'All BIOS', count: beepDatabase.length },
-                              { id: 'ami bios', label: 'AMI', count: brands['ami bios'] },
-                              { id: 'award bios', label: 'Award', count: brands['award bios'] },
-                              { id: 'phoenix bios', label: 'Phoenix', count: brands['phoenix bios'] },
-                              { id: 'dell', label: 'Dell', count: brands['dell'] },
-                              { id: 'hp', label: 'HP', count: brands['hp'] },
-                              { id: 'lenovo', label: 'Lenovo', count: brands['lenovo'] },
-                              { id: 'asus / gigabyte / msi', label: 'ASUS/MSI/Gigabyte', count: brands['asus / gigabyte / msi'] },
-                            ].map((brand) => {
-                              const active = selectedBeepBrand.toLowerCase() === brand.id.toLowerCase();
-                              const isDisabled = brand.count === 0 && !active;
-                              return (
-                                <button
-                                  key={brand.id}
-                                  type="button"
-                                  disabled={isDisabled}
-                                  onClick={() => setSelectedBeepBrand(brand.id)}
-                                  className={`px-2.5 py-1 rounded-xl text-[11px] font-semibold cursor-pointer transition-all border flex items-center gap-1 ${
-                                    active
-                                      ? 'bg-brand text-white border-brand shadow-xs'
-                                      : isDisabled
-                                      ? 'opacity-35 cursor-not-allowed border-slate-100 text-slate-400 bg-transparent'
-                                      : currentTheme === 'light'
-                                      ? 'bg-slate-50 border-slate-200 text-slate-650 hover:border-slate-350 hover:bg-white'
-                                      : 'bg-[#1C1C24] border-white/5 text-slate-350 hover:border-white/15'
-                                  }`}
-                                >
-                                  <span>{brand.label}</span>
-                                  <span className={`text-[8px] font-mono px-1 rounded ${active ? 'bg-white/20' : 'bg-slate-500/10'}`}>
-                                    {brand.count}
-                                  </span>
-                                </button>
-                              );
-                            })}
-                          </div>
-                        </div>
-
-                        {/* Hardware Subsystem Component */}
-                        <div className="space-y-2">
-                          <span className="block text-[9px] uppercase font-black tracking-wider text-slate-400 font-mono">Hardware Subsystem</span>
-                          <div className="flex flex-wrap gap-1.5">
-                            {[
-                              { id: 'all', label: 'All Components', count: beepDatabase.length },
-                              { id: 'ram', label: 'RAM', count: components['ram'] },
-                              { id: 'cpu', label: 'CPU', count: components['cpu'] },
-                              { id: 'gpu/video', label: 'GPU', count: components['gpu/video'] },
-                              { id: 'motherboard/chipset', label: 'Motherboard', count: components['motherboard/chipset'] },
-                              { id: 'bios/cmos', label: 'CMOS/Battery', count: components['bios/cmos'] },
-                              { id: 'thermal', label: 'Thermal/Cooling', count: components['thermal'] },
-                              { id: 'keyboard', label: 'Keyboard', count: components['keyboard'] },
-                              { id: 'display', label: 'Display', count: components['display'] },
-                            ].map((comp) => {
-                              const active = selectedBeepComponent.toLowerCase() === comp.id.toLowerCase();
-                              const isDisabled = comp.count === 0 && !active;
-                              return (
-                                <button
-                                  key={comp.id}
-                                  type="button"
-                                  disabled={isDisabled}
-                                  onClick={() => setSelectedBeepComponent(comp.id)}
-                                  className={`px-2.5 py-1 rounded-xl text-[11px] font-semibold cursor-pointer transition-all border flex items-center gap-1 ${
-                                    active
-                                      ? 'bg-slate-900 text-white dark:bg-white dark:text-slate-950 border-slate-900 dark:border-white shadow-xs'
-                                      : isDisabled
-                                      ? 'opacity-35 cursor-not-allowed border-slate-100 text-slate-400 bg-transparent'
-                                      : currentTheme === 'light'
-                                      ? 'bg-slate-50 border-slate-200 text-slate-650 hover:border-slate-350 hover:bg-white'
-                                      : 'bg-[#1C1C24] border-white/5 text-slate-350 hover:border-white/15'
-                                  }`}
-                                >
-                                  <span>{comp.label}</span>
-                                  <span className={`text-[8px] font-mono px-1 rounded ${active ? 'bg-white/10 dark:bg-black/10' : 'bg-slate-500/10'}`}>
-                                    {comp.count}
-                                  </span>
-                                </button>
-                              );
-                            })}
-                          </div>
-                        </div>
-
-                        {/* Severity Threshold Level */}
-                        <div className="space-y-2">
-                          <span className="block text-[9px] uppercase font-black tracking-wider text-slate-400 font-mono">Severity Level</span>
-                          <div className="flex flex-wrap gap-1.5">
-                            {[
-                              { id: 'all', label: 'All Severities', count: beepDatabase.length },
-                              { id: 'critical', label: 'Critical', count: severities['critical'] },
-                              { id: 'high', label: 'High', count: severities['high'] },
-                              { id: 'medium', label: 'Medium', count: severities['medium'] },
-                              { id: 'low', label: 'Low Info', count: severities['low'] },
-                            ].map((sev) => {
-                              const active = selectedBeepSeverity.toLowerCase() === sev.id.toLowerCase();
-                              const isDisabled = sev.count === 0 && !active;
-                              const colors: Record<string, string> = {
-                                critical: 'bg-red-500 text-white border-red-500',
-                                high: 'bg-orange-500 text-white border-orange-500',
-                                medium: 'bg-amber-500 text-white border-amber-500',
-                                low: 'bg-emerald-500 text-white border-emerald-500',
-                              };
-                              return (
-                                <button
-                                  key={sev.id}
-                                  type="button"
-                                  disabled={isDisabled}
-                                  onClick={() => setSelectedBeepSeverity(sev.id)}
-                                  className={`px-2.5 py-1 rounded-xl text-[11px] font-semibold cursor-pointer transition-all border flex items-center gap-1 ${
-                                    active
-                                      ? colors[sev.id] || 'bg-slate-900 text-white border-slate-900 shadow-xs'
-                                      : isDisabled
-                                      ? 'opacity-35 cursor-not-allowed border-slate-100 text-slate-400 bg-transparent'
-                                      : currentTheme === 'light'
-                                      ? 'bg-slate-50 border-slate-200 text-slate-650 hover:border-slate-350 hover:bg-white'
-                                      : 'bg-[#1C1C24] border-white/5 text-slate-350 hover:border-white/15'
-                                  }`}
-                                >
-                                  <span>{sev.label}</span>
-                                  <span className={`text-[8px] font-mono px-1 rounded ${active ? 'bg-white/20' : 'bg-slate-500/10'}`}>
-                                    {sev.count}
-                                  </span>
-                                </button>
-                              );
-                            })}
-                          </div>
-                        </div>
-                      </div>
-
-                      {/* Helpful Instruction Tip */}
-                      <div className={`p-4 rounded-2xl border text-[11px] leading-relaxed ${
-                        currentTheme === 'light' ? 'bg-sky-50/50 border-sky-100 text-slate-750' : 'bg-brand/5 border-brand/10 text-slate-400'
-                      }`}>
-                        <h4 className="font-extrabold uppercase mb-1 flex items-center gap-1 text-brand font-mono text-[10px]">
-                          <Sparkles size={11} />
-                          <span>Acoustic Guidelines</span>
-                        </h4>
-                        <p>
-                          Duration of tones: a short tone is a <strong>Short Beep</strong> (•), while a sustained tone of ~450ms is a <strong>Long Beep</strong> (▬). Pauses (P) isolate sequences. Perfect for offline field verification.
-                        </p>
-                      </div>
-                    </div>
-                  );
-                })()}
-              </div>
-
-              {/* Right Column: Search Box & High-Precision Results */}
-              <div className="lg:col-span-7 space-y-6">
-                {(() => {
-                  // Highlighting utility for search term matches
-                  const highlightText = (text: string, search: string) => {
-                    if (!search.trim()) return text;
-                    const regex = new RegExp(`(${search.replace(/[-\/\\^$*+?.()|[\]{}]/g, '\\$&')})`, 'gi');
-                    const parts = text.split(regex);
-                    return (
-                      <>
-                        {parts.map((part, i) => 
-                          regex.test(part) ? (
-                            <mark key={i} className="bg-orange-500/20 text-brand dark:bg-brand/30 rounded px-1 py-0.5 font-bold transition-all">
-                              {part}
-                            </mark>
-                          ) : (
-                            part
-                          )
-                        )}
-                      </>
-                    );
-                  };
-
-                  return (
-                    <div className="space-y-6">
-                      {/* Premium High-Precision Search Box */}
-                      <div className={`p-6 rounded-3xl border ${s.card} space-y-4 shadow-xs border-slate-200/60 dark:border-white/5`}>
-                        <span className="block text-[10px] uppercase font-black tracking-widest text-brand font-mono">Refined Fault Signature Search</span>
-                        <div className="relative">
-                          <LagFreeInput
-                            type="text"
-                            value={beepSearchQuery}
-                            onChange={(e) => setBeepSearchQuery(e.target.value)}
-                            placeholder="Type exact code (e.g. '3 short', '1 long', 'CMOS', 'RAM')..."
-                            className={`w-full py-3.5 pl-11 pr-11 rounded-2xl text-xs border ${s.input} font-sans transition-all duration-200 outline-none shadow-xs`}
-                          />
-                          <Search size={16} className="absolute left-4 top-1/2 -translate-y-1/2 text-brand" />
-                          {beepSearchQuery && (
-                            <button
-                              type="button"
-                              onClick={() => setBeepSearchQuery('')}
-                              className="absolute right-4 top-1/2 -translate-y-1/2 text-slate-450 hover:text-slate-700 cursor-pointer transition-colors"
-                            >
-                              <X size={14} />
-                            </button>
-                          )}
-                        </div>
-
-                        {/* Interactive Fast Tags */}
-                        <div className="flex flex-wrap items-center gap-1.5 text-xs text-slate-400">
-                          <span className="font-mono text-[9px] uppercase tracking-wider text-slate-500">Exact Presets:</span>
-                          {[
-                            { label: '3 Short Beeps (RAM)', q: '3 short' },
-                            { label: '5 Short Beeps (CPU)', q: '5 short' },
-                            { label: '1 Long + 2 Short (GPU)', q: '1 long + 2 short' },
-                            { label: 'CMOS battery', q: 'cmos' },
-                          ].map((tag, tIdx) => (
-                            <button
-                              key={tIdx}
-                              type="button"
-                              onClick={() => setBeepSearchQuery(tag.q)}
-                              className={`px-2 py-0.5 rounded text-[9px] font-mono cursor-pointer border hover:border-brand/40 hover:text-brand transition-colors ${
-                                beepSearchQuery === tag.q 
-                                  ? 'bg-brand/10 text-brand border-brand/30 font-bold' 
-                                  : currentTheme === 'light' ? 'bg-slate-50 text-slate-650 border-slate-200' : 'bg-white/5 text-slate-400 border-white/5'
-                              }`}
-                            >
-                              {tag.label}
-                            </button>
-                          ))}
-                        </div>
-                      </div>
-
-                      {/* Exact Diagnostic Matches Header */}
-                      <div className="flex items-center justify-between">
-                        <h2 className={`text-xs font-black uppercase tracking-widest ${currentTheme === 'light' ? 'text-slate-900' : 'text-white'} font-mono`}>
-                          Exact Matches ({filteredBeepKeys.length})
-                        </h2>
-                        <span className="font-mono text-[10px] text-slate-400">
-                          Showing {Math.min(beepVisibleCount, filteredBeepKeys.length)} of {filteredBeepKeys.length} Profiles
-                        </span>
-                      </div>
-
-                      {/* Diagnostics Feed (Paginated list rendering to guarantee lag-free updates) */}
-                      <div className="space-y-5">
-                        {filteredBeepKeys.length === 0 ? (
-                          <div className={`py-16 text-center border border-dashed rounded-3xl ${
-                            currentTheme === 'light' ? 'border-slate-200 bg-slate-50/50' : 'border-white/5 bg-black/10'
-                          }`}>
-                            <HelpCircle size={32} className="mx-auto text-slate-400 mb-3" />
-                            <h4 className="text-xs font-black uppercase text-brand tracking-wider font-mono">No Exact Matches Located</h4>
-                            <p className={`text-xs mt-2 max-w-xs mx-auto leading-relaxed ${currentTheme === 'light' ? 'text-slate-600' : 'text-slate-400'}`}>
-                              The search query filter is strict to avoid unrelated profiles. Try choosing a component chip above, or clearing search text.
-                            </p>
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setBeepSearchQuery('');
-                                setSelectedBeepBrand('all');
-                                setSelectedBeepComponent('all');
-                                setSelectedBeepSeverity('all');
-                                setCustomSequence([]);
-                              }}
-                              className="mt-4 bg-brand hover:bg-orange-600 text-white text-[10px] font-black uppercase tracking-wider px-4 py-2 rounded-xl cursor-pointer transition-all duration-200"
-                            >
-                              Reset Workspace
-                            </button>
-                          </div>
-                        ) : (
-                          <>
-                            {filteredBeepKeys.slice(0, beepVisibleCount).map((item) => {
-                              const isPlaying = activePlayingId === item.id;
-                              
-                              const severityColors = {
-                                Critical: 'bg-red-500/10 text-red-500 border-red-500/20',
-                                High: 'bg-orange-500/10 text-orange-500 border-orange-500/20',
-                                Medium: 'bg-amber-500/10 text-amber-500 border-amber-500/20',
-                                Low: 'bg-emerald-500/10 text-emerald-500 border-emerald-500/20'
-                              }[item.severity] || 'bg-slate-500/10 text-slate-500 border-slate-500/20';
-
-                              return (
-                                <div
-                                  key={item.id}
-                                  className={`p-5 md:p-6 rounded-3xl border transition-all duration-200 ${
-                                    isPlaying
-                                      ? 'border-brand shadow-sm shadow-brand/5 bg-brand/5'
-                                      : currentTheme === 'light'
-                                      ? 'border-slate-200 bg-white hover:border-slate-300 shadow-xs'
-                                      : 'border-white/5 bg-[#18181F] hover:border-white/10'
-                                  }`}
-                                >
-                                  {/* Card Meta & Header */}
-                                  <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-4">
-                                    <div className="space-y-2 text-left">
-                                      <div className="flex items-center gap-1.5 flex-wrap">
-                                        {/* BIOS Brand Badge */}
-                                        <span className={`text-[9px] font-mono tracking-widest uppercase font-black px-2 py-0.5 rounded ${
-                                          currentTheme === 'light' ? 'bg-slate-100 text-slate-700' : 'bg-white/5 text-slate-400'
-                                        }`}>
-                                          {item.biosBrand}
-                                        </span>
-                                        
-                                        {/* Component Badge */}
-                                        <span className={`text-[9px] font-mono tracking-widest uppercase font-black px-2 py-0.5 rounded ${
-                                          item.affectedComponent === 'RAM' ? 'bg-blue-500/10 text-blue-500' :
-                                          item.affectedComponent === 'CPU' ? 'bg-red-500/10 text-red-500' :
-                                          item.affectedComponent === 'GPU/Video' ? 'bg-purple-500/10 text-purple-500' :
-                                          item.affectedComponent === 'Thermal' ? 'bg-orange-500/10 text-orange-500' :
-                                          'bg-emerald-500/10 text-emerald-500'
-                                        }`}>
-                                          {item.affectedComponent}
-                                        </span>
-
-                                        {/* Severity Badge */}
-                                        <span className={`text-[9px] font-mono tracking-widest uppercase font-black px-2 py-0.5 rounded border ${severityColors}`}>
-                                          {item.severity}
-                                        </span>
-
-                                        {/* Exact Match Indicator */}
-                                        <span className="bg-emerald-500/10 text-emerald-500 border border-emerald-500/10 text-[8px] px-1.5 py-0.5 rounded font-mono font-black uppercase tracking-wider">
-                                          Precise Profile
-                                        </span>
-                                      </div>
-
-                                      {/* Title / Pattern */}
-                                      <h3 className={`text-base md:text-lg font-black uppercase tracking-tight mt-1 flex items-center gap-2 ${
-                                        currentTheme === 'light' ? 'text-slate-900' : 'text-white'
-                                      }`}>
-                                        {highlightText(item.pattern, beepSearchQuery)}
-                                      </h3>
-                                    </div>
-
-                                    {/* Simulate Sound trigger button */}
-                                    <button
-                                      type="button"
-                                      onClick={() => playBeepPattern(item.id, item.beepBeats)}
-                                      disabled={activePlayingId !== null}
-                                      className={`self-start sm:self-auto px-4 py-2 rounded-2xl text-[10px] font-black uppercase tracking-wider flex items-center gap-2 cursor-pointer transition-all duration-200 shrink-0 ${
-                                        isPlaying
-                                          ? 'bg-emerald-500 text-white shadow-xs'
-                                          : 'bg-brand/10 hover:bg-brand text-brand hover:text-white border border-brand/15 hover:border-transparent'
-                                      }`}
-                                    >
-                                      <Volume2 size={12} className={isPlaying ? 'animate-bounce' : ''} />
-                                      <span>{isPlaying ? 'Emulating...' : 'Simulate Beep'}</span>
-                                    </button>
-                                  </div>
-
-                                  {/* Pattern Description timeline with visual animation */}
-                                  <div className={`mt-3 p-3.5 rounded-2xl flex items-center justify-between border ${
-                                    currentTheme === 'light' ? 'bg-slate-50 border-slate-100' : 'bg-black/20 border-white/5'
-                                  }`}>
-                                    <div className="flex items-center gap-2.5">
-                                      <Activity size={13} className="text-brand animate-pulse shrink-0" />
-                                      <span className="text-[10px] font-black uppercase tracking-widest text-slate-400 font-mono">Acoustic Signature:</span>
-                                      <span className="text-sm font-black text-brand tracking-widest font-mono">{highlightText(item.patternDescription, beepSearchQuery)}</span>
-                                    </div>
-                                    {isPlaying && (
-                                      <div className="flex items-center gap-0.5 shrink-0">
-                                        <span className="w-0.5 h-3.5 bg-brand rounded-full animate-[pulse_0.6s_infinite_0s]" />
-                                        <span className="w-0.5 h-5 bg-brand rounded-full animate-[pulse_0.6s_infinite_0.15s]" />
-                                        <span className="w-0.5 h-2.5 bg-brand rounded-full animate-[pulse_0.6s_infinite_0.3s]" />
-                                      </div>
-                                    )}
-                                  </div>
-
-                                  {/* Cause & Troubleshooting combined under Possible Root Cause */}
-                                  <div className="mt-4 space-y-3.5 text-left">
-                                    <div className="space-y-1">
-                                      <h4 className="text-[10px] uppercase font-black tracking-widest text-brand font-mono">Possible Root Cause</h4>
-                                      <p className={`text-xs leading-relaxed font-medium ${currentTheme === 'light' ? 'text-slate-800' : 'text-slate-200'}`}>
-                                        {highlightText(item.possibleCause, beepSearchQuery)}
-                                      </p>
-                                    </div>
-
-                                    <div className="grid grid-cols-1 gap-1.5">
-                                      {item.troubleshooting.map((step, sIdx) => {
-                                        const stepKey = `${item.id}-${sIdx}`;
-                                        const isChecked = !!checkedSteps[stepKey];
-                                        return (
-                                          <button
-                                            key={sIdx}
-                                            type="button"
-                                            onClick={() => setCheckedSteps(prev => ({ ...prev, [stepKey]: !isChecked }))}
-                                            className={`flex items-start gap-2.5 p-2.5 rounded-xl border text-left cursor-pointer transition-all duration-150 ${
-                                              isChecked
-                                                ? 'bg-emerald-500/5 border-emerald-500/10 text-slate-400 dark:text-zinc-500 line-through'
-                                                : currentTheme === 'light'
-                                                ? 'bg-slate-50/40 hover:bg-slate-50 border-slate-100 hover:border-slate-200 text-slate-650'
-                                                : 'bg-zinc-900/40 hover:bg-zinc-900 border-white/5 hover:border-white/10 text-zinc-400'
-                                            }`}
-                                          >
-                                            <div className={`mt-0.5 h-3.5 w-3.5 rounded-md border flex items-center justify-center shrink-0 transition-colors ${
-                                              isChecked 
-                                                ? 'bg-emerald-500 border-emerald-500 text-white' 
-                                                : 'border-slate-300 dark:border-zinc-700'
-                                            }`}>
-                                              {isChecked && <Check size={8} className="stroke-[3]" />}
-                                            </div>
-                                            <span className="text-[11px] leading-relaxed font-sans">{highlightText(step, beepSearchQuery)}</span>
-                                          </button>
-                                        );
-                                      })}
-                                    </div>
-                                  </div>
-
-
-
-                                </div>
-                              );
-                            })}
-
-                            {/* Show More Pagination Controller to completely eliminate browser lag */}
-                            {filteredBeepKeys.length > beepVisibleCount && (
-                              <button
-                                type="button"
-                                onClick={() => setBeepVisibleCount(prev => prev + 6)}
-                                className={`w-full py-3.5 rounded-2xl border text-xs font-black uppercase tracking-widest cursor-pointer transition-all duration-200 flex items-center justify-center gap-2 ${
-                                  currentTheme === 'light'
-                                    ? 'bg-white hover:bg-slate-50 border-slate-200 text-slate-800 hover:text-brand'
-                                    : 'bg-zinc-900/60 hover:bg-zinc-900 border-white/5 hover:border-white/10 text-zinc-350 hover:text-white'
-                                }`}
-                              >
-                                <span>Show More Diagnostics (+{filteredBeepKeys.length - beepVisibleCount} remaining)</span>
-                                <ChevronDown size={14} className="animate-bounce" />
-                              </button>
-                            )}
-                          </>
-                        )}
-                      </div>
-                    </div>
-                  );
-                })()}
-              </div>
-
-            </div>
+            <SectionErrorBoundary sectionName="Beep Diagnostician" currentTheme={currentTheme} minHeight="min-h-[420px]">
+              <React.Suspense fallback={<ComponentLoader minHeight="min-h-[420px]" />}>
+                <BeepDiagnostician
+                  currentTheme={currentTheme}
+                  beepDatabase={beepDatabase}
+                  filteredBeepKeys={filteredBeepKeys}
+                  beepSearchQuery={beepSearchQuery}
+                  setBeepSearchQuery={setBeepSearchQuery}
+                  selectedBeepBrand={selectedBeepBrand}
+                  setSelectedBeepBrand={setSelectedBeepBrand}
+                  selectedBeepComponent={selectedBeepComponent}
+                  setSelectedBeepComponent={setSelectedBeepComponent}
+                  selectedBeepSeverity={selectedBeepSeverity}
+                  setSelectedBeepSeverity={setSelectedBeepSeverity}
+                  customSequence={customSequence}
+                  setCustomSequence={setCustomSequence}
+                  checkedSteps={checkedSteps}
+                  setCheckedSteps={setCheckedSteps}
+                  beepVisibleCount={beepVisibleCount}
+                  setBeepVisibleCount={setBeepVisibleCount}
+                  activePlayingId={activePlayingId}
+                  playBeepPattern={playBeepPattern}
+                  onBackToServices={() => {
+                    setActiveTab('pixelfix');
+                    window.scrollTo({ top: 0, behavior: 'smooth' });
+                  }}
+                  onBookDiagnostics={(item) => {
+                    setActiveBookingBeep(item);
+                    setBeepBookingSuccess(false);
+                  }}
+                />
+              </React.Suspense>
+            </SectionErrorBoundary>
           </motion.div>
         )}
 
@@ -10507,7 +9906,7 @@ export default function App() {
             initial={{ opacity: 0, y: 15 }}
             animate={{ opacity: 1, y: 0 }}
             exit={{ opacity: 0, y: -15 }}
-            transition={{ type: "spring", stiffness: 180, damping: 20 }}
+            transition={{ duration: 0.14, ease: "easeOut" }}
             className="space-y-8 text-left max-w-5xl mx-auto"
           >
             {/* Header Area */}
@@ -10527,7 +9926,7 @@ export default function App() {
                 <h1 className={`text-2xl md:text-3xl font-black uppercase tracking-tight ${currentTheme === 'light' ? 'text-slate-900' : 'text-white'}`}>
                   Precision SMPS PSU Calculator
                 </h1>
-                <p className={`text-xs ${currentTheme === 'light' ? 'text-slate-650' : 'text-slate-400'}`}>
+                <p className={`text-xs ${currentTheme === 'light' ? 'text-slate-600' : 'text-slate-400'}`}>
                   Select your CPU, GPU, memory, and components to dynamically estimate peak wattage draw and verify precise power supply recommendations (100% offline-capable database).
                 </p>
               </div>
@@ -10535,9 +9934,11 @@ export default function App() {
 
             {/* SmpsCalculator component wrapper */}
             <div className={`p-1 sm:p-2 md:p-4 rounded-3xl border ${s.card} shadow-lg relative overflow-visible`}>
-              <React.Suspense fallback={<ComponentLoader minHeight="min-h-[480px]" />}>
-                <SmpsCalculator currentTheme={currentTheme} />
-              </React.Suspense>
+              <SectionErrorBoundary sectionName="SMPS PSU Calculator" currentTheme={currentTheme} minHeight="min-h-[480px]">
+                <React.Suspense fallback={<ComponentLoader minHeight="min-h-[480px]" />}>
+                  <SmpsCalculator currentTheme={currentTheme} />
+                </React.Suspense>
+              </SectionErrorBoundary>
             </div>
           </motion.div>
         )}
@@ -10549,7 +9950,7 @@ export default function App() {
             initial={{ opacity: 0, scale: 0.98, y: 10 }}
             animate={{ opacity: 1, scale: 1, y: 0 }}
             exit={{ opacity: 0, scale: 0.98, y: -10 }}
-            transition={{ type: "spring", stiffness: 180, damping: 20 }}
+            transition={{ duration: 0.14, ease: "easeOut" }}
             className="space-y-12 text-left"
           >
             {/* Admin Key Check */}
@@ -10570,7 +9971,7 @@ export default function App() {
                 <form onSubmit={handleAdminVerify} className="space-y-4">
                   <div className="space-y-2">
                     <label className={`text-xs font-bold ${
-                      currentTheme === 'light' ? 'text-slate-650' : 'text-slate-400'
+                      currentTheme === 'light' ? 'text-slate-600' : 'text-slate-400'
                     }`}>Security Access Code:</label>
                     <LagFreeInput
                       type="password"
@@ -10759,89 +10160,97 @@ export default function App() {
 
                 {/* ₹199 REELS PURCHASES & VERIFICATION DESK */}
                 {adminSubTab === 'reels' && (
-                  <React.Suspense fallback={<ComponentLoader />}>
-                    <AdminPurchaseManager
-                      currentTheme={currentTheme}
-                      triggerToast={triggerToast}
-                      selectedOrderId={adminSelectedOrderId}
-                      onClearSelectedOrder={() => setAdminSelectedOrderId(null)}
-                    />
-                  </React.Suspense>
+                  <SectionErrorBoundary sectionName="Reels Purchase Manager" currentTheme={currentTheme}>
+                    <React.Suspense fallback={<ComponentLoader />}>
+                      <AdminPurchaseManager
+                        currentTheme={currentTheme}
+                        triggerToast={triggerToast}
+                        selectedOrderId={adminSelectedOrderId}
+                        onClearSelectedOrder={() => setAdminSelectedOrderId(null)}
+                      />
+                    </React.Suspense>
+                  </SectionErrorBoundary>
                 )}
 
                 {/* ADMIN REAL-TIME NOTIFICATIONS PANEL */}
                 {adminSubTab === 'notifications' && (
-                  <React.Suspense fallback={<ComponentLoader />}>
-                    <AdminNotificationsPanel
-                      currentTheme={currentTheme}
-                      triggerToast={triggerToast}
-                      onOpenOrderReview={(orderId) => {
-                        setAdminSelectedOrderId(orderId);
-                        setAdminSubTab('reels');
-                      }}
-                    />
-                  </React.Suspense>
+                  <SectionErrorBoundary sectionName="Notifications Panel" currentTheme={currentTheme}>
+                    <React.Suspense fallback={<ComponentLoader />}>
+                      <AdminNotificationsPanel
+                        currentTheme={currentTheme}
+                        triggerToast={triggerToast}
+                        onOpenOrderReview={(orderId) => {
+                          setAdminSelectedOrderId(orderId);
+                          setAdminSubTab('reels');
+                        }}
+                      />
+                    </React.Suspense>
+                  </SectionErrorBoundary>
                 )}
 
                 {/* PARTNER DEALS MANAGEMENT DESK */}
                 {adminSubTab === 'deals' && (
-                  <React.Suspense fallback={<ComponentLoader />}>
-                    <AdminPartnerDealsManager
-                      deals={affiliateLinks}
-                      currentTheme={currentTheme}
-                      onSaveDeal={async (deal) => {
-                        setAffiliateLinks(prev => {
-                          const exists = prev.some(a => a.id === deal.id);
-                          if (exists) {
-                            return prev.map(a => a.id === deal.id ? deal : a);
-                          } else {
-                            return [deal, ...prev];
+                  <SectionErrorBoundary sectionName="Partner Deals Manager" currentTheme={currentTheme}>
+                    <React.Suspense fallback={<ComponentLoader />}>
+                      <AdminPartnerDealsManager
+                        deals={affiliateLinks}
+                        currentTheme={currentTheme}
+                        onSaveDeal={async (deal) => {
+                          setAffiliateLinks(prev => {
+                            const exists = prev.some(a => a.id === deal.id);
+                            if (exists) {
+                              return prev.map(a => a.id === deal.id ? deal : a);
+                            } else {
+                              return [deal, ...prev];
+                            }
+                          });
+                          try {
+                            await setDoc(doc(db, 'affiliate_links', deal.id), deal);
+                          } catch (err) {
+                            console.error('Error saving affiliate link to Firestore: ', err);
+                            handleFirestoreError(err, OperationType.WRITE, 'affiliate_links/' + deal.id);
                           }
-                        });
-                        try {
-                          await setDoc(doc(db, 'affiliate_links', deal.id), deal);
-                        } catch (err) {
-                          console.error('Error saving affiliate link to Firestore: ', err);
-                          handleFirestoreError(err, OperationType.WRITE, 'affiliate_links/' + deal.id);
-                        }
-                      }}
-                      onDeleteDeal={async (deal) => {
-                        setAffiliateLinks(prev => prev.filter(a => a.id !== deal.id));
-                        try {
-                          await deleteDoc(doc(db, 'affiliate_links', deal.id));
-                        } catch (err) {
-                          console.error('Error deleting affiliate link from Firestore: ', err);
-                          handleFirestoreError(err, OperationType.DELETE, 'affiliate_links/' + deal.id);
-                        }
-                      }}
-                      onTogglePublish={async (deal) => {
-                        const updated = {
-                          ...deal,
-                          isPublished: deal.isPublished === false ? true : false,
-                          updatedAt: new Date().toISOString()
-                        };
-                        setAffiliateLinks(prev => prev.map(a => a.id === deal.id ? updated : a));
-                        try {
-                          await setDoc(doc(db, 'affiliate_links', deal.id), updated);
-                        } catch (err) {
-                          console.error('Error toggling publish state on Firestore: ', err);
-                          handleFirestoreError(err, OperationType.WRITE, 'affiliate_links/' + deal.id);
-                        }
-                      }}
-                      triggerToast={triggerToast}
-                      triggerConfirm={triggerConfirm}
-                    />
-                  </React.Suspense>
+                        }}
+                        onDeleteDeal={async (deal) => {
+                          setAffiliateLinks(prev => prev.filter(a => a.id !== deal.id));
+                          try {
+                            await deleteDoc(doc(db, 'affiliate_links', deal.id));
+                          } catch (err) {
+                            console.error('Error deleting affiliate link from Firestore: ', err);
+                            handleFirestoreError(err, OperationType.DELETE, 'affiliate_links/' + deal.id);
+                          }
+                        }}
+                        onTogglePublish={async (deal) => {
+                          const updated = {
+                            ...deal,
+                            isPublished: deal.isPublished === false ? true : false,
+                            updatedAt: new Date().toISOString()
+                          };
+                          setAffiliateLinks(prev => prev.map(a => a.id === deal.id ? updated : a));
+                          try {
+                            await setDoc(doc(db, 'affiliate_links', deal.id), updated);
+                          } catch (err) {
+                            console.error('Error toggling publish state on Firestore: ', err);
+                            handleFirestoreError(err, OperationType.WRITE, 'affiliate_links/' + deal.id);
+                          }
+                        }}
+                        triggerToast={triggerToast}
+                        triggerConfirm={triggerConfirm}
+                      />
+                    </React.Suspense>
+                  </SectionErrorBoundary>
                 )}
 
                 {/* PIXEL FIX SECURE VAULT CONTROL DESK */}
                 {adminSubTab === 'vault' && (
-                  <React.Suspense fallback={<ComponentLoader />}>
-                    <AdminVaultManager
-                      adminKey={isAuthorized ? adminKeyInput : undefined}
-                      currentTheme={currentTheme}
-                    />
-                  </React.Suspense>
+                  <SectionErrorBoundary sectionName="Admin Vault Manager" currentTheme={currentTheme}>
+                    <React.Suspense fallback={<ComponentLoader />}>
+                      <AdminVaultManager
+                        adminKey={isAuthorized ? adminKeyInput : undefined}
+                        currentTheme={currentTheme}
+                      />
+                    </React.Suspense>
+                  </SectionErrorBoundary>
                 )}
 
                 {/* GLOBAL MEDIA HUB / IMAGE MANAGER */}
@@ -11018,7 +10427,7 @@ export default function App() {
                                 <div className="space-y-3 pt-1 border-t border-slate-100 dark:border-white/5">
                                   {/* URL input and action buttons */}
                                   <div className="space-y-1.5 text-left">
-                                    <label className="text-[9.5px] font-bold text-slate-450 dark:text-slate-400 font-mono block uppercase">
+                                    <label className="text-[9.5px] font-bold text-slate-400 dark:text-slate-400 font-mono block uppercase">
                                       Configure Image URL:
                                     </label>
                                     <div className="flex gap-1.5">
@@ -11092,7 +10501,7 @@ export default function App() {
                                       className={`flex-1 py-1.5 rounded-lg border text-[9px] font-black uppercase transition-all cursor-pointer ${
                                         currentTheme === 'light'
                                           ? 'bg-slate-100 hover:bg-slate-200 text-slate-700 border-slate-300'
-                                          : 'bg-slate-800 hover:bg-slate-750 text-slate-300 border-white/5'
+                                          : 'bg-slate-800 hover:bg-slate-700 text-slate-300 border-white/5'
                                       }`}
                                     >
                                       Reset default
@@ -11792,7 +11201,7 @@ export default function App() {
                         <TrendingUp size={16} className="text-brand" />
                         <span>Affiliate Link Performance</span>
                       </h3>
-                      <div className="text-[10px] text-slate-450 dark:text-slate-400 font-mono">
+                      <div className="text-[10px] text-slate-400 dark:text-slate-400 font-mono">
                         Last 30 Days Reference
                       </div>
                     </div>
@@ -11848,7 +11257,7 @@ export default function App() {
                         disabled={isBulkCleaning}
                         className={`px-3 py-1.5 rounded-xl font-mono text-[9px] font-bold uppercase tracking-wider flex items-center gap-1.5 transition-all shadow-sm cursor-pointer border ${
                           isBulkCleaning
-                            ? 'bg-slate-100 text-slate-400 border-slate-200 cursor-not-allowed dark:bg-zinc-800 dark:border-zinc-750 dark:text-zinc-500'
+                            ? 'bg-slate-100 text-slate-400 border-slate-200 cursor-not-allowed dark:bg-zinc-800 dark:border-zinc-700 dark:text-zinc-500'
                             : currentTheme === 'light'
                               ? 'bg-amber-50 hover:bg-amber-100 border-amber-200 text-amber-700 hover:border-amber-400'
                               : 'bg-amber-500/10 hover:bg-amber-500/20 border-amber-500/20 text-amber-400 hover:text-amber-350 hover:border-amber-550/30'
@@ -12002,14 +11411,16 @@ export default function App() {
                           viewport={{ once: true, margin: "-20px" }}
                           transition={{ duration: 0.6, ease: "easeOut" }}
                         >
-                          <React.Suspense fallback={<ComponentLoader minHeight="min-h-[110px]" />}>
-                            <AdminAnalyticsChart
-                              data={d30}
-                              currentTheme={currentTheme}
-                              primaryColor={primaryColor}
-                              analyticsMetric={analyticsMetric}
-                            />
-                          </React.Suspense>
+                          <SectionErrorBoundary sectionName="Analytics Chart" currentTheme={currentTheme} minHeight="min-h-[110px]">
+                            <React.Suspense fallback={<ComponentLoader minHeight="min-h-[110px]" />}>
+                              <AdminAnalyticsChart
+                                data={d30}
+                                currentTheme={currentTheme}
+                                primaryColor={primaryColor}
+                                analyticsMetric={analyticsMetric}
+                              />
+                            </React.Suspense>
+                          </SectionErrorBoundary>
                         </motion.div>
                       </div>
                     );
@@ -12032,7 +11443,7 @@ export default function App() {
                       
                       <form onSubmit={handleCreateGalleryItem} className="space-y-4 text-left">
                         <div className="space-y-1">
-                          <label className={`text-xs font-extrabold block ${currentTheme === 'light' ? 'text-slate-650' : 'text-slate-400'}`}>Photo Session Title:</label>
+                          <label className={`text-xs font-extrabold block ${currentTheme === 'light' ? 'text-slate-600' : 'text-slate-400'}`}>Photo Session Title:</label>
                           <LagFreeInput
                             type="text"
                             required
@@ -12045,7 +11456,7 @@ export default function App() {
 
                         <div className="grid grid-cols-2 gap-4">
                           <div className="space-y-1">
-                            <label className={`text-xs font-extrabold block ${currentTheme === 'light' ? 'text-slate-650' : 'text-slate-400'}`}>Category:</label>
+                            <label className={`text-xs font-extrabold block ${currentTheme === 'light' ? 'text-slate-600' : 'text-slate-400'}`}>Category:</label>
                             <select
                               value={newImageCategory}
                               onChange={(e) => setNewImageCategory(e.target.value as any)}
@@ -12059,7 +11470,7 @@ export default function App() {
                           </div>
                           
                           <div className="space-y-1">
-                            <label className={`text-xs font-extrabold block ${currentTheme === 'light' ? 'text-slate-650' : 'text-slate-400'}`}>Camera Lens Meta Info:</label>
+                            <label className={`text-xs font-extrabold block ${currentTheme === 'light' ? 'text-slate-600' : 'text-slate-400'}`}>Camera Lens Meta Info:</label>
                             <LagFreeInput
                               type="text"
                               value={newImageCamera}
@@ -12071,7 +11482,7 @@ export default function App() {
                         </div>
 
                         <div className="space-y-1">
-                          <label className={`text-xs font-extrabold block ${currentTheme === 'light' ? 'text-slate-650' : 'text-slate-400'}`}>Raw / Before Image URL (Optional):</label>
+                          <label className={`text-xs font-extrabold block ${currentTheme === 'light' ? 'text-slate-600' : 'text-slate-400'}`}>Raw / Before Image URL (Optional):</label>
                           <LagFreeInput
                             type="text"
                             value={newImageBeforeUrl}
@@ -12083,7 +11494,7 @@ export default function App() {
 
                         {/* Drag and Drop implementation */}
                         <div className="space-y-1">
-                          <label className={`text-xs font-extrabold block ${currentTheme === 'light' ? 'text-slate-650' : 'text-slate-400'}`}>Choose Portfolio Picture File:</label>
+                          <label className={`text-xs font-extrabold block ${currentTheme === 'light' ? 'text-slate-600' : 'text-slate-400'}`}>Choose Portfolio Picture File:</label>
                           <div
                             onDragOver={handleDragOver}
                             onDragLeave={handleDragLeave}
@@ -12095,7 +11506,7 @@ export default function App() {
                                 : newImageBase64 
                                   ? 'border-green-500 bg-green-500/5' 
                                   : currentTheme === 'light'
-                                    ? 'border-slate-350 hover:border-brand'
+                                    ? 'border-slate-300 hover:border-brand'
                                     : 'border-white/10 hover:border-white/20'
                             }`}
                           >
@@ -12120,7 +11531,7 @@ export default function App() {
                                 <span className="w-12 h-12 bg-orange-600/10 text-brand rounded-full flex items-center justify-center mx-auto">
                                   <ImageIcon size={20} />
                                 </span>
-                                <p className={`text-xs ${currentTheme === 'light' ? 'text-slate-600' : 'text-slate-350'}`}><strong className={`${currentTheme === 'light' ? 'text-slate-900' : 'text-white'} hover:underline`}>Click to browse file</strong> or drag here</p>
+                                <p className={`text-xs ${currentTheme === 'light' ? 'text-slate-600' : 'text-slate-300'}`}><strong className={`${currentTheme === 'light' ? 'text-slate-900' : 'text-white'} hover:underline`}>Click to browse file</strong> or drag here</p>
                                 <p className={`text-[9px] ${currentTheme === 'light' ? 'text-slate-500' : 'text-slate-600'}`}>Supports WebP, JPEG, PNG formats</p>
                               </div>
                             )}
@@ -12433,7 +11844,7 @@ export default function App() {
                               currentTheme === 'light' ? 'bg-slate-50/50 border-slate-200' : 'bg-black/20 border-white/5'
                             }`}>
                               <MessageSquare size={24} className="text-slate-500 opacity-60" />
-                              <div className={`font-mono text-xs font-bold uppercase tracking-wider ${currentTheme === 'light' ? 'text-slate-500' : 'text-zinc-650'}`}>
+                              <div className={`font-mono text-xs font-bold uppercase tracking-wider ${currentTheme === 'light' ? 'text-slate-500' : 'text-zinc-600'}`}>
                                 -- No matching inquiry entries found --
                               </div>
                               <p className="text-[10px] text-slate-500 max-w-xs text-center leading-normal">
@@ -12584,13 +11995,13 @@ export default function App() {
                         <span>Instagram Automated Sync Hub</span>
                       </h3>
 
-                      <p className={`text-xs leading-normal ${currentTheme === 'light' ? 'text-slate-650' : 'text-slate-400'}`}>
+                      <p className={`text-xs leading-normal ${currentTheme === 'light' ? 'text-slate-600' : 'text-slate-400'}`}>
                         Connect your portfolio live to your actual Instagram stream! Provide your Instagram Long-Lived Access Token to display all live posts automatically on the Origin section.
                       </p>
 
                       <div className="space-y-3 text-left">
                         <div className="space-y-1">
-                          <label className={`text-xs font-extrabold block ${currentTheme === 'light' ? 'text-slate-650' : 'text-slate-400'}`}>
+                          <label className={`text-xs font-extrabold block ${currentTheme === 'light' ? 'text-slate-600' : 'text-slate-400'}`}>
                             Instagram Access Token:
                           </label>
                           <LagFreeInput
@@ -12664,7 +12075,7 @@ export default function App() {
                         }`}>
                           <span className="text-[10.5px] font-bold uppercase tracking-wider text-brand block">🔑 How to Generate Your Token (Takes 2 Minutes)</span>
                           <ol className={`list-decimal list-inside text-[10px] space-y-1.5 leading-relaxed pl-1 ${
-                            currentTheme === 'light' ? 'text-slate-650' : 'text-slate-500'
+                            currentTheme === 'light' ? 'text-slate-600' : 'text-slate-500'
                           }`}>
                             <li>Go to <a href="https://developers.facebook.com" target="_blank" rel="noreferrer" className={`hover:underline decoration-brand ${currentTheme === 'light' ? 'text-slate-900 font-bold' : 'text-white'}`}>Meta Developers Portal</a> and create an App.</li>
                             <li>Add the <strong>Instagram Basic Display API</strong> and scroll to test accounts.</li>
@@ -12707,7 +12118,7 @@ export default function App() {
                                 setSelectedSocialIds([]);
                               }
                             }}
-                            className="w-3.5 h-3.5 rounded border-slate-350 accent-brand cursor-pointer"
+                            className="w-3.5 h-3.5 rounded border-slate-300 accent-brand cursor-pointer"
                           />
                           <span>Select All ({socialLinks.length} Links)</span>
                         </label>
@@ -12781,7 +12192,7 @@ export default function App() {
                         as="div"
                       >
                         {socialLinks.length === 0 ? (
-                          <div className={`py-8 text-center font-mono text-xs ${currentTheme === 'light' ? 'text-slate-400' : 'text-zinc-650'}`}>
+                          <div className={`py-8 text-center font-mono text-xs ${currentTheme === 'light' ? 'text-slate-400' : 'text-zinc-600'}`}>
                             -- No channels found --
                           </div>
                         ) : (
@@ -12854,7 +12265,7 @@ export default function App() {
                                         setSelectedSocialIds(prev => prev.filter(id => id !== link.id));
                                       }
                                     }}
-                                    className="w-3.5 h-3.5 rounded border-slate-350 accent-brand cursor-pointer flex-shrink-0"
+                                    className="w-3.5 h-3.5 rounded border-slate-300 accent-brand cursor-pointer flex-shrink-0"
                                   />
 
                                   {/* Drag Handle Indicator */}
@@ -13001,7 +12412,7 @@ export default function App() {
                       <Settings size={18} className="text-brand" />
                       <span>Configure Live Web Branding &amp; Identities</span>
                     </h3>
-                    <p className={`text-xs -mt-3 ${currentTheme === 'light' ? 'text-slate-650' : 'text-slate-400'}`}>
+                    <p className={`text-xs -mt-3 ${currentTheme === 'light' ? 'text-slate-600' : 'text-slate-400'}`}>
                       Update the text, logo, top alert banner, phone numbers, contact email, address, and target CTAs. Changes are instantly saved globally in the Firestore cloud database and synchronized live for all visitors!
                     </p>
 
@@ -13033,7 +12444,7 @@ export default function App() {
                       <div className="space-y-4">
                         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                           <div className="space-y-1">
-                            <label className={`text-xs font-extrabold block ${currentTheme === 'light' ? 'text-slate-650' : 'text-slate-400'}`}>Brand Logo Title:</label>
+                            <label className={`text-xs font-extrabold block ${currentTheme === 'light' ? 'text-slate-600' : 'text-slate-400'}`}>Brand Logo Title:</label>
                             <LagFreeInput
                               type="text"
                               required
@@ -13044,7 +12455,7 @@ export default function App() {
                             />
                           </div>
                           <div className="space-y-1">
-                            <label className={`text-xs font-extrabold block ${currentTheme === 'light' ? 'text-slate-650' : 'text-slate-400'}`}>Brand Logo Subtitle:</label>
+                            <label className={`text-xs font-extrabold block ${currentTheme === 'light' ? 'text-slate-600' : 'text-slate-400'}`}>Brand Logo Subtitle:</label>
                             <LagFreeInput
                               type="text"
                               required
@@ -13057,7 +12468,7 @@ export default function App() {
                         </div>
 
                         <div className="space-y-1">
-                          <label className={`text-xs font-extrabold block ${currentTheme === 'light' ? 'text-slate-650' : 'text-slate-400'}`}>Top Dynamic Alert Banner:</label>
+                          <label className={`text-xs font-extrabold block ${currentTheme === 'light' ? 'text-slate-600' : 'text-slate-400'}`}>Top Dynamic Alert Banner:</label>
                           <LagFreeTextArea
                             rows={2}
                             required
@@ -13070,7 +12481,7 @@ export default function App() {
 
                         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                           <div className="space-y-1">
-                            <label className={`text-xs font-extrabold block ${currentTheme === 'light' ? 'text-slate-650' : 'text-slate-400'}`}>Explore Button Text:</label>
+                            <label className={`text-xs font-extrabold block ${currentTheme === 'light' ? 'text-slate-600' : 'text-slate-400'}`}>Explore Button Text:</label>
                             <LagFreeInput
                               type="text"
                               required
@@ -13080,7 +12491,7 @@ export default function App() {
                             />
                           </div>
                           <div className="space-y-1">
-                            <label className={`text-xs font-extrabold block ${currentTheme === 'light' ? 'text-slate-650' : 'text-slate-400'}`}>Explore Button Link/Tab:</label>
+                            <label className={`text-xs font-extrabold block ${currentTheme === 'light' ? 'text-slate-600' : 'text-slate-400'}`}>Explore Button Link/Tab:</label>
                             <LagFreeInput
                               type="text"
                               required
@@ -13096,7 +12507,7 @@ export default function App() {
                       <div className="space-y-4">
                         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                           <div className="space-y-1">
-                            <label className={`text-xs font-extrabold block ${currentTheme === 'light' ? 'text-slate-650' : 'text-slate-400'}`}>TechVanta WhatsApp/Tel:</label>
+                            <label className={`text-xs font-extrabold block ${currentTheme === 'light' ? 'text-slate-600' : 'text-slate-400'}`}>TechVanta WhatsApp/Tel:</label>
                             <LagFreeInput
                               type="text"
                               required
@@ -13107,7 +12518,7 @@ export default function App() {
                             />
                           </div>
                           <div className="space-y-1">
-                            <label className={`text-xs font-extrabold block ${currentTheme === 'light' ? 'text-slate-650' : 'text-slate-400'}`}>Pixel Frame WhatsApp/Tel:</label>
+                            <label className={`text-xs font-extrabold block ${currentTheme === 'light' ? 'text-slate-600' : 'text-slate-400'}`}>Pixel Frame WhatsApp/Tel:</label>
                             <LagFreeInput
                               type="text"
                               required
@@ -13120,7 +12531,7 @@ export default function App() {
                         </div>
 
                         <div className="space-y-1">
-                          <label className={`text-xs font-extrabold block ${currentTheme === 'light' ? 'text-slate-650' : 'text-slate-400'}`}>Core Client Inquiry Email:</label>
+                          <label className={`text-xs font-extrabold block ${currentTheme === 'light' ? 'text-slate-600' : 'text-slate-400'}`}>Core Client Inquiry Email:</label>
                           <LagFreeInput
                             type="email"
                             required
@@ -13131,7 +12542,7 @@ export default function App() {
                         </div>
 
                         <div className="space-y-1">
-                          <label className={`text-xs font-extrabold block ${currentTheme === 'light' ? 'text-slate-650' : 'text-slate-400'}`}>Office Business Location Address:</label>
+                          <label className={`text-xs font-extrabold block ${currentTheme === 'light' ? 'text-slate-600' : 'text-slate-400'}`}>Office Business Location Address:</label>
                           <LagFreeInput
                             type="text"
                             required
@@ -13184,13 +12595,13 @@ export default function App() {
                       )}
                     </h3>
 
-                    <p className={`text-xs leading-relaxed ${currentTheme === 'light' ? 'text-slate-650' : 'text-slate-400'}`}>
+                    <p className={`text-xs leading-relaxed ${currentTheme === 'light' ? 'text-slate-600' : 'text-slate-400'}`}>
                       Secure and backup all your portfolio customizations, live Instagram stream bindings, and client inquiry log streams directly into your personal Google Drive storage. Restores take a single click!
                     </p>
 
                     {!driveUser ? (
                       <div className={`flex flex-col items-center justify-center p-8 rounded-2xl border border-dashed text-center space-y-4 ${
-                        currentTheme === 'light' ? 'bg-slate-50 border-slate-350' : 'bg-black/35 border-white/10'
+                        currentTheme === 'light' ? 'bg-slate-50 border-slate-300' : 'bg-black/35 border-white/10'
                       }`}>
                         <div className="w-12 h-12 bg-brand/10 rounded-full flex items-center justify-center text-brand">
                           <HardDrive size={24} />
@@ -13232,7 +12643,7 @@ export default function App() {
                                 currentTheme === 'light' ? 'text-slate-900' : 'text-white'
                               }`}>{driveUser.displayName || 'Authorized Google Drive Session'}</span>
                               <span className={`text-[10px] block font-mono ${
-                                currentTheme === 'light' ? 'text-slate-500 font-semibold' : 'text-slate-450'
+                                currentTheme === 'light' ? 'text-slate-500 font-semibold' : 'text-slate-400'
                               }`}>{driveUser.email}</span>
                             </div>
                           </div>
@@ -13302,11 +12713,11 @@ export default function App() {
 
                           {driveBackups.length === 0 ? (
                             <div className={`py-8 text-center font-mono text-xs border border-dashed rounded-2xl ${
-                              currentTheme === 'light' ? 'bg-slate-50 border-slate-300 text-slate-600' : 'bg-black/20 border-white/5 text-zinc-650'
+                              currentTheme === 'light' ? 'bg-slate-50 border-slate-300 text-slate-600' : 'bg-black/20 border-white/5 text-zinc-600'
                             }`}>
                               -- No backup files found in this Google Drive --<br />
                               <span className={`text-[10px] font-sans mt-1 block ${
-                                currentTheme === 'light' ? 'text-slate-500' : 'text-slate-550'
+                                currentTheme === 'light' ? 'text-slate-500' : 'text-slate-500'
                               }`}>Click "Create Cloud Backup" to secure your digital configurations.</span>
                             </div>
                           ) : (
@@ -13350,7 +12761,7 @@ export default function App() {
                                         className={`px-2.5 py-1.5 text-[10px] font-extrabold uppercase rounded-lg transition-all inline-block text-center border cursor-pointer ${
                                           currentTheme === 'light'
                                             ? 'bg-slate-100 hover:bg-slate-200 text-slate-800 border-slate-200'
-                                            : 'bg-slate-800 hover:bg-slate-750 text-slate-300 border-white/5'
+                                            : 'bg-slate-800 hover:bg-slate-700 text-slate-300 border-white/5'
                                         }`}
                                       >
                                         View File
@@ -13391,7 +12802,7 @@ export default function App() {
                       </span>
                     </h3>
 
-                    <p className={`text-xs leading-relaxed ${currentTheme === 'light' ? 'text-slate-650' : 'text-slate-400'}`}>
+                    <p className={`text-xs leading-relaxed ${currentTheme === 'light' ? 'text-slate-600' : 'text-slate-400'}`}>
                       Are you getting Firestore size errors when saving? This utility scans your current portfolio gallery, custom reviews, and background graphics, compresses any oversized Base64 images to web-optimized JPEGs (reducing their size by 95%+), and overwrites the database document securely.
                     </p>
 
@@ -13449,7 +12860,7 @@ export default function App() {
                       </span>
                     </h3>
 
-                    <p className={`text-xs leading-relaxed ${currentTheme === 'light' ? 'text-slate-650' : 'text-slate-400'}`}>
+                    <p className={`text-xs leading-relaxed ${currentTheme === 'light' ? 'text-slate-600' : 'text-slate-400'}`}>
                       Don't have a Google account connected? No problem! Use **Portable Sync Packs** to manually export and import your entire website database. Sync Packs are standard JSON files containing your customized services, client logs, portfolio galleries, and theme configurations that you can store locally on your computer.
                     </p>
 
@@ -13461,7 +12872,7 @@ export default function App() {
                         <div className="space-y-2">
                           <span className="text-xs font-bold uppercase text-brand tracking-wider block font-mono">STEP 1 — Export Sync Pack</span>
                           <h4 className={`text-sm font-extrabold ${currentTheme === 'light' ? 'text-slate-900' : 'text-white'}`}>Save Current Database File</h4>
-                          <p className={`text-xs ${currentTheme === 'light' ? 'text-slate-650' : 'text-slate-450'}`}>
+                          <p className={`text-xs ${currentTheme === 'light' ? 'text-slate-600' : 'text-slate-400'}`}>
                             Compile all profile statistics, review items, media arrays, and contact mailbox entries into a download-ready JSON file instantly.
                           </p>
                         </div>
@@ -13483,7 +12894,7 @@ export default function App() {
                         <div className="space-y-2">
                           <span className="text-xs font-bold uppercase text-indigo-500 dark:text-sky-400 tracking-wider block font-mono">STEP 2 — Import Sync Pack</span>
                           <h4 className={`text-sm font-extrabold ${currentTheme === 'light' ? 'text-slate-900' : 'text-white'}`}>Restore settings or Migrate</h4>
-                          <p className={`text-xs ${currentTheme === 'light' ? 'text-slate-650' : 'text-slate-450'}`}>
+                          <p className={`text-xs ${currentTheme === 'light' ? 'text-slate-600' : 'text-slate-400'}`}>
                             Restore from a previously saved JSON Sync Pack or migrate settings from another system. <span className="text-rose-500 font-extrabold">Warning:</span> This will overwrite current live database states.
                           </p>
                         </div>
@@ -13505,7 +12916,7 @@ export default function App() {
                             className={`w-full py-3 font-extrabold text-xs uppercase tracking-wider rounded-xl transition-all flex items-center justify-center gap-2 border cursor-pointer active:scale-[0.99] ${
                               currentTheme === 'light'
                                 ? 'bg-white text-slate-800 border-slate-300 hover:bg-slate-50'
-                                : 'bg-slate-800 text-slate-200 border-white/5 hover:bg-slate-750'
+                                : 'bg-slate-800 text-slate-200 border-white/5 hover:bg-slate-700'
                             }`}
                           >
                             <UploadCloud size={14} />
@@ -13549,21 +12960,23 @@ export default function App() {
             exit={{ opacity: 0, y: -15 }}
             transition={{ duration: 0.3 }}
           >
-            <React.Suspense fallback={<ComponentLoader />}>
-              <PrivacyPolicyPage
-                currentTheme={currentTheme}
-                onNavigateHome={() => {
-                  setActiveTab('home');
-                  window.scrollTo({ top: 0, behavior: 'smooth' });
-                }}
-                onNavigateContact={() => {
-                  setActiveTab('contact');
-                  window.scrollTo({ top: 0, behavior: 'smooth' });
-                }}
-                contactPhoneIt={contactPhoneIt}
-                contactPhonePhotos={contactPhonePhotos}
-              />
-            </React.Suspense>
+            <SectionErrorBoundary sectionName="Privacy Policy" currentTheme={currentTheme}>
+              <React.Suspense fallback={<ComponentLoader />}>
+                <PrivacyPolicyPage
+                  currentTheme={currentTheme}
+                  onNavigateHome={() => {
+                    setActiveTab('home');
+                    window.scrollTo({ top: 0, behavior: 'smooth' });
+                  }}
+                  onNavigateContact={() => {
+                    setActiveTab('contact');
+                    window.scrollTo({ top: 0, behavior: 'smooth' });
+                  }}
+                  contactPhoneIt={contactPhoneIt}
+                  contactPhonePhotos={contactPhonePhotos}
+                />
+              </React.Suspense>
+            </SectionErrorBoundary>
           </motion.div>
         )}
 
@@ -13571,23 +12984,68 @@ export default function App() {
         {activeTab === 'vault' && (
           <motion.div
             key="vault"
-            initial={{ opacity: 0, y: 15 }}
+            initial={{ opacity: 0, y: 10 }}
             animate={{ opacity: 1, y: 0 }}
-            exit={{ opacity: 0, y: -15 }}
-            transition={{ type: "spring", stiffness: 180, damping: 20 }}
+            exit={{ opacity: 0, y: -8 }}
+            transition={{ duration: 0.16, ease: 'easeOut' }}
             className="w-full"
           >
-            <React.Suspense fallback={<ComponentLoader />}>
-              <PixelFixVault
-                isOpen={true}
-                onClose={closeVaultPage}
-                onBackToWebsite={closeVaultPage}
-                onSessionTimeout={handleVaultSessionTimeout}
-                currentTheme={currentTheme}
-                isFullScreenPage={false}
-                isEmbeddedTab={true}
-              />
-            </React.Suspense>
+            <SectionErrorBoundary sectionName="TechVanta Vault" currentTheme={currentTheme}>
+              <React.Suspense fallback={<ComponentLoader />}>
+                <PixelFixVault
+                  isOpen={true}
+                  onClose={closeVaultPage}
+                  onBackToWebsite={closeVaultPage}
+                  onSessionTimeout={handleVaultSessionTimeout}
+                  currentTheme={currentTheme}
+                  isFullScreenPage={false}
+                  isEmbeddedTab={true}
+                />
+              </React.Suspense>
+            </SectionErrorBoundary>
+          </motion.div>
+        )}
+
+        {/* ADVANCED TYPING SPEED TEST & PRACTICE TAB */}
+        {activeTab === 'typing' && (
+          <motion.div
+            key="typing"
+            initial={{ opacity: 0, y: 10 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -8 }}
+            transition={{ duration: 0.16, ease: 'easeOut' }}
+            className="w-full"
+          >
+            <SectionErrorBoundary sectionName="Typing Speed Test" currentTheme={currentTheme}>
+              <React.Suspense fallback={<ComponentLoader />}>
+                <TypingSpeedTest
+                  currentTheme={currentTheme}
+                  onBack={closeVaultPage}
+                />
+              </React.Suspense>
+            </SectionErrorBoundary>
+          </motion.div>
+        )}
+
+        {/* SMART ALL-IN-ONE CALCULATOR TAB */}
+        {activeTab === 'calculator' && (
+          <motion.div
+            key="calculator"
+            initial={{ opacity: 0, y: 10 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -8 }}
+            transition={{ duration: 0.16, ease: 'easeOut' }}
+            className="w-full"
+          >
+            <SectionErrorBoundary sectionName="Smart Calculator" currentTheme={currentTheme}>
+              <React.Suspense fallback={<ComponentLoader />}>
+                <SmartCalculator
+                  currentTheme={currentTheme}
+                  initialTab={calcInitialTab}
+                  onBack={closeVaultPage}
+                />
+              </React.Suspense>
+            </SectionErrorBoundary>
           </motion.div>
         )}
         </AnimatePresence>
@@ -13822,7 +13280,11 @@ export default function App() {
               >
                 <X size={18} />
               </button>
-              <SmpsCalculator currentTheme={currentTheme} />
+              <SectionErrorBoundary sectionName="SMPS PSU Calculator" currentTheme={currentTheme} minHeight="min-h-[360px]">
+                <React.Suspense fallback={<ComponentLoader minHeight="min-h-[360px]" />}>
+                  <SmpsCalculator currentTheme={currentTheme} />
+                </React.Suspense>
+              </SectionErrorBoundary>
             </motion.div>
           </motion.div>
         )}
@@ -14236,6 +13698,18 @@ export default function App() {
               <span>Privacy Policy</span>
             </button>
             <span className="opacity-30">•</span>
+            <TypingTestTriggerButton
+              onClick={openTypingTest}
+              currentTheme={currentTheme}
+              size="sm"
+              isActive={activeTab === 'typing'}
+            />
+            <CalculatorTriggerButton
+              onClick={() => openSmartCalculator('standard')}
+              currentTheme={currentTheme}
+              size="sm"
+              isActive={activeTab === 'calculator'}
+            />
             <VaultTriggerButton
               onClick={openVaultPage}
               currentTheme={currentTheme}
@@ -14269,7 +13743,7 @@ export default function App() {
                 transition={{ duration: 0.25 }}
                 className={`w-full max-w-2xl p-6 md:p-8 rounded-[32px] border text-left shadow-2xl relative max-h-[90dvh] overflow-y-auto overscroll-contain-safe ${
                   currentTheme === 'light' 
-                    ? 'bg-white border-slate-350 text-slate-900 shadow-slate-200' 
+                    ? 'bg-white border-slate-300 text-slate-900 shadow-slate-200' 
                     : 'bg-zinc-950 border-zinc-800 text-white'
                 }`}
               >
@@ -15286,7 +14760,7 @@ export default function App() {
                           </label>
                           {isFetchingAmazon ? (
                             <div className={`w-full h-10 rounded-xl animate-pulse flex items-center px-3 gap-2 ${
-                              currentTheme === 'light' ? 'bg-slate-100 border border-slate-200' : 'bg-zinc-850 border border-white/5'
+                              currentTheme === 'light' ? 'bg-slate-100 border border-slate-200' : 'bg-zinc-800 border border-white/5'
                             }`}>
                               <span className="w-4 h-4 rounded bg-amber-500/20" />
                               <div className="h-3.5 bg-slate-300 dark:bg-zinc-700 rounded-full w-2/3" />
@@ -15318,7 +14792,7 @@ export default function App() {
                           {isFetchingAmazon ? (
                             <div className="space-y-2">
                               <div className={`w-full h-10 rounded-xl animate-pulse flex items-center px-3 gap-2 ${
-                                currentTheme === 'light' ? 'bg-slate-100 border border-slate-200' : 'bg-zinc-850 border border-white/5'
+                                currentTheme === 'light' ? 'bg-slate-100 border border-slate-200' : 'bg-zinc-800 border border-white/5'
                               }`}>
                                 <span className="w-4 h-4 rounded bg-amber-500/20" />
                                 <div className="h-3.5 bg-slate-300 dark:bg-zinc-700 rounded-full w-1/2" />
@@ -15407,7 +14881,7 @@ export default function App() {
                           </label>
                           {isFetchingAmazon ? (
                             <div className={`w-full h-24 rounded-xl animate-pulse flex flex-col items-center justify-center gap-2 ${
-                              currentTheme === 'light' ? 'bg-slate-100 border border-slate-200' : 'bg-zinc-850 border border-white/5'
+                              currentTheme === 'light' ? 'bg-slate-100 border border-slate-200' : 'bg-zinc-800 border border-white/5'
                             }`}>
                               <span className="w-8 h-8 rounded-full bg-amber-500/10 flex items-center justify-center text-amber-500 animate-bounce">📸</span>
                               <div className="h-2 bg-slate-300 dark:bg-zinc-700 rounded-full w-1/4" />
@@ -15470,7 +14944,7 @@ export default function App() {
                           </label>
                           {isFetchingAmazon ? (
                             <div className={`w-full h-24 rounded-xl animate-pulse p-3 space-y-2.5 ${
-                              currentTheme === 'light' ? 'bg-slate-100 border border-slate-200' : 'bg-zinc-850 border border-white/5'
+                              currentTheme === 'light' ? 'bg-slate-100 border border-slate-200' : 'bg-zinc-800 border border-white/5'
                             }`}>
                               <div className="h-3.5 bg-slate-300 dark:bg-zinc-700 rounded-full w-11/12" />
                               <div className="h-3.5 bg-slate-300 dark:bg-zinc-700 rounded-full w-10/12" />
@@ -16090,7 +15564,7 @@ export default function App() {
                 </div>
               </div>
 
-              <p className={`text-xs leading-relaxed font-sans ${currentTheme === 'light' ? 'text-slate-600' : 'text-slate-350'}`}>
+              <p className={`text-xs leading-relaxed font-sans ${currentTheme === 'light' ? 'text-slate-600' : 'text-slate-300'}`}>
                 {activeConfirm.message}
               </p>
 
@@ -16193,52 +15667,58 @@ export default function App() {
                   : 'bg-[#0F0F13]'
             }`}
           >
-            <React.Suspense fallback={<ComponentLoader />}>
-              <PixelFixVault
-                isOpen={true}
-                onClose={closeVaultModal}
-                onBackToWebsite={closeVaultModal}
-                onSessionTimeout={handleVaultSessionTimeout}
-                currentTheme={currentTheme}
-                isFullScreenPage={true}
-                isEmbeddedTab={false}
-              />
-            </React.Suspense>
+            <SectionErrorBoundary sectionName="TechVanta Vault" currentTheme={currentTheme}>
+              <React.Suspense fallback={<ComponentLoader />}>
+                <PixelFixVault
+                  isOpen={true}
+                  onClose={closeVaultModal}
+                  onBackToWebsite={closeVaultModal}
+                  onSessionTimeout={handleVaultSessionTimeout}
+                  currentTheme={currentTheme}
+                  isFullScreenPage={true}
+                  isEmbeddedTab={false}
+                />
+              </React.Suspense>
+            </SectionErrorBoundary>
           </motion.div>
         )}
       </AnimatePresence>
 
       {/* Global Festive Offer Popup & Persistent Floating Reopen Badge */}
-      <React.Suspense fallback={null}>
-        <DurgaPujaOfferPopup
-          currentTheme={currentTheme}
-          isAuthorized={isAuthorized}
-          triggerToast={triggerToast}
-          isCheckoutActive={isReelsModalOpen}
-          onlyShowOnBooking={false}
-          activeTab={activeTab}
-          onUnlockPack={() => {
-            setReelsModalInitialTab('checkout');
-            setIsReelsModalOpen(true);
-          }}
-          onExploreCategories={() => {
-            setReelsModalInitialTab('categories');
-            setIsReelsModalOpen(true);
-          }}
-        />
-      </React.Suspense>
+      <SectionErrorBoundary sectionName="Offer Popup" currentTheme={currentTheme} silent>
+        <React.Suspense fallback={null}>
+          <DurgaPujaOfferPopup
+            currentTheme={currentTheme}
+            isAuthorized={isAuthorized}
+            triggerToast={triggerToast}
+            isCheckoutActive={isReelsModalOpen}
+            onlyShowOnBooking={false}
+            activeTab={activeTab}
+            onUnlockPack={() => {
+              setReelsModalInitialTab('checkout');
+              setIsReelsModalOpen(true);
+            }}
+            onExploreCategories={() => {
+              setReelsModalInitialTab('categories');
+              setIsReelsModalOpen(true);
+            }}
+          />
+        </React.Suspense>
+      </SectionErrorBoundary>
 
       {/* 150K+ Reels Mega Pack Checkout & Categories Interactive Modal (Lazy-loaded on demand) */}
       {isReelsModalOpen && (
-        <React.Suspense fallback={null}>
-          <ReelsPackModal
-            isOpen={isReelsModalOpen}
-            onClose={() => setIsReelsModalOpen(false)}
-            currentTheme={currentTheme}
-            initialTab={reelsModalInitialTab}
-            triggerToast={triggerToast}
-          />
-        </React.Suspense>
+        <SectionErrorBoundary sectionName="Reels Pack Modal" currentTheme={currentTheme} silent>
+          <React.Suspense fallback={null}>
+            <ReelsPackModal
+              isOpen={isReelsModalOpen}
+              onClose={() => setIsReelsModalOpen(false)}
+              currentTheme={currentTheme}
+              initialTab={reelsModalInitialTab}
+              triggerToast={triggerToast}
+            />
+          </React.Suspense>
+        </SectionErrorBoundary>
       )}
 
       {/* Discreet Fixed Admin Corner Trigger in Bottom-Right Corner - Only shown on booking page */}

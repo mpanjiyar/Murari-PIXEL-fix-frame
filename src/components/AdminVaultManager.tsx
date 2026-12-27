@@ -152,7 +152,8 @@ export const AdminVaultManager: React.FC<AdminVaultManagerProps> = ({ adminKey, 
   const [secretSearch, setSecretSearch] = useState('');
 
   const [refreshing, setRefreshing] = useState(false);
-  const [dashboardKey, setDashboardKey] = useState(0);
+  const [dashboardRefreshTick, setDashboardRefreshTick] = useState(0);
+  const [storageMode, setStorageMode] = useState<'persistent_local' | 'ephemeral_tmp' | null>(null);
 
   // Backups tab state
   const [snapshots, setSnapshots] = useState<VaultBackupSnapshot[]>([]);
@@ -209,6 +210,9 @@ export const AdminVaultManager: React.FC<AdminVaultManagerProps> = ({ adminKey, 
       setInitialized(Boolean(res.data.initialized));
       setAdminResetAvailable(Boolean(res.data.adminResetAvailable));
       setOwnerGoogleResetAvailable(res.data.ownerGoogleResetAvailable !== false);
+      if (res.data.storageMode === 'ephemeral_tmp' || res.data.storageMode === 'persistent_local') {
+        setStorageMode(res.data.storageMode);
+      }
       setAuthError(null);
       setAuthNeedsReload(false);
     } else {
@@ -552,14 +556,24 @@ export const AdminVaultManager: React.FC<AdminVaultManagerProps> = ({ adminKey, 
     }
   }, [tab, trashScope, vaultToken, userRole, secretToken, checkSecretOpen]);
 
-  // Live Main Vault SSE + BroadcastChannel
+  // Live Main Vault SSE + BroadcastChannel + Adaptive Polling Fallback + Online Reconnect
   const isUnlocked = Boolean(vaultToken);
   useEffect(() => {
     if (!isUnlocked) return;
     let closed = false;
     let es: EventSource | null = null;
     let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+    let pollTimer: ReturnType<typeof setInterval> | null = null;
     let backoffMs = 1500;
+
+    const restartPoll = (ms: number) => {
+      if (pollTimer) clearInterval(pollTimer);
+      pollTimer = setInterval(() => {
+        if (!closed && document.visibilityState === 'visible') {
+          void refreshFiles('main', false, true);
+        }
+      }, ms);
+    };
 
     const scheduleReconnect = () => {
       if (closed || reconnectTimer) return;
@@ -567,7 +581,11 @@ export const AdminVaultManager: React.FC<AdminVaultManagerProps> = ({ adminKey, 
       backoffMs = Math.min(15000, Math.round(backoffMs * 1.7));
       reconnectTimer = setTimeout(() => {
         reconnectTimer = null;
-        if (!closed) void connectSse();
+        if (!closed && (typeof navigator === 'undefined' || navigator.onLine !== false)) {
+          void connectSse();
+        } else if (!closed) {
+          scheduleReconnect();
+        }
       }, delay);
     };
 
@@ -592,6 +610,7 @@ export const AdminVaultManager: React.FC<AdminVaultManagerProps> = ({ adminKey, 
         }
         if (!res.ok || !res.data?.ticket) {
           setMainLiveState('offline');
+          restartPoll(5000);
           scheduleReconnect();
           return;
         }
@@ -601,10 +620,12 @@ export const AdminVaultManager: React.FC<AdminVaultManagerProps> = ({ adminKey, 
       es.addEventListener('connected', (ev: MessageEvent) => {
         backoffMs = 1500;
         setMainLiveState('live');
+        restartPoll(15000);
         try {
           const payload = JSON.parse(ev.data);
           if (typeof payload.revision === 'number' && payload.revision !== mainRevisionRef.current) {
             void refreshFiles('main', false, true);
+            setDashboardRefreshTick((t) => t + 1);
           }
         } catch { /* ignore */ }
       });
@@ -613,6 +634,7 @@ export const AdminVaultManager: React.FC<AdminVaultManagerProps> = ({ adminKey, 
           const payload = JSON.parse(ev.data);
           if (payload.item) setMainItems((prev) => upsertItemList(prev, payload.item));
           if (typeof payload.revision === 'number') mainRevisionRef.current = payload.revision;
+          setDashboardRefreshTick((t) => t + 1);
         } catch { /* ignore */ }
       });
       es.addEventListener('vault:item_delete', (ev: MessageEvent) => {
@@ -620,6 +642,7 @@ export const AdminVaultManager: React.FC<AdminVaultManagerProps> = ({ adminKey, 
           const payload = JSON.parse(ev.data);
           if (payload.id) setMainItems((prev) => prev.filter((it) => it.id !== payload.id));
           if (typeof payload.revision === 'number') mainRevisionRef.current = payload.revision;
+          setDashboardRefreshTick((t) => t + 1);
         } catch { /* ignore */ }
       });
       es.addEventListener('vault:items_sync', (ev: MessageEvent) => {
@@ -627,6 +650,7 @@ export const AdminVaultManager: React.FC<AdminVaultManagerProps> = ({ adminKey, 
           const payload = JSON.parse(ev.data);
           if (Array.isArray(payload.items)) setMainItems(payload.items);
           if (typeof payload.revision === 'number') mainRevisionRef.current = payload.revision;
+          setDashboardRefreshTick((t) => t + 1);
         } catch { /* ignore */ }
       });
       es.addEventListener('vault:folders_sync', (ev: MessageEvent) => {
@@ -634,6 +658,7 @@ export const AdminVaultManager: React.FC<AdminVaultManagerProps> = ({ adminKey, 
           const payload = JSON.parse(ev.data);
           if (Array.isArray(payload.folders)) setMainFolders(payload.folders);
           if (typeof payload.revision === 'number') mainRevisionRef.current = payload.revision;
+          setDashboardRefreshTick((t) => t + 1);
         } catch { /* ignore */ }
       });
       es.addEventListener('session_locked', () => clearSession('Session locked or revoked. Please sign in again.'));
@@ -641,6 +666,7 @@ export const AdminVaultManager: React.FC<AdminVaultManagerProps> = ({ adminKey, 
         es?.close();
         es = null;
         setMainLiveState('offline');
+        restartPoll(5000);
         scheduleReconnect();
       };
     };
@@ -663,12 +689,14 @@ export const AdminVaultManager: React.FC<AdminVaultManagerProps> = ({ adminKey, 
         else if (msg.action === 'delete' && msg.id) setMainItems((prev) => prev.filter((it) => it.id !== msg.id));
         else if (msg.action === 'folders' && msg.folders) setMainFolders(msg.folders);
         else if (msg.action === 'sync') void refreshFiles('main', false, true);
+        setDashboardRefreshTick((t) => t + 1);
       } else if (msg.scope === 'private' && secretTokenRef.current) {
         if (msg.action === 'locked') clearSecretSession('Secret Vault locked from another tab.');
         else if (msg.action === 'upsert' && msg.item) setSecretItems((prev) => upsertItemList(prev, msg.item!));
         else if (msg.action === 'delete' && msg.id) setSecretItems((prev) => prev.filter((it) => it.id !== msg.id));
         else if (msg.action === 'folders' && msg.folders) setSecretFolders(msg.folders);
         else if (msg.action === 'sync') void refreshFiles('secret', false, true);
+        setDashboardRefreshTick((t) => t + 1);
       }
     });
 
@@ -676,10 +704,24 @@ export const AdminVaultManager: React.FC<AdminVaultManagerProps> = ({ adminKey, 
       if (document.visibilityState === 'visible') {
         void refreshFiles('main', false, true);
         if (secretTokenRef.current) void refreshFiles('secret', false, true);
+        setDashboardRefreshTick((t) => t + 1);
+        if (!es && !reconnectTimer) void connectSse();
       }
     };
+    const onOnline = () => {
+      backoffMs = 1500;
+      void refreshFiles('main', false, true);
+      if (secretTokenRef.current) void refreshFiles('secret', false, true);
+      setDashboardRefreshTick((t) => t + 1);
+      if (!reconnectTimer) void connectSse();
+    };
+    const onOffline = () => setMainLiveState('offline');
+
     window.addEventListener('focus', onFocus);
+    window.addEventListener('online', onOnline);
+    window.addEventListener('offline', onOffline);
     document.addEventListener('visibilitychange', onFocus);
+    restartPoll(8000);
     void connectSse();
 
     return () => {
@@ -687,19 +729,32 @@ export const AdminVaultManager: React.FC<AdminVaultManagerProps> = ({ adminKey, 
       es?.close();
       unsub();
       if (reconnectTimer) clearTimeout(reconnectTimer);
+      if (pollTimer) clearInterval(pollTimer);
       window.removeEventListener('focus', onFocus);
+      window.removeEventListener('online', onOnline);
+      window.removeEventListener('offline', onOffline);
       document.removeEventListener('visibilitychange', onFocus);
     };
   }, [isUnlocked, clearSession, clearSecretSession, refreshFiles]);
 
-  // Live Secret Vault SSE when unlocked inside Admin Panel
+  // Live Secret Vault SSE when unlocked inside Admin Panel + Adaptive Polling Fallback
   const isSecretUnlocked = Boolean(secretToken);
   useEffect(() => {
     if (!isUnlocked || !isSecretUnlocked) return;
     let closed = false;
     let es: EventSource | null = null;
     let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+    let pollTimer: ReturnType<typeof setInterval> | null = null;
     let backoffMs = 1500;
+
+    const restartPoll = (ms: number) => {
+      if (pollTimer) clearInterval(pollTimer);
+      pollTimer = setInterval(() => {
+        if (!closed && secretTokenRef.current && document.visibilityState === 'visible') {
+          void refreshFiles('secret', false, true);
+        }
+      }, ms);
+    };
 
     const scheduleReconnect = () => {
       if (closed || reconnectTimer) return;
@@ -707,7 +762,11 @@ export const AdminVaultManager: React.FC<AdminVaultManagerProps> = ({ adminKey, 
       backoffMs = Math.min(15000, Math.round(backoffMs * 1.7));
       reconnectTimer = setTimeout(() => {
         reconnectTimer = null;
-        if (!closed) void connectSse();
+        if (!closed && (typeof navigator === 'undefined' || navigator.onLine !== false)) {
+          void connectSse();
+        } else if (!closed) {
+          scheduleReconnect();
+        }
       }, delay);
     };
 
@@ -733,6 +792,7 @@ export const AdminVaultManager: React.FC<AdminVaultManagerProps> = ({ adminKey, 
         }
         if (!res.ok || !res.data?.ticket) {
           setSecretLiveState('offline');
+          restartPoll(5000);
           scheduleReconnect();
           return;
         }
@@ -742,10 +802,12 @@ export const AdminVaultManager: React.FC<AdminVaultManagerProps> = ({ adminKey, 
       es.addEventListener('connected', (ev: MessageEvent) => {
         backoffMs = 1500;
         setSecretLiveState('live');
+        restartPoll(15000);
         try {
           const payload = JSON.parse(ev.data);
           if (typeof payload.revision === 'number' && payload.revision !== secretRevisionRef.current) {
             void refreshFiles('secret', false, true);
+            setDashboardRefreshTick((t) => t + 1);
           }
         } catch { /* ignore */ }
       });
@@ -754,6 +816,7 @@ export const AdminVaultManager: React.FC<AdminVaultManagerProps> = ({ adminKey, 
           const payload = JSON.parse(ev.data);
           if (payload.item) setSecretItems((prev) => upsertItemList(prev, payload.item));
           if (typeof payload.revision === 'number') secretRevisionRef.current = payload.revision;
+          setDashboardRefreshTick((t) => t + 1);
         } catch { /* ignore */ }
       });
       es.addEventListener('private:item_delete', (ev: MessageEvent) => {
@@ -761,6 +824,7 @@ export const AdminVaultManager: React.FC<AdminVaultManagerProps> = ({ adminKey, 
           const payload = JSON.parse(ev.data);
           if (payload.id) setSecretItems((prev) => prev.filter((it) => it.id !== payload.id));
           if (typeof payload.revision === 'number') secretRevisionRef.current = payload.revision;
+          setDashboardRefreshTick((t) => t + 1);
         } catch { /* ignore */ }
       });
       es.addEventListener('private:items_sync', (ev: MessageEvent) => {
@@ -768,6 +832,7 @@ export const AdminVaultManager: React.FC<AdminVaultManagerProps> = ({ adminKey, 
           const payload = JSON.parse(ev.data);
           if (Array.isArray(payload.items)) setSecretItems(payload.items);
           if (typeof payload.revision === 'number') secretRevisionRef.current = payload.revision;
+          setDashboardRefreshTick((t) => t + 1);
         } catch { /* ignore */ }
       });
       es.addEventListener('private:folders_sync', (ev: MessageEvent) => {
@@ -775,6 +840,7 @@ export const AdminVaultManager: React.FC<AdminVaultManagerProps> = ({ adminKey, 
           const payload = JSON.parse(ev.data);
           if (Array.isArray(payload.folders)) setSecretFolders(payload.folders);
           if (typeof payload.revision === 'number') secretRevisionRef.current = payload.revision;
+          setDashboardRefreshTick((t) => t + 1);
         } catch { /* ignore */ }
       });
       es.addEventListener('session_locked', () => clearSecretSession('Secret Vault locked or revoked.'));
@@ -782,15 +848,29 @@ export const AdminVaultManager: React.FC<AdminVaultManagerProps> = ({ adminKey, 
         es?.close();
         es = null;
         setSecretLiveState('offline');
+        restartPoll(5000);
         scheduleReconnect();
       };
     };
 
+    const onOnline = () => {
+      backoffMs = 1500;
+      if (secretTokenRef.current) void refreshFiles('secret', false, true);
+      if (!reconnectTimer) void connectSse();
+    };
+    const onOffline = () => setSecretLiveState('offline');
+
+    window.addEventListener('online', onOnline);
+    window.addEventListener('offline', onOffline);
+    restartPoll(8000);
     void connectSse();
     return () => {
       closed = true;
       es?.close();
       if (reconnectTimer) clearTimeout(reconnectTimer);
+      if (pollTimer) clearInterval(pollTimer);
+      window.removeEventListener('online', onOnline);
+      window.removeEventListener('offline', onOffline);
     };
   }, [isUnlocked, isSecretUnlocked, clearSecretSession, refreshFiles]);
 
@@ -982,7 +1062,10 @@ export const AdminVaultManager: React.FC<AdminVaultManagerProps> = ({ adminKey, 
       method: 'POST',
       token: tokenRef.current,
       privateToken: scope === 'secret' ? secretTokenRef.current : undefined,
-      body: payload,
+      body: {
+        ...payload,
+        ...(payload.id ? {} : { clientRequestId: createClientRequestId('doc') })
+      },
       retry: false
     });
     if (res.status === 409 && res.data?.serverItem) {
@@ -991,6 +1074,7 @@ export const AdminVaultManager: React.FC<AdminVaultManagerProps> = ({ adminKey, 
     if (!res.ok || !res.data?.item) return { ok: false, error: res.errorMessage };
     setItemsFor(scope, (prev) => upsertItemList(prev, res.data.item));
     setRevFor(scope, res.data.revision);
+    setDashboardRefreshTick((t) => t + 1);
     publishVaultBroadcast({
       sourceId: sourceIdRef.current,
       scope: bcastScopeFor(scope),
@@ -1014,6 +1098,7 @@ export const AdminVaultManager: React.FC<AdminVaultManagerProps> = ({ adminKey, 
     if (!res.ok || !res.data?.item) return { ok: false, error: res.errorMessage };
     setItemsFor(scope, (prev) => upsertItemList(prev, res.data.item));
     setRevFor(scope, res.data.revision);
+    setDashboardRefreshTick((t) => t + 1);
     publishVaultBroadcast({
       sourceId: sourceIdRef.current,
       scope: bcastScopeFor(scope),
@@ -1034,13 +1119,19 @@ export const AdminVaultManager: React.FC<AdminVaultManagerProps> = ({ adminKey, 
       method: payload.id ? 'PATCH' : 'POST',
       token: tokenRef.current,
       privateToken: scope === 'secret' ? secretTokenRef.current : undefined,
-      body: { name: payload.name, parentId: payload.parentId, color: payload.color },
+      body: {
+        name: payload.name,
+        parentId: payload.parentId,
+        color: payload.color,
+        ...(payload.id ? {} : { clientRequestId: createClientRequestId('fld') })
+      },
       retry: false
     });
     if (!res.ok || !Array.isArray(res.data?.folders)) return { ok: false, error: res.errorMessage };
     setFoldersFor(scope, res.data.folders);
     if (Array.isArray(res.data.items)) setItemsFor(scope, res.data.items);
     setRevFor(scope, res.data.revision);
+    setDashboardRefreshTick((t) => t + 1);
     publishVaultBroadcast({
       sourceId: sourceIdRef.current,
       scope: bcastScopeFor(scope),
@@ -1247,7 +1338,7 @@ export const AdminVaultManager: React.FC<AdminVaultManagerProps> = ({ adminKey, 
     await refreshFiles('main', true, false);
     if (secretTokenRef.current) await refreshFiles('secret', true, false);
     void loadBackups();
-    setDashboardKey((k) => k + 1);
+    setDashboardRefreshTick((t) => t + 1);
   };
 
   // Filtered lists
@@ -2082,6 +2173,15 @@ export const AdminVaultManager: React.FC<AdminVaultManagerProps> = ({ adminKey, 
         </div>
       </div>
 
+      {storageMode === 'ephemeral_tmp' && (
+        <div className={`px-4 py-2.5 rounded-xl border text-xs flex items-center gap-2 ${p.warningBox}`}>
+          <AlertCircle size={14} className="shrink-0" />
+          <span>
+            Vault storage is running in temporary mode (/tmp). Files saved here may reset after a server restart or redeploy until durable cloud storage is connected.
+          </span>
+        </div>
+      )}
+
       {notice && (
         <div
           className={`px-4 py-2.5 rounded-xl border text-xs flex items-center gap-2 ${
@@ -2122,14 +2222,15 @@ export const AdminVaultManager: React.FC<AdminVaultManagerProps> = ({ adminKey, 
       {/* Tab Content */}
       {tab === 'overview' && (
         <VaultDashboardPanel
-          key={dashboardKey}
           vaultToken={vaultToken}
           currentTheme={currentTheme}
+          refreshTick={dashboardRefreshTick}
           onSettingsUpdated={handleSettingsUpdated}
           onSessionExpired={handleSessionExpired}
           onRestored={() => {
             void refreshFiles('main', true, false);
             if (secretTokenRef.current) void refreshFiles('secret', true, false);
+            setDashboardRefreshTick((t) => t + 1);
           }}
           onOpenTrash={() => setTab('trash')}
           onNotify={notify}

@@ -110,6 +110,23 @@ export interface VaultBackupSnapshot {
   checksum: string;
 }
 
+export interface VaultStorageHealth {
+  storageMode: 'persistent_local' | 'ephemeral_tmp';
+  writable: boolean;
+  status: 'healthy' | 'warning' | 'degraded';
+  diskTotalBytes: number | null;
+  diskUsedBytes: number | null;
+  diskAvailableBytes: number | null;
+  missingFilesCount: number;
+  missingMainItems: Array<{ id: string; name: string; folder: string; storedFileName: string }>;
+  missingSecretCount: number;
+  orphanedFilesCount: number;
+  orphanedBytes: number;
+  uploadFailuresCount: number;
+  checkedAt: string;
+  warningMessage: string | null;
+}
+
 export interface VaultAdminOverview {
   storage: {
     mainBytes: number;
@@ -118,6 +135,7 @@ export interface VaultAdminOverview {
     diskBytes: number;
     totalLogicalBytes: number;
   };
+  storageHealth?: VaultStorageHealth;
   main: {
     initialized: boolean;
     activeFiles: number;
@@ -198,7 +216,7 @@ export interface QueuedOfflineOp {
 export interface VaultBroadcastMessage {
   sourceId: string;
   scope: 'vault' | 'private';
-  action: 'upsert' | 'delete' | 'folders' | 'sync' | 'locked' | 'activity';
+  action: 'upsert' | 'delete' | 'folders' | 'sync' | 'locked' | 'activity' | 'overview_dirty';
   item?: VaultItem;
   id?: string;
   folders?: VaultFolder[];

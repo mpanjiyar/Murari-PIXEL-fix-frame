@@ -191,6 +191,8 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
   const mainStreamTicketRef = useRef<string | null>(null);
   const secretStreamTicketRef = useRef<string | null>(null);
   const lastFocusSyncRef = useRef<number>(0);
+  const [storageMode, setStorageMode] = useState<'persistent_local' | 'ephemeral_tmp' | null>(null);
+  const [sseReconnectNonce, setSseReconnectNonce] = useState(0);
 
   // Admin elevation modal (for viewer sessions)
   const [elevateModalOpen, setElevateModalOpen] = useState(false);
@@ -328,6 +330,9 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
         setSecretInitialized(Boolean(res.data.secretInitialized));
         setAdminResetAvailable(Boolean(res.data.adminResetAvailable));
         setOwnerGoogleResetAvailable(res.data.ownerGoogleResetAvailable !== false);
+        if (res.data.storageMode === 'ephemeral_tmp' || res.data.storageMode === 'persistent_local') {
+          setStorageMode(res.data.storageMode);
+        }
         setMainAuthError(null);
         setMainNeedsReload(false);
       } else {
@@ -347,6 +352,9 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
         setSecretInitialized(Boolean(res.data.secretInitialized));
         setAdminResetAvailable(Boolean(res.data.adminResetAvailable));
         setOwnerGoogleResetAvailable(res.data.ownerGoogleResetAvailable !== false);
+        if (res.data.storageMode === 'ephemeral_tmp' || res.data.storageMode === 'persistent_local') {
+          setStorageMode(res.data.storageMode);
+        }
       }
     } catch {
       // non-fatal background refresh
@@ -593,6 +601,7 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
   useEffect(() => {
     const handleOnline = () => {
       setSyncStatus('syncing');
+      setSseReconnectNonce((n) => n + 1);
       void flushOfflineQueue().then(() => {
         void syncMainVault(true);
         if (privateTokenRef.current) void syncSecretVault(true);
@@ -921,7 +930,7 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
       window.removeEventListener('focus', handleFocusSync);
       document.removeEventListener('visibilitychange', handleFocusSync);
     };
-  }, [isMainUnlocked, clearMainSession, syncMainVault, syncSecretVault]);
+  }, [isMainUnlocked, sseReconnectNonce, clearMainSession, syncMainVault, syncSecretVault]);
 
   // Real-time Secret Vault SSE with instant ticket reuse, delta catch-up & adaptive fallback polling
   useEffect(() => {
@@ -2596,6 +2605,16 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
                       </>
                     )}
                   </div>
+                </div>
+              )}
+
+              {/* Ephemeral Storage Notice */}
+              {storageMode === 'ephemeral_tmp' && (
+                <div className={`flex items-start gap-2.5 px-4 py-2.5 rounded-xl border text-xs ${p.warningBox}`}>
+                  <AlertCircle size={15} className="shrink-0 mt-0.5" />
+                  <span>
+                    Temporary storage mode (/tmp) is active on this host. Files may not persist across server restarts or redeploys until durable cloud storage is connected.
+                  </span>
                 </div>
               )}
 

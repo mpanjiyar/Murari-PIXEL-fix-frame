@@ -43,6 +43,7 @@ import { PasswordToggleButton } from './PasswordToggleButton';
 export interface VaultDashboardPanelProps {
   vaultToken: string;
   currentTheme?: string;
+  refreshTick?: number;
   onSettingsUpdated?: (settings: VaultSettings) => void;
   onSessionExpired?: () => void;
   onRestored?: () => void;
@@ -53,6 +54,7 @@ export interface VaultDashboardPanelProps {
 export const VaultDashboardPanel: React.FC<VaultDashboardPanelProps> = ({
   vaultToken,
   currentTheme = 'normal',
+  refreshTick = 0,
   onSettingsUpdated,
   onSessionExpired,
   onRestored,
@@ -88,6 +90,7 @@ export const VaultDashboardPanel: React.FC<VaultDashboardPanelProps> = ({
   const [creatingBackup, setCreatingBackup] = useState(false);
   const [confirmRestoreSnap, setConfirmRestoreSnap] = useState<VaultBackupSnapshot | null>(null);
   const [restoringSnapId, setRestoringSnapId] = useState<string | null>(null);
+  const [checkingIntegrity, setCheckingIntegrity] = useState(false);
 
   const [mainTimeoutMinutes, setMainTimeoutMinutes] = useState(5);
   const [secretTimeoutMinutes, setSecretTimeoutMinutes] = useState(5);
@@ -165,6 +168,41 @@ export const VaultDashboardPanel: React.FC<VaultDashboardPanelProps> = ({
       document.removeEventListener('visibilitychange', onFocus);
     };
   }, [loadOverview]);
+
+  useEffect(() => {
+    if (refreshTick <= 0 || !loadedOnceRef.current) return;
+    const timer = setTimeout(() => {
+      if (document.visibilityState === 'visible') {
+        void loadOverview(true);
+      }
+    }, 600);
+    return () => clearTimeout(timer);
+  }, [refreshTick, loadOverview]);
+
+  const handleVerifyIntegrity = async () => {
+    setCheckingIntegrity(true);
+    const res = await vaultRequest<{ success: boolean; storageHealth?: VaultAdminOverview['storageHealth'] }>(
+      '/api/vault/admin/reconcile',
+      { method: 'POST', token: tokenRef.current, retry: false }
+    );
+    setCheckingIntegrity(false);
+    if (res.status === 401) {
+      onSessionExpiredRef.current?.();
+      return;
+    }
+    if (!res.ok || !res.data?.storageHealth) {
+      onNotifyRef.current?.('error', res.errorMessage || 'Could not run storage integrity scan.');
+      return;
+    }
+    const sh = res.data.storageHealth;
+    setOverview((prev) => (prev ? { ...prev, storageHealth: sh } : prev));
+    onNotifyRef.current?.(
+      sh.status === 'healthy' ? 'success' : 'info',
+      sh.status === 'healthy'
+        ? 'Integrity check passed: all file references verified.'
+        : `Integrity scan complete: ${sh.missingFilesCount} missing ref(s), ${sh.orphanedFilesCount} orphaned file(s).`
+    );
+  };
 
   const handleRevokeSession = async (jti: string, isCurrent: boolean, scope: 'main' | 'secret') => {
     setRevokingJti(jti);
@@ -556,6 +594,92 @@ export const VaultDashboardPanel: React.FC<VaultDashboardPanelProps> = ({
                 </div>
               </div>
             </div>
+
+            {overview.storageHealth && (
+              <div className={`rounded-xl border p-3.5 space-y-3 ${overview.storageHealth.status === 'healthy' ? p.panelAlt : p.warningBox}`}>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 text-xs font-semibold">
+                    <HardDrive size={14} className={overview.storageHealth.status === 'healthy' ? p.accentText : ''} />
+                    <span className={overview.storageHealth.status === 'healthy' ? p.heading : ''}>
+                      Storage Backend:{' '}
+                      {overview.storageHealth.storageMode === 'ephemeral_tmp'
+                        ? 'Temporary (/tmp) — Warning'
+                        : 'Persistent Local Disk'}
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={checkingIntegrity}
+                    onClick={() => void handleVerifyIntegrity()}
+                    className={`h-8 px-3 rounded-lg text-[11px] font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50 ${p.secondaryBtn}`}
+                  >
+                    {checkingIntegrity ? <Loader2 size={12} className="animate-spin" /> : <RefreshCw size={12} />}
+                    <span>{checkingIntegrity ? 'Scanning...' : 'Verify Integrity'}</span>
+                  </button>
+                </div>
+
+                {overview.storageHealth.warningMessage && (
+                  <p className="text-[11px] leading-relaxed opacity-95">
+                    {overview.storageHealth.warningMessage}
+                  </p>
+                )}
+
+                <div className="space-y-1.5">
+                  <div className={`flex flex-wrap items-center justify-between gap-2 text-[11px] ${overview.storageHealth.status === 'healthy' ? p.muted : ''}`}>
+                    <span>Host disk capacity</span>
+                    <span className="tabular-nums font-medium">
+                      {overview.storageHealth.diskTotalBytes !== null && overview.storageHealth.diskUsedBytes !== null && overview.storageHealth.diskAvailableBytes !== null
+                        ? `${formatBytes(overview.storageHealth.diskUsedBytes)} used / ${formatBytes(overview.storageHealth.diskTotalBytes)} (${formatBytes(overview.storageHealth.diskAvailableBytes)} free)`
+                        : 'Capacity unavailable on this host'}
+                    </span>
+                  </div>
+                  {overview.storageHealth.diskTotalBytes !== null && overview.storageHealth.diskUsedBytes !== null && overview.storageHealth.diskTotalBytes > 0 && (
+                    <div className={`h-1.5 rounded-full overflow-hidden ${p.tableHeadBg}`}>
+                      <div
+                        className="h-full rounded-full transition-all"
+                        style={{
+                          width: `${Math.min(100, Math.round((overview.storageHealth.diskUsedBytes / overview.storageHealth.diskTotalBytes) * 100))}%`,
+                          backgroundColor:
+                            overview.storageHealth.diskUsedBytes / overview.storageHealth.diskTotalBytes > 0.9
+                              ? '#E11D48'
+                              : '#2563EB'
+                        }}
+                      />
+                    </div>
+                  )}
+                </div>
+
+                <div className="grid grid-cols-3 gap-2 text-[11px]">
+                  <div className={`rounded-lg border px-2.5 py-2 ${p.border}`}>
+                    <div className={overview.storageHealth.status === 'healthy' ? p.muted : 'opacity-80'}>Missing Refs</div>
+                    <div className={`font-semibold tabular-nums mt-0.5 ${overview.storageHealth.missingFilesCount > 0 ? 'text-rose-500' : overview.storageHealth.status === 'healthy' ? p.heading : ''}`}>
+                      {overview.storageHealth.missingFilesCount}
+                      {overview.storageHealth.missingSecretCount > 0 ? ` (${overview.storageHealth.missingSecretCount} secret)` : ''}
+                    </div>
+                  </div>
+                  <div className={`rounded-lg border px-2.5 py-2 ${p.border}`}>
+                    <div className={overview.storageHealth.status === 'healthy' ? p.muted : 'opacity-80'}>Orphaned Files</div>
+                    <div className={`font-semibold tabular-nums mt-0.5 ${overview.storageHealth.status === 'healthy' ? p.heading : ''}`}>
+                      {overview.storageHealth.orphanedFilesCount} ({formatBytes(overview.storageHealth.orphanedBytes)})
+                    </div>
+                  </div>
+                  <div className={`rounded-lg border px-2.5 py-2 ${p.border}`}>
+                    <div className={overview.storageHealth.status === 'healthy' ? p.muted : 'opacity-80'}>Upload Failures</div>
+                    <div className={`font-semibold tabular-nums mt-0.5 ${overview.storageHealth.uploadFailuresCount > 0 ? 'text-amber-500' : overview.storageHealth.status === 'healthy' ? p.heading : ''}`}>
+                      {overview.storageHealth.uploadFailuresCount}
+                    </div>
+                  </div>
+                </div>
+
+                {overview.storageHealth.missingMainItems.length > 0 && (
+                  <div className="text-[11px] leading-relaxed">
+                    <span className="font-semibold">Affected Main Vault items:</span>{' '}
+                    {overview.storageHealth.missingMainItems.slice(0, 5).map((m) => m.name).join(', ')}
+                    {overview.storageHealth.missingMainItems.length > 5 ? ` +${overview.storageHealth.missingMainItems.length - 5} more` : ''}
+                  </div>
+                )}
+              </div>
+            )}
 
             <form onSubmit={handleCreateBackup} className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5">
               <input

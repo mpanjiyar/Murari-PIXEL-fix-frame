@@ -58,26 +58,30 @@ export class GlobalErrorBoundary extends Component<Props, State> {
 
   render() {
     if (this.state.hasError) {
+      const errMsg = this.state.error ? `${this.state.error.name}: ${this.state.error.message}` : '';
+      const isChunkError = /failed to fetch dynamically imported module|loading chunk|importing a module script failed|mime type/i.test(errMsg);
       return (
         <div className="min-h-screen w-full bg-[#090a10] text-white flex items-center justify-center p-4 font-sans select-none">
           <div className="max-w-md w-full bg-zinc-900 border border-white/10 rounded-3xl p-6 sm:p-8 space-y-6 shadow-2xl text-center relative overflow-hidden">
-            <div className="absolute top-0 left-0 right-0 h-1.5 bg-gradient-to-r from-red-600 via-brand to-amber-500" />
+            <div className="absolute top-0 left-0 right-0 h-1 bg-gradient-to-r from-brand via-amber-500 to-brand" />
 
-            <div className="w-16 h-16 rounded-2xl bg-red-500/10 border border-red-500/20 text-red-500 flex items-center justify-center mx-auto shadow-inner">
-              <AlertOctagon size={32} />
+            <div className="w-16 h-16 rounded-2xl bg-brand/10 border border-brand/20 text-brand flex items-center justify-center mx-auto shadow-inner">
+              {isChunkError ? <RefreshCw size={28} /> : <AlertOctagon size={32} />}
             </div>
 
             <div className="space-y-2">
-              <h2 className="text-xl sm:text-2xl font-black uppercase tracking-tight text-white">
-                Something Went Wrong
+              <h2 className="text-xl sm:text-2xl font-bold tracking-tight text-white">
+                {isChunkError ? 'A Newer Version Is Ready' : 'Something Went Wrong'}
               </h2>
               <p className="text-xs sm:text-sm text-zinc-400 leading-relaxed">
-                An unexpected technical exception occurred. This incident has been automatically logged in real time to the system administrator dashboard.
+                {isChunkError
+                  ? 'The site was recently updated or your connection interrupted a module download. Reload to load the latest version cleanly.'
+                  : 'An unexpected issue interrupted rendering. Reloading usually restores everything immediately.'}
               </p>
-              {this.state.loggedNotificationId && (
+              {this.state.loggedNotificationId && !isChunkError && (
                 <div className="pt-1">
-                  <span className="text-[10px] font-mono uppercase tracking-widest px-2.5 py-1 rounded bg-black/60 border border-white/10 text-amber-400">
-                    Incident ID: {this.state.loggedNotificationId}
+                  <span className="text-[10px] font-mono tracking-wider px-2.5 py-1 rounded bg-black/60 border border-white/10 text-amber-400">
+                    Ref: {this.state.loggedNotificationId}
                   </span>
                 </div>
               )}

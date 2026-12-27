@@ -63,18 +63,26 @@ app.use(compression({
   },
 }));
 
-// Enable JSON parsing with a generous 50mb limit for file uploads
-app.use(express.json({ limit: "50mb" }));
-app.use(express.urlencoded({ limit: "50mb", extended: true }));
+// Enable JSON parsing with a 75mb limit to accommodate base64 overhead (~33%) for 50mb uploads
+app.use(express.json({ limit: "75mb" }));
+app.use(express.urlencoded({ limit: "75mb", extended: true }));
 app.use('/api/vault', express.text({ type: 'text/plain', limit: '1mb' }));
 
-// Return JSON instead of Express HTML when a client sends malformed JSON to /api/*
+// Return JSON instead of Express HTML when a client sends malformed or oversized JSON to /api/*
 app.use((err: any, req: express.Request, res: express.Response, next: express.NextFunction) => {
   if (err && req.path.startsWith("/api")) {
-    const status = typeof err.status === "number" && err.status >= 400 && err.status < 500 ? err.status : 400;
+    const isTooLarge = err.type === "entity.too.large" || err.status === 413;
+    const status = isTooLarge
+      ? 413
+      : typeof err.status === "number" && err.status >= 400 && err.status < 500
+        ? err.status
+        : 400;
     return res.status(status).json({
       success: false,
-      error: "Invalid request payload. Please try again."
+      code: isTooLarge ? "PAYLOAD_TOO_LARGE" : "INVALID_PAYLOAD",
+      error: isTooLarge
+        ? "Upload payload exceeds the server request limit. Larger files should upload in chunks."
+        : "Invalid request payload. Please try again."
     });
   }
   return next(err);
@@ -2683,11 +2691,15 @@ async function startServer() {
     });
   } else {
     const distPath = path.join(process.cwd(), 'dist');
-    // Long-term immutable caching for Vite hashed assets
+    // Long-term immutable caching for Vite hashed assets; return real 404 if missing (never HTML!)
     app.use('/assets', express.static(path.join(distPath, 'assets'), {
       maxAge: '1y',
       immutable: true,
     }));
+    app.use('/assets', (_req, res) => {
+      res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+      res.status(404).type('text/plain').send('Asset not found');
+    });
     app.use(express.static(distPath, {
       maxAge: '1h',
       setHeaders: (res, filePath) => {
@@ -2697,6 +2709,9 @@ async function startServer() {
       },
     }));
     app.get('*', (req, res) => {
+      if (req.path.startsWith('/assets/')) {
+        return res.status(404).type('text/plain').send('Asset not found');
+      }
       res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
       res.sendFile(path.join(distPath, 'index.html'));
     });

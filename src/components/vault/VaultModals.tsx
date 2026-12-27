@@ -28,6 +28,7 @@ import {
   DuplicateMode,
   MAX_UPLOAD_BYTES,
   buildFolderTree,
+  createClientRequestId,
   formatBytes,
   formatExactDate,
   getItemTypeLabel,
@@ -39,13 +40,14 @@ import {
 } from './vaultTypes';
 import {
   fetchVaultBlob,
-  uploadVaultFileWithProgress,
+  uploadVaultFileChunked,
   extractVaultErrorMessage
 } from './vaultApi';
 import { getVaultPalette } from './vaultTheme';
 
+// Matches backend BLOCKED_DANGEROUS_EXTENSIONS so technician scripts (.bat, .cmd, .ps1, .sh, .js) upload reliably
 const BLOCKED_EXTENSIONS = new Set([
-  'exe', 'msi', 'bat', 'cmd', 'com', 'scr', 'pif', 'ps1', 'vbs', 'js', 'jse', 'wsf', 'sh', 'dll', 'sys', 'reg', 'hta', 'jar'
+  'exe', 'msi', 'scr', 'pif', 'com', 'vbs', 'hta', 'cpl', 'jar'
 ]);
 
 const FOLDER_SWATCHES = [
@@ -734,6 +736,7 @@ export const DocumentEditorModal: React.FC<DocumentEditorModalProps> = ({
 
 interface UploadQueueItem {
   id: string;
+  clientRequestId: string;
   file: File;
   status: 'queued' | 'uploading' | 'done' | 'skipped' | 'error' | 'cancelled';
   progress: number;
@@ -752,15 +755,6 @@ export interface FileUploadModalProps {
   currentTheme?: string;
   onItemUploaded: (item: VaultItem, revision?: number) => void;
   onClose: () => void;
-}
-
-function readFileAsBase64(file: File): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => resolve(typeof reader.result === 'string' ? reader.result : '');
-    reader.onerror = () => reject(new Error('Could not read file.'));
-    reader.readAsDataURL(file);
-  });
 }
 
 export const FileUploadModal: React.FC<FileUploadModalProps> = ({
@@ -805,6 +799,7 @@ export const FileUploadModal: React.FC<FileUploadModalProps> = ({
         }
         additions.push({
           id: `${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
+          clientRequestId: createClientRequestId('upl'),
           file,
           status: 'queued',
           progress: 0
@@ -823,21 +818,15 @@ export const FileUploadModal: React.FC<FileUploadModalProps> = ({
       prev.map((q) => (q.id === entry.id ? { ...q, status: 'uploading', progress: 2, message: undefined } : q))
     );
     try {
-      const base64Data = await readFileAsBase64(entry.file);
-      if (controller.signal.aborted) {
-        setQueue((prev) => prev.map((q) => (q.id === entry.id ? { ...q, status: 'cancelled', message: 'Cancelled' } : q)));
-        return;
-      }
-      const res = await uploadVaultFileWithProgress(
-        `${apiBase}/upload`,
+      const res = await uploadVaultFileChunked(
+        apiBase,
+        entry.file,
         {
           name: entry.file.name,
-          fileName: entry.file.name,
           description: description.trim(),
           folder,
-          mimeType: entry.file.type || 'application/octet-stream',
-          base64Data,
-          duplicateMode
+          duplicateMode,
+          clientRequestId: entry.clientRequestId
         },
         {
           token: vaultToken,

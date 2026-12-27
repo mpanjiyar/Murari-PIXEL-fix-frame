@@ -296,6 +296,7 @@ function resolveActiveVaultDir(): string {
 }
 
 const VAULT_DIR = resolveActiveVaultDir();
+const STORAGE_IS_FALLBACK = VAULT_DIR === FALLBACK_VAULT_DIR;
 const FILES_DIR = path.resolve(VAULT_DIR, "files");
 const AUTH_FILE = path.resolve(VAULT_DIR, "vault_auth.json");
 const ITEMS_FILE = path.resolve(VAULT_DIR, "vault_items.json");
@@ -304,6 +305,7 @@ const RESTORE_MARKER_FILE = path.resolve(VAULT_DIR, ".vault_kb_restored_v2");
 const AUDIT_LOG_FILE = path.resolve(VAULT_DIR, "vault_audit_log.json");
 const SETTINGS_FILE = path.resolve(VAULT_DIR, "vault_settings.json");
 const PERMISSIONS_FILE = path.resolve(VAULT_DIR, "vault_permissions.json");
+const SYNC_META_FILE = path.resolve(VAULT_DIR, "vault_sync_meta.json");
 
 // Strictly isolated Secret Vault paths (preserves legacy private_folder_* files with zero loss)
 const SECRET_FILES_DIR = path.resolve(VAULT_DIR, "private_files");
@@ -311,6 +313,9 @@ const SECRET_AUTH_FILE = path.resolve(VAULT_DIR, "private_folder_auth.json");
 const SECRET_ITEMS_FILE = path.resolve(VAULT_DIR, "private_folder_items.json");
 const SECRET_FOLDERS_FILE = path.resolve(VAULT_DIR, "private_folder_folders.json");
 
+const UPLOAD_CHUNKS_DIR = path.resolve(VAULT_DIR, ".upload_chunks");
+const UPLOAD_CHUNK_MAX_AGE_MS = 2 * 60 * 60 * 1000;
+const UPLOAD_CHUNK_MAX_BYTES = 4 * 1024 * 1024;
 const BACKUPS_ROOT_DIR = path.resolve(VAULT_DIR, ".backups");
 const BACKUP_SNAPSHOTS_DIR = path.resolve(BACKUPS_ROOT_DIR, "snapshots");
 const MAX_BACKUP_SNAPSHOTS = 20;
@@ -374,22 +379,23 @@ const secretAuthRateLimitMap = new Map<string, RateLimitEntry>();
 const mutationIdempotencyCache = new Map<string, { status: number; body: Record<string, unknown>; expiresAt: number }>();
 
 let cachedVaultItems: VaultItem[] | null = null;
-let cachedVaultItemsMtime = 0;
+let cachedVaultItemsSig = "";
 let cachedVaultFolders: VaultFolder[] | null = null;
-let cachedVaultFoldersMtime = 0;
+let cachedVaultFoldersSig = "";
 let cachedSecretItems: VaultItem[] | null = null;
-let cachedSecretItemsMtime = 0;
+let cachedSecretItemsSig = "";
 let cachedSecretFolders: VaultFolder[] | null = null;
-let cachedSecretFoldersMtime = 0;
+let cachedSecretFoldersSig = "";
 let cachedVaultAuth: VaultAuthData | null = null;
-let cachedVaultAuthMtime = -1;
+let cachedVaultAuthSig = "";
 let cachedSecretAuth: VaultAuthData | null = null;
-let cachedSecretAuthMtime = -1;
+let cachedSecretAuthSig = "";
 let cachedSettings: VaultSettings | null = null;
-let cachedSettingsMtime = -1;
+let cachedSettingsSig = "";
 let cachedPermissions: VaultPermissionsConfig | null = null;
-let cachedPermissionsMtime = -1;
+let cachedPermissionsSig = "";
 let cachedAuditLogs: VaultAuditEvent[] | null = null;
+let cachedAuditLogsSig = "";
 
 // =========================================================================
 // GENERAL UTILITIES & CENTRALIZED ERROR RESPONSE
@@ -414,20 +420,86 @@ function sendVaultError(
   });
 }
 
-function getFileMtimeMs(filePath: string): number {
+function getFileStatSig(filePath: string): string {
   try {
-    return fs.statSync(filePath).mtimeMs;
+    const st = fs.statSync(filePath);
+    return `${st.mtimeMs}:${st.size}`;
   } catch {
-    return 0;
+    return "";
   }
 }
 
 function ensureDirectories(): void {
-  for (const dir of [VAULT_DIR, FILES_DIR, SECRET_FILES_DIR, BACKUPS_ROOT_DIR, BACKUP_SNAPSHOTS_DIR]) {
+  for (const dir of [VAULT_DIR, FILES_DIR, SECRET_FILES_DIR, UPLOAD_CHUNKS_DIR, BACKUPS_ROOT_DIR, BACKUP_SNAPSHOTS_DIR]) {
     if (!fs.existsSync(dir)) {
       fs.mkdirSync(dir, { recursive: true });
     }
   }
+}
+
+function writeFileAtomicFsync(filePath: string, data: Buffer | string): void {
+  const dir = path.dirname(filePath);
+  const tmpPath = path.join(dir, `.${path.basename(filePath)}.${process.pid}.${crypto.randomBytes(5).toString("hex")}.tmp`);
+  const buf = typeof data === "string" ? Buffer.from(data, "utf-8") : data;
+  let fd: number | null = null;
+  try {
+    fd = fs.openSync(tmpPath, "w");
+    let offset = 0;
+    while (offset < buf.length) {
+      offset += fs.writeSync(fd, buf, offset, buf.length - offset);
+    }
+    try {
+      fs.fsyncSync(fd);
+    } catch {
+      // Some virtual filesystems do not support fsync; proceed with rename.
+    }
+    fs.closeSync(fd);
+    fd = null;
+    fs.renameSync(tmpPath, filePath);
+  } catch (err) {
+    if (fd !== null) {
+      try { fs.closeSync(fd); } catch { /* ignore */ }
+    }
+    try { if (fs.existsSync(tmpPath)) fs.unlinkSync(tmpPath); } catch { /* ignore */ }
+    throw err;
+  }
+}
+
+function loadSyncMetaFromDisk(): { mainRevision: number; secretRevision: number } {
+  try {
+    if (fs.existsSync(SYNC_META_FILE)) {
+      const parsed = JSON.parse(fs.readFileSync(SYNC_META_FILE, "utf-8")) as { mainRevision?: number; secretRevision?: number };
+      return {
+        mainRevision: typeof parsed?.mainRevision === "number" && Number.isFinite(parsed.mainRevision) && parsed.mainRevision > 0 ? parsed.mainRevision : 0,
+        secretRevision: typeof parsed?.secretRevision === "number" && Number.isFinite(parsed.secretRevision) && parsed.secretRevision > 0 ? parsed.secretRevision : 0
+      };
+    }
+  } catch {
+    // ignore corrupt meta
+  }
+  return { mainRevision: 0, secretRevision: 0 };
+}
+
+function persistRevision(scope: "main" | "secret"): number {
+  const disk = loadSyncMetaFromDisk();
+  const nextMain = scope === "main"
+    ? Math.max(vaultRevision, disk.mainRevision, INITIAL_REV_SEED) + 1
+    : Math.max(vaultRevision, disk.mainRevision);
+  const nextSecret = scope === "secret"
+    ? Math.max(secretRevision, disk.secretRevision, INITIAL_REV_SEED) + 1
+    : Math.max(secretRevision, disk.secretRevision);
+  vaultRevision = nextMain;
+  secretRevision = nextSecret;
+  try {
+    writeFileAtomicFsync(SYNC_META_FILE, JSON.stringify({
+      mainRevision: nextMain,
+      secretRevision: nextSecret,
+      updatedAt: new Date().toISOString()
+    }));
+  } catch {
+    // Non-fatal: in-memory monotonic counter already incremented
+  }
+  return scope === "main" ? nextMain : nextSecret;
 }
 
 function getBackupPath(filePath: string): string {
@@ -438,18 +510,13 @@ function getBackupPath(filePath: string): string {
 
 function atomicWriteJson(filePath: string, data: unknown, writeBackup = false): void {
   ensureDirectories();
-  const dir = path.dirname(filePath);
-  const tmpPath = path.join(dir, `.${path.basename(filePath)}.${process.pid}.${crypto.randomBytes(5).toString("hex")}.tmp`);
   const payload = JSON.stringify(data, null, 2);
-  fs.writeFileSync(tmpPath, payload, "utf-8");
-  fs.renameSync(tmpPath, filePath);
+  writeFileAtomicFsync(filePath, payload);
 
   if (writeBackup) {
     try {
       const backupPath = getBackupPath(filePath);
-      const backupTmp = path.join(dir, `.${path.basename(backupPath)}.${process.pid}.${crypto.randomBytes(4).toString("hex")}.tmp`);
-      fs.writeFileSync(backupTmp, payload, "utf-8");
-      fs.renameSync(backupTmp, backupPath);
+      writeFileAtomicFsync(backupPath, payload);
     } catch {
       // non-fatal backup write failure
     }
@@ -797,8 +864,8 @@ function parseVaultRequestBody(req: express.Request): Record<string, any> {
 // =========================================================================
 
 function loadSettings(): VaultSettings {
-  const mtime = getFileMtimeMs(SETTINGS_FILE);
-  if (cachedSettings && mtime > 0 && mtime === cachedSettingsMtime) {
+  const sig = getFileStatSig(SETTINGS_FILE);
+  if (cachedSettings && sig && sig === cachedSettingsSig) {
     return { ...cachedSettings };
   }
   const { data } = readJsonWithBackup<Partial<VaultSettings>>(SETTINGS_FILE);
@@ -826,7 +893,7 @@ function loadSettings(): VaultSettings {
     updatedAt: typeof data?.updatedAt === "string" ? data.updatedAt : DEFAULT_SETTINGS.updatedAt
   };
   cachedSettings = merged;
-  cachedSettingsMtime = mtime;
+  cachedSettingsSig = sig;
   return { ...merged };
 }
 
@@ -834,13 +901,13 @@ function saveSettings(next: VaultSettings): VaultSettings {
   const updated: VaultSettings = { ...next, updatedAt: new Date().toISOString() };
   atomicWriteJson(SETTINGS_FILE, updated, true);
   cachedSettings = updated;
-  cachedSettingsMtime = getFileMtimeMs(SETTINGS_FILE);
+  cachedSettingsSig = getFileStatSig(SETTINGS_FILE);
   return { ...updated };
 }
 
 function loadPermissions(): VaultPermissionsConfig {
-  const mtime = getFileMtimeMs(PERMISSIONS_FILE);
-  if (cachedPermissions && mtime > 0 && mtime === cachedPermissionsMtime) {
+  const sig = getFileStatSig(PERMISSIONS_FILE);
+  if (cachedPermissions && sig && sig === cachedPermissionsSig) {
     return { ...cachedPermissions, viewerAuth: cachedPermissions.viewerAuth ? { ...cachedPermissions.viewerAuth } : null };
   }
   const { data } = readJsonWithBackup<Partial<VaultPermissionsConfig>>(PERMISSIONS_FILE);
@@ -859,7 +926,7 @@ function loadPermissions(): VaultPermissionsConfig {
     updatedAt: typeof data?.updatedAt === "string" ? data.updatedAt : new Date().toISOString()
   };
   cachedPermissions = merged;
-  cachedPermissionsMtime = mtime;
+  cachedPermissionsSig = sig;
   return { ...merged, viewerAuth: merged.viewerAuth ? { ...merged.viewerAuth } : null };
 }
 
@@ -872,7 +939,7 @@ function savePermissions(next: VaultPermissionsConfig): VaultPermissionsConfig {
   };
   atomicWriteJson(PERMISSIONS_FILE, updated, true);
   cachedPermissions = updated;
-  cachedPermissionsMtime = getFileMtimeMs(PERMISSIONS_FILE);
+  cachedPermissionsSig = getFileStatSig(PERMISSIONS_FILE);
   return { ...updated, viewerAuth: updated.viewerAuth ? { ...updated.viewerAuth } : null };
 }
 
@@ -913,9 +980,11 @@ function getMaxUploadBytes(): number {
 }
 
 function loadAuditLogs(): VaultAuditEvent[] {
-  if (cachedAuditLogs) return cachedAuditLogs;
+  const sig = getFileStatSig(AUDIT_LOG_FILE);
+  if (cachedAuditLogs && sig && sig === cachedAuditLogsSig) return cachedAuditLogs;
   const { data } = readJsonWithBackup<VaultAuditEvent[]>(AUDIT_LOG_FILE);
   cachedAuditLogs = Array.isArray(data) ? data.slice(0, MAX_AUDIT_LOG_ENTRIES) : [];
+  cachedAuditLogsSig = sig;
   return cachedAuditLogs;
 }
 
@@ -941,6 +1010,7 @@ function appendAuditLog(
     const next = [entry, ...logs].slice(0, MAX_AUDIT_LOG_ENTRIES);
     cachedAuditLogs = next;
     atomicWriteJson(AUDIT_LOG_FILE, next, false);
+    cachedAuditLogsSig = getFileStatSig(AUDIT_LOG_FILE);
   } catch {
     // Audit write must never break primary request flow
   }
@@ -1034,9 +1104,11 @@ function writeEncryptedVaultFile(filePath: string, plaintext: Buffer, scope: "ma
   ensureDirectories();
   const checksum = sha256Hex(plaintext);
   const ciphertext = encryptBufferAtRest(plaintext, VAULT_DIR, scope);
-  const tmpPath = `${filePath}.${process.pid}.${crypto.randomBytes(4).toString("hex")}.tmp`;
-  fs.writeFileSync(tmpPath, ciphertext);
-  fs.renameSync(tmpPath, filePath);
+  writeFileAtomicFsync(filePath, ciphertext);
+  const verified = fs.statSync(filePath);
+  if (verified.size !== ciphertext.length) {
+    throw new Error("Encrypted file write verification failed.");
+  }
   return { checksum, encrypted: true };
 }
 
@@ -1173,13 +1245,13 @@ function getConfiguredAdminKeys(): string[] {
 function saveVaultAuthData(authData: VaultAuthData): void {
   atomicWriteJson(AUTH_FILE, authData, true);
   cachedVaultAuth = authData;
-  cachedVaultAuthMtime = getFileMtimeMs(AUTH_FILE);
+  cachedVaultAuthSig = getFileStatSig(AUTH_FILE);
 }
 
 function saveSecretAuthData(authData: VaultAuthData): void {
   atomicWriteJson(SECRET_AUTH_FILE, authData, true);
   cachedSecretAuth = authData;
-  cachedSecretAuthMtime = getFileMtimeMs(SECRET_AUTH_FILE);
+  cachedSecretAuthSig = getFileStatSig(SECRET_AUTH_FILE);
 }
 
 function collectPreviousHashes(existing: VaultAuthData): StoredPasswordHash[] {
@@ -1201,8 +1273,8 @@ function collectPreviousHashes(existing: VaultAuthData): StoredPasswordHash[] {
 }
 
 function loadStoredVaultAuth(): VaultAuthData | null {
-  const diskMtime = getFileMtimeMs(AUTH_FILE);
-  if (cachedVaultAuth && diskMtime > 0 && diskMtime === cachedVaultAuthMtime) return cachedVaultAuth;
+  const diskSig = getFileStatSig(AUTH_FILE);
+  if (cachedVaultAuth && diskSig && diskSig === cachedVaultAuthSig) return cachedVaultAuth;
   ensureDirectories();
   const { data, recoveredFromBackup } = readJsonWithBackup<VaultAuthData>(AUTH_FILE);
   if (data && typeof data.salt === "string" && typeof data.hash === "string" && data.salt.length >= 16 && data.hash.length >= 64) {
@@ -1210,17 +1282,17 @@ function loadStoredVaultAuth(): VaultAuthData | null {
       try { atomicWriteJson(AUTH_FILE, data, false); } catch { /* ignore */ }
     }
     cachedVaultAuth = data;
-    cachedVaultAuthMtime = getFileMtimeMs(AUTH_FILE);
+    cachedVaultAuthSig = getFileStatSig(AUTH_FILE);
     return data;
   }
   cachedVaultAuth = null;
-  cachedVaultAuthMtime = diskMtime;
+  cachedVaultAuthSig = diskSig;
   return null;
 }
 
 function loadStoredSecretAuth(): VaultAuthData | null {
-  const diskMtime = getFileMtimeMs(SECRET_AUTH_FILE);
-  if (cachedSecretAuth && diskMtime > 0 && diskMtime === cachedSecretAuthMtime) return cachedSecretAuth;
+  const diskSig = getFileStatSig(SECRET_AUTH_FILE);
+  if (cachedSecretAuth && diskSig && diskSig === cachedSecretAuthSig) return cachedSecretAuth;
   ensureDirectories();
   const { data, recoveredFromBackup } = readJsonWithBackup<VaultAuthData>(SECRET_AUTH_FILE);
   if (data && typeof data.salt === "string" && typeof data.hash === "string" && data.salt.length >= 16 && data.hash.length >= 64) {
@@ -1228,11 +1300,11 @@ function loadStoredSecretAuth(): VaultAuthData | null {
       try { atomicWriteJson(SECRET_AUTH_FILE, data, false); } catch { /* ignore */ }
     }
     cachedSecretAuth = data;
-    cachedSecretAuthMtime = getFileMtimeMs(SECRET_AUTH_FILE);
+    cachedSecretAuthSig = getFileStatSig(SECRET_AUTH_FILE);
     return data;
   }
   cachedSecretAuth = null;
-  cachedSecretAuthMtime = diskMtime;
+  cachedSecretAuthSig = diskSig;
   return null;
 }
 
@@ -1874,8 +1946,8 @@ function normalizeSecretSubFolder(folder?: string): string {
 }
 
 function loadVaultItems(): VaultItem[] {
-  const diskMtime = getFileMtimeMs(ITEMS_FILE);
-  if (cachedVaultItems && diskMtime === cachedVaultItemsMtime) {
+  const diskSig = getFileStatSig(ITEMS_FILE);
+  if (cachedVaultItems && diskSig && diskSig === cachedVaultItemsSig) {
     return cachedVaultItems.map((it) => ({ ...it }));
   }
   ensureDirectories();
@@ -1917,18 +1989,18 @@ function loadVaultItems(): VaultItem[] {
   if (changed || !existed) {
     atomicWriteJson(ITEMS_FILE, items, true);
   }
-  const nextMtime = getFileMtimeMs(ITEMS_FILE);
-  if (cachedVaultItems && nextMtime !== cachedVaultItemsMtime) {
-    vaultRevision += 1;
+  const nextSig = getFileStatSig(ITEMS_FILE);
+  if (cachedVaultItems && nextSig !== cachedVaultItemsSig) {
+    persistRevision("main");
   }
   cachedVaultItems = items.map((it) => ({ ...it }));
-  cachedVaultItemsMtime = nextMtime;
+  cachedVaultItemsSig = nextSig;
   return cachedVaultItems.map((it) => ({ ...it }));
 }
 
 function loadVaultFolders(existingItems?: VaultItem[]): VaultFolder[] {
-  const diskMtime = getFileMtimeMs(FOLDERS_FILE);
-  if (cachedVaultFolders && !existingItems && diskMtime === cachedVaultFoldersMtime) {
+  const diskSig = getFileStatSig(FOLDERS_FILE);
+  if (cachedVaultFolders && !existingItems && diskSig && diskSig === cachedVaultFoldersSig) {
     return cachedVaultFolders.map((f) => ({ ...f }));
   }
   ensureDirectories();
@@ -1975,18 +2047,18 @@ function loadVaultFolders(existingItems?: VaultItem[]): VaultFolder[] {
 
   if (changed) atomicWriteJson(FOLDERS_FILE, folders, true);
   cachedVaultFolders = folders.map((f) => ({ ...f }));
-  cachedVaultFoldersMtime = getFileMtimeMs(FOLDERS_FILE);
+  cachedVaultFoldersSig = getFileStatSig(FOLDERS_FILE);
   return cachedVaultFolders.map((f) => ({ ...f }));
 }
 
 function saveVaultFolders(folders: VaultFolder[]): number {
   atomicWriteJson(FOLDERS_FILE, folders, true);
   cachedVaultFolders = folders.map((f) => ({ ...f }));
-  cachedVaultFoldersMtime = getFileMtimeMs(FOLDERS_FILE);
-  vaultRevision += 1;
+  cachedVaultFoldersSig = getFileStatSig(FOLDERS_FILE);
+  const rev = persistRevision("main");
   const timestamp = Date.now();
-  broadcastVaultEvent("vault:folders_sync", { revision: vaultRevision, folders, timestamp });
-  return vaultRevision;
+  broadcastVaultEvent("vault:folders_sync", { revision: rev, folders, timestamp });
+  return rev;
 }
 
 function saveVaultItems(
@@ -1995,22 +2067,22 @@ function saveVaultItems(
 ): number {
   atomicWriteJson(ITEMS_FILE, items, true);
   cachedVaultItems = items.map((it) => ({ ...it }));
-  cachedVaultItemsMtime = getFileMtimeMs(ITEMS_FILE);
-  vaultRevision += 1;
+  cachedVaultItemsSig = getFileStatSig(ITEMS_FILE);
+  const rev = persistRevision("main");
   const timestamp = Date.now();
   if (delta?.type === "upsert") {
-    broadcastVaultEvent("vault:item_upsert", { revision: vaultRevision, item: delta.item, timestamp });
+    broadcastVaultEvent("vault:item_upsert", { revision: rev, item: delta.item, timestamp });
   } else if (delta?.type === "delete") {
-    broadcastVaultEvent("vault:item_delete", { revision: vaultRevision, id: delta.id, timestamp });
+    broadcastVaultEvent("vault:item_delete", { revision: rev, id: delta.id, timestamp });
   } else {
-    broadcastVaultEvent("vault:items_sync", { revision: vaultRevision, items, timestamp });
+    broadcastVaultEvent("vault:items_sync", { revision: rev, items, timestamp });
   }
-  return vaultRevision;
+  return rev;
 }
 
 function loadSecretItems(): VaultItem[] {
-  const diskMtime = getFileMtimeMs(SECRET_ITEMS_FILE);
-  if (cachedSecretItems && diskMtime === cachedSecretItemsMtime) {
+  const diskSig = getFileStatSig(SECRET_ITEMS_FILE);
+  if (cachedSecretItems && diskSig && diskSig === cachedSecretItemsSig) {
     return cachedSecretItems.map((it) => ({ ...it }));
   }
   ensureDirectories();
@@ -2021,22 +2093,22 @@ function loadSecretItems(): VaultItem[] {
       return { ...next, folder: normalizeSecretSubFolder(next.folder) };
     });
     if (recoveredFromBackup) atomicWriteJson(SECRET_ITEMS_FILE, hydrated, true);
-    const nextMtime = getFileMtimeMs(SECRET_ITEMS_FILE);
-    if (cachedSecretItems && nextMtime !== cachedSecretItemsMtime) {
-      secretRevision += 1;
+    const nextSig = getFileStatSig(SECRET_ITEMS_FILE);
+    if (cachedSecretItems && nextSig !== cachedSecretItemsSig) {
+      persistRevision("secret");
     }
     cachedSecretItems = hydrated;
-    cachedSecretItemsMtime = nextMtime;
+    cachedSecretItemsSig = nextSig;
     return hydrated.map((it) => ({ ...it }));
   }
   cachedSecretItems = [];
-  cachedSecretItemsMtime = diskMtime;
+  cachedSecretItemsSig = diskSig;
   return [];
 }
 
 function loadSecretFolders(existingItems?: VaultItem[]): VaultFolder[] {
-  const diskMtime = getFileMtimeMs(SECRET_FOLDERS_FILE);
-  if (cachedSecretFolders && !existingItems && diskMtime === cachedSecretFoldersMtime) {
+  const diskSig = getFileStatSig(SECRET_FOLDERS_FILE);
+  if (cachedSecretFolders && !existingItems && diskSig && diskSig === cachedSecretFoldersSig) {
     return cachedSecretFolders.map((f) => ({ ...f }));
   }
   ensureDirectories();
@@ -2082,17 +2154,17 @@ function loadSecretFolders(existingItems?: VaultItem[]): VaultFolder[] {
 
   if (changed) atomicWriteJson(SECRET_FOLDERS_FILE, folders, true);
   cachedSecretFolders = folders.map((f) => ({ ...f }));
-  cachedSecretFoldersMtime = getFileMtimeMs(SECRET_FOLDERS_FILE);
+  cachedSecretFoldersSig = getFileStatSig(SECRET_FOLDERS_FILE);
   return cachedSecretFolders.map((f) => ({ ...f }));
 }
 
 function saveSecretFolders(folders: VaultFolder[]): number {
   atomicWriteJson(SECRET_FOLDERS_FILE, folders, true);
   cachedSecretFolders = folders.map((f) => ({ ...f }));
-  cachedSecretFoldersMtime = getFileMtimeMs(SECRET_FOLDERS_FILE);
-  secretRevision += 1;
-  broadcastSecretEvent("private:folders_sync", { revision: secretRevision, folders, timestamp: Date.now() });
-  return secretRevision;
+  cachedSecretFoldersSig = getFileStatSig(SECRET_FOLDERS_FILE);
+  const rev = persistRevision("secret");
+  broadcastSecretEvent("private:folders_sync", { revision: rev, folders, timestamp: Date.now() });
+  return rev;
 }
 
 function saveSecretItems(
@@ -2101,17 +2173,17 @@ function saveSecretItems(
 ): number {
   atomicWriteJson(SECRET_ITEMS_FILE, items, true);
   cachedSecretItems = items.map((it) => ({ ...it }));
-  cachedSecretItemsMtime = getFileMtimeMs(SECRET_ITEMS_FILE);
-  secretRevision += 1;
+  cachedSecretItemsSig = getFileStatSig(SECRET_ITEMS_FILE);
+  const rev = persistRevision("secret");
   const timestamp = Date.now();
   if (delta?.type === "upsert") {
-    broadcastSecretEvent("private:item_upsert", { revision: secretRevision, item: delta.item, timestamp });
+    broadcastSecretEvent("private:item_upsert", { revision: rev, item: delta.item, timestamp });
   } else if (delta?.type === "delete") {
-    broadcastSecretEvent("private:item_delete", { revision: secretRevision, id: delta.id, timestamp });
+    broadcastSecretEvent("private:item_delete", { revision: rev, id: delta.id, timestamp });
   } else {
-    broadcastSecretEvent("private:items_sync", { revision: secretRevision, items, timestamp });
+    broadcastSecretEvent("private:items_sync", { revision: rev, items, timestamp });
   }
-  return secretRevision;
+  return rev;
 }
 
 function wouldCreateFolderCycle(folders: VaultFolder[], folderId: string, newParentId: string | null): boolean {
@@ -2223,12 +2295,213 @@ function computePhysicalStorageBytes(dir: string): number {
   return total;
 }
 
+function probeVaultWritable(): boolean {
+  try {
+    ensureDirectories();
+    const probe = path.join(VAULT_DIR, `.health_probe_${process.pid}_${crypto.randomBytes(3).toString("hex")}`);
+    fs.writeFileSync(probe, "1", "utf-8");
+    fs.unlinkSync(probe);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function getSafeChunkUploadDir(uploadId: string): string | null {
+  if (!uploadId || typeof uploadId !== "string" || !/^[a-zA-Z0-9_-]{8,80}$/.test(uploadId)) {
+    return null;
+  }
+  const resolved = path.resolve(UPLOAD_CHUNKS_DIR, uploadId);
+  if (!resolved.startsWith(UPLOAD_CHUNKS_DIR + path.sep)) return null;
+  return resolved;
+}
+
+function cleanupChunkUploadDir(uploadId: string): void {
+  const dir = getSafeChunkUploadDir(uploadId);
+  if (!dir || !fs.existsSync(dir)) return;
+  try {
+    fs.rmSync(dir, { recursive: true, force: true });
+  } catch {
+    // non-fatal cleanup error
+  }
+}
+
+function sweepStaleUploadChunks(): void {
+  try {
+    if (!fs.existsSync(UPLOAD_CHUNKS_DIR)) return;
+    const now = Date.now();
+    for (const entry of fs.readdirSync(UPLOAD_CHUNKS_DIR, { withFileTypes: true })) {
+      if (!entry.isDirectory()) continue;
+      const full = path.join(UPLOAD_CHUNKS_DIR, entry.name);
+      try {
+        const st = fs.statSync(full);
+        if (now - st.mtimeMs > UPLOAD_CHUNK_MAX_AGE_MS) {
+          fs.rmSync(full, { recursive: true, force: true });
+        }
+      } catch {
+        // ignore individual entry
+      }
+    }
+  } catch {
+    // ignore
+  }
+}
+
+interface StorageHealthReport {
+  storageMode: "persistent_local" | "ephemeral_tmp";
+  writable: boolean;
+  status: "healthy" | "warning" | "degraded";
+  diskTotalBytes: number | null;
+  diskUsedBytes: number | null;
+  diskAvailableBytes: number | null;
+  missingFilesCount: number;
+  missingMainItems: Array<{ id: string; name: string; folder: string; storedFileName: string }>;
+  missingSecretCount: number;
+  orphanedFilesCount: number;
+  orphanedBytes: number;
+  uploadFailuresCount: number;
+  checkedAt: string;
+  warningMessage: string | null;
+}
+
+function computeStorageHealthReport(
+  preloadedMainItems?: VaultItem[],
+  preloadedSecretItems?: VaultItem[],
+  preloadedLogs?: VaultAuditEvent[]
+): StorageHealthReport {
+  const writable = probeVaultWritable();
+  const storageMode: "persistent_local" | "ephemeral_tmp" = STORAGE_IS_FALLBACK ? "ephemeral_tmp" : "persistent_local";
+
+  let diskTotalBytes: number | null = null;
+  let diskUsedBytes: number | null = null;
+  let diskAvailableBytes: number | null = null;
+  try {
+    const statfsFn = (fs as unknown as { statfsSync?: (p: string) => { bsize: number; blocks: number; bavail: number } }).statfsSync;
+    if (typeof statfsFn === "function") {
+      const s = statfsFn(VAULT_DIR);
+      if (s && s.bsize > 0 && s.blocks > 0) {
+        diskTotalBytes = s.bsize * s.blocks;
+        diskAvailableBytes = s.bsize * s.bavail;
+        diskUsedBytes = Math.max(0, diskTotalBytes - diskAvailableBytes);
+      }
+    }
+  } catch {
+    diskTotalBytes = null;
+    diskUsedBytes = null;
+    diskAvailableBytes = null;
+  }
+
+  const mainItems = preloadedMainItems ?? loadVaultItems();
+  const secretItems = preloadedSecretItems ?? loadSecretItems();
+
+  const missingMainItems: Array<{ id: string; name: string; folder: string; storedFileName: string }> = [];
+  const referencedMainFiles = new Set<string>();
+  for (const it of mainItems) {
+    if (!it.storedFileName) continue;
+    referencedMainFiles.add(it.storedFileName);
+    const resolved = resolveSafeMainFilePath(it.storedFileName);
+    if (!resolved || !fs.existsSync(resolved)) {
+      // Text items that carry inline content remain readable even without a backing blob
+      if (!(it.fileType === "text" && typeof it.content === "string")) {
+        missingMainItems.push({
+          id: it.id,
+          name: it.name,
+          folder: it.folder || DEFAULT_MAIN_FOLDER,
+          storedFileName: it.storedFileName
+        });
+      }
+    }
+  }
+
+  let missingSecretCount = 0;
+  const referencedSecretFiles = new Set<string>();
+  for (const it of secretItems) {
+    if (!it.storedFileName) continue;
+    referencedSecretFiles.add(it.storedFileName);
+    const resolved = resolveSafeSecretFilePath(it.storedFileName);
+    if (!resolved || !fs.existsSync(resolved)) {
+      if (!(it.fileType === "text" && typeof it.content === "string")) {
+        missingSecretCount += 1;
+      }
+    }
+  }
+
+  let orphanedFilesCount = 0;
+  let orphanedBytes = 0;
+  const scanOrphans = (dir: string, referenced: Set<string>) => {
+    try {
+      if (!fs.existsSync(dir)) return;
+      for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+        if (!entry.isFile() || entry.name.endsWith(".tmp")) continue;
+        if (!referenced.has(entry.name)) {
+          orphanedFilesCount += 1;
+          try {
+            orphanedBytes += fs.statSync(path.join(dir, entry.name)).size;
+          } catch { /* ignore */ }
+        }
+      }
+    } catch {
+      // ignore
+    }
+  };
+  scanOrphans(FILES_DIR, referencedMainFiles);
+  scanOrphans(SECRET_FILES_DIR, referencedSecretFiles);
+
+  const logs = preloadedLogs ?? loadAuditLogs();
+  const uploadFailuresCount = logs.filter(
+    (e) =>
+      e.status === "failure" &&
+      (e.event.includes("upload") || e.event.includes("doc_save") || e.event.includes("doc_create") || e.event.includes("doc_update"))
+  ).length;
+
+  const missingFilesCount = missingMainItems.length + missingSecretCount;
+  const warnings: string[] = [];
+  if (!writable) {
+    warnings.push("Vault storage directory is not writable.");
+  }
+  if (storageMode === "ephemeral_tmp") {
+    warnings.push("Running on temporary (/tmp) storage. Files may be cleared on container restart or redeploy.");
+  }
+  if (missingFilesCount > 0) {
+    warnings.push(`${missingFilesCount} item(s) reference missing physical files.`);
+  }
+  if (diskTotalBytes && diskAvailableBytes !== null && diskAvailableBytes / diskTotalBytes < 0.1) {
+    warnings.push("Available server disk space is below 10%.");
+  }
+
+  const status: "healthy" | "warning" | "degraded" = !writable
+    ? "degraded"
+    : missingFilesCount > 0 || storageMode === "ephemeral_tmp" || (diskTotalBytes !== null && diskAvailableBytes !== null && diskAvailableBytes / diskTotalBytes < 0.1)
+      ? "warning"
+      : "healthy";
+
+  return {
+    storageMode,
+    writable,
+    status,
+    diskTotalBytes,
+    diskUsedBytes,
+    diskAvailableBytes,
+    missingFilesCount,
+    missingMainItems: missingMainItems.slice(0, 50),
+    missingSecretCount,
+    orphanedFilesCount,
+    orphanedBytes,
+    uploadFailuresCount,
+    checkedAt: new Date().toISOString(),
+    warningMessage: warnings.length > 0 ? warnings.join(" ") : null
+  };
+}
+
 // =========================================================================
 // REGISTER ALL VAULT ROUTES
 // =========================================================================
 
 export function registerVaultRoutes(app: express.Application) {
   ensureDirectories();
+  const persistedMeta = loadSyncMetaFromDisk();
+  vaultRevision = Math.max(vaultRevision, persistedMeta.mainRevision);
+  secretRevision = Math.max(secretRevision, persistedMeta.secretRevision);
   loadOrCreateMasterKey(VAULT_DIR);
   syncConfiguredEnvAuthHashes();
   const bootItems = loadVaultItems();
@@ -2271,6 +2544,7 @@ export function registerVaultRoutes(app: express.Application) {
     for (const [key, entry] of mutationIdempotencyCache.entries()) {
       if (now >= entry.expiresAt) mutationIdempotencyCache.delete(key);
     }
+    sweepStaleUploadChunks();
   }, 15000);
   if (typeof expirySweep.unref === "function") expirySweep.unref();
 
@@ -2280,11 +2554,22 @@ export function registerVaultRoutes(app: express.Application) {
 
   app.get("/api/vault/health", (_req, res) => {
     res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate, private");
+    const writable = probeVaultWritable();
+    const storageMode: "persistent_local" | "ephemeral_tmp" = STORAGE_IS_FALLBACK ? "ephemeral_tmp" : "persistent_local";
+    const storageHealth: "healthy" | "warning" | "degraded" = !writable
+      ? "degraded"
+      : storageMode === "ephemeral_tmp"
+        ? "warning"
+        : "healthy";
     return res.json({
       success: true,
       status: "ok",
       serverTime: Date.now(),
-      revision: vaultRevision
+      revision: vaultRevision,
+      secretRevision,
+      storageMode,
+      writable,
+      storageHealth
     });
   });
 
@@ -2292,6 +2577,13 @@ export function registerVaultRoutes(app: express.Application) {
     res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate, private");
     const settings = loadSettings();
     const perms = loadPermissions();
+    const writable = probeVaultWritable();
+    const storageMode: "persistent_local" | "ephemeral_tmp" = STORAGE_IS_FALLBACK ? "ephemeral_tmp" : "persistent_local";
+    const storageHealth: "healthy" | "warning" | "degraded" = !writable
+      ? "degraded"
+      : storageMode === "ephemeral_tmp"
+        ? "warning"
+        : "healthy";
     return res.json({
       success: true,
       passwordRequired: true,
@@ -2306,7 +2598,10 @@ export function registerVaultRoutes(app: express.Application) {
       mainTimeoutMinutes: settings.mainTimeoutMinutes,
       secretTimeoutMinutes: settings.secretTimeoutMinutes,
       maxUploadMb: settings.maxUploadMb,
-      defaultDuplicateMode: settings.defaultDuplicateMode
+      defaultDuplicateMode: settings.defaultDuplicateMode,
+      storageMode,
+      writable,
+      storageHealth
     });
   });
 
@@ -2993,10 +3288,22 @@ export function registerVaultRoutes(app: express.Application) {
     const auditName = (itemName: string) => (scope === "secret" ? "a Secret Vault item" : `"${itemName}"`);
     const auditFolderName = (folderName: string) => (scope === "secret" ? "a Secret Vault folder" : `"${folderName}"`);
 
-    // GET Items + Folders (supports ?since=<rev> delta check)
+    // GET Items + Folders (supports ?since=<rev> delta check using persisted monotonic revision)
     app.get(`${prefix}/items`, ...middlewares, (req, res) => {
       try {
         const sinceParam = typeof req.query.since === "string" ? Number(req.query.since) : NaN;
+        const diskMeta = loadSyncMetaFromDisk();
+        if (scope === "main" && diskMeta.mainRevision > vaultRevision) {
+          vaultRevision = diskMeta.mainRevision;
+        } else if (scope === "secret" && diskMeta.secretRevision > secretRevision) {
+          secretRevision = diskMeta.secretRevision;
+        }
+        const itemsFileSig = getFileStatSig(scope === "secret" ? SECRET_ITEMS_FILE : ITEMS_FILE);
+        const foldersFileSig = getFileStatSig(scope === "secret" ? SECRET_FOLDERS_FILE : FOLDERS_FILE);
+        const cacheUnchanged = scope === "secret"
+          ? Boolean(cachedSecretItems && itemsFileSig === cachedSecretItemsSig && cachedSecretFolders && foldersFileSig === cachedSecretFoldersSig)
+          : Boolean(cachedVaultItems && itemsFileSig === cachedVaultItemsSig && cachedVaultFolders && foldersFileSig === cachedVaultFoldersSig);
+
         const rev = getRevision();
         const now = Date.now();
         const expiresAt = scope === "secret"
@@ -3005,12 +3312,13 @@ export function registerVaultRoutes(app: express.Application) {
         const expiryMeta = typeof expiresAt === "number"
           ? { serverTime: now, expiresAt, expiresIn: Math.max(0, Math.round((expiresAt - now) / 1000)) }
           : { serverTime: now };
-        if (Number.isFinite(sinceParam) && sinceParam === rev) {
+        if (Number.isFinite(sinceParam) && sinceParam === rev && cacheUnchanged) {
           return res.json({ success: true, unchanged: true, revision: rev, ...expiryMeta });
         }
         const items = loadItems();
         const folders = loadFolders(items);
-        return res.json({ success: true, unchanged: false, items, folders, revision: rev, ...expiryMeta });
+        const updatedRev = getRevision();
+        return res.json({ success: true, unchanged: false, items, folders, revision: updatedRev, ...expiryMeta });
       } catch {
         return sendVaultError(res, 500, "LOAD_ERROR", `Could not load ${label} items.`);
       }
@@ -3065,6 +3373,7 @@ export function registerVaultRoutes(app: express.Application) {
         storeIdempotentResponse(`${scope}:folder`, req, 200, body);
         return res.json(body);
       } catch {
+        appendAuditLog(req, "folder_create_failed", scope, "failure", `Failed to create folder in ${label}.`);
         return sendVaultError(res, 500, "FOLDER_CREATE_ERROR", "Could not create folder.");
       }
     });
@@ -3139,6 +3448,7 @@ export function registerVaultRoutes(app: express.Application) {
         appendAuditLog(req, "folder_updated", scope, "success", `Updated ${auditFolderName(nextName)}.`);
         return res.json({ success: true, folder: updatedFolder, folders, items, revision });
       } catch {
+        appendAuditLog(req, "folder_update_failed", scope, "failure", `Failed to update folder in ${label}.`);
         return sendVaultError(res, 500, "FOLDER_UPDATE_ERROR", "Could not update folder.");
       }
     });
@@ -3580,6 +3890,7 @@ export function registerVaultRoutes(app: express.Application) {
         storeIdempotentResponse(`${scope}:doc`, req, 200, body);
         return res.json(body);
       } catch {
+        appendAuditLog(req, "doc_save_failed", scope, "failure", `Failed to save document in ${label}.`);
         return sendVaultError(res, 500, "DOC_SAVE_ERROR", "Could not save document. Your draft is safe — please retry.");
       }
     });
@@ -3613,88 +3924,139 @@ export function registerVaultRoutes(app: express.Application) {
         appendAuditLog(req, "item_updated", scope, "success", `Updated metadata for ${auditName(updated.name)}.`);
         return res.json({ success: true, item: updated, revision, message: "Item updated." });
       } catch {
+        appendAuditLog(req, "item_update_failed", scope, "failure", `Failed to update item metadata in ${label}.`);
         return sendVaultError(res, 500, "ITEM_UPDATE_ERROR", "Could not update item.");
       }
     });
 
-    // POST Upload File (AES-256-GCM encrypted at rest, SHA-256 checksum, validation, duplicate handling)
-    app.post(`${prefix}/upload`, ...writeMiddlewares, async (req, res) => {
-      try {
-        const cached = getIdempotentResponse(`${scope}:upload`, req);
-        if (cached) return res.status(cached.status).json(cached.body);
+    // Shared commit helper for direct and chunked uploads (atomic, replace-safe, verified)
+    const commitUploadedBuffer = (params: {
+      req: express.Request;
+      fileBuffer: Buffer;
+      fileName: string;
+      name?: unknown;
+      description?: unknown;
+      category?: unknown;
+      folder?: unknown;
+      isProtected?: unknown;
+      mimeType?: unknown;
+      duplicateMode?: unknown;
+      expectedChecksum?: unknown;
+    }): { status: number; body: Record<string, unknown>; isError?: boolean } => {
+      const {
+        req,
+        fileBuffer,
+        fileName,
+        name,
+        description,
+        category,
+        folder,
+        isProtected,
+        mimeType,
+        duplicateMode,
+        expectedChecksum
+      } = params;
 
-        const body = parseVaultRequestBody(req);
-        const { name, fileName, description, category, folder, isProtected, mimeType, base64Data, duplicateMode } = body;
+      const safeOriginalRaw = path.basename(fileName.trim()).replace(/[\x00-\x1f]/g, "");
+      if (!safeOriginalRaw) {
+        return {
+          status: 400,
+          isError: true,
+          body: { success: false, ok: false, code: "INVALID_FILENAME", error: "Invalid file name.", message: "Invalid file name.", retryable: false }
+        };
+      }
 
-        if (!fileName || typeof fileName !== "string" || !base64Data || typeof base64Data !== "string") {
-          return sendVaultError(res, 400, "INVALID_UPLOAD", "File name and content are required.");
-        }
+      const rawExt = path.extname(safeOriginalRaw).toLowerCase().replace(".", "");
+      if (BLOCKED_DANGEROUS_EXTENSIONS.has(rawExt)) {
+        const msg = `Files with .${rawExt} extension are blocked for security. Compress inside a .zip archive instead.`;
+        return {
+          status: 400,
+          isError: true,
+          body: { success: false, ok: false, code: "FILE_TYPE_BLOCKED", error: msg, message: msg, retryable: false }
+        };
+      }
+      const ext = /^[a-z0-9]{1,10}$/.test(rawExt) ? rawExt : "bin";
 
-        const safeOriginalRaw = path.basename(fileName.trim()).replace(/[\x00-\x1f]/g, "");
-        if (!safeOriginalRaw) return sendVaultError(res, 400, "INVALID_FILENAME", "Invalid file name.");
+      const maxBytes = getMaxUploadBytes();
+      if (fileBuffer.length > maxBytes) {
+        const msg = `File exceeds the ${loadSettings().maxUploadMb} MB upload limit.`;
+        return {
+          status: 413,
+          isError: true,
+          body: { success: false, ok: false, code: "FILE_TOO_LARGE", error: msg, message: msg, retryable: false }
+        };
+      }
 
-        const rawExt = path.extname(safeOriginalRaw).toLowerCase().replace(".", "");
-        if (BLOCKED_DANGEROUS_EXTENSIONS.has(rawExt)) {
-          return sendVaultError(res, 400, "FILE_TYPE_BLOCKED", `Files with .${rawExt} extension are blocked for security. Compress inside a .zip archive instead.`);
-        }
-        const ext = /^[a-z0-9]{1,10}$/.test(rawExt) ? rawExt : "bin";
+      const actualChecksum = sha256Hex(fileBuffer);
+      if (typeof expectedChecksum === "string" && expectedChecksum.trim() && expectedChecksum.trim().toLowerCase() !== actualChecksum.toLowerCase()) {
+        const msg = "Upload integrity check failed (checksum mismatch). Please retry the upload.";
+        appendAuditLog(req, "upload_failed", scope, "failure", `Checksum mismatch for ${auditName(safeOriginalRaw)}.`);
+        return {
+          status: 400,
+          isError: true,
+          body: { success: false, ok: false, code: "CHECKSUM_MISMATCH", error: msg, message: msg, retryable: true }
+        };
+      }
 
-        const maxBytes = getMaxUploadBytes();
-        const cleanBase64 = base64Data.includes(",") ? base64Data.split(",")[1] : base64Data;
-        const fileBuffer = Buffer.from(cleanBase64, "base64");
-        if (fileBuffer.length > maxBytes) {
-          return sendVaultError(res, 413, "FILE_TOO_LARGE", `File exceeds the ${loadSettings().maxUploadMb} MB upload limit.`);
-        }
+      const targetFolder =
+        scope === "secret"
+          ? normalizeSecretSubFolder(typeof folder === "string" ? folder : undefined)
+          : typeof folder === "string" && folder.trim() ? folder.trim() : defaultFolder;
 
-        const targetFolder =
-          scope === "secret"
-            ? normalizeSecretSubFolder(typeof folder === "string" ? folder : undefined)
-            : typeof folder === "string" && folder.trim() ? folder.trim() : defaultFolder;
+      const items = loadItems();
+      const resolvedDupMode: "rename" | "replace" | "skip" =
+        duplicateMode === "replace" || duplicateMode === "skip" || duplicateMode === "rename"
+          ? duplicateMode
+          : loadSettings().defaultDuplicateMode;
 
-        const items = loadItems();
-        const resolvedDupMode: "rename" | "replace" | "skip" =
-          duplicateMode === "replace" || duplicateMode === "skip" || duplicateMode === "rename"
-            ? duplicateMode
-            : loadSettings().defaultDuplicateMode;
+      const existingMatchIdx = items.findIndex(
+        (it) =>
+          !it.deletedAt &&
+          (it.folder || "") === targetFolder &&
+          (it.originalFileName || it.name).toLowerCase() === safeOriginalRaw.toLowerCase()
+      );
 
-        const existingMatchIdx = items.findIndex(
-          (it) =>
-            !it.deletedAt &&
-            (it.folder || "") === targetFolder &&
-            (it.originalFileName || it.name).toLowerCase() === safeOriginalRaw.toLowerCase()
-        );
-
-        if (existingMatchIdx !== -1 && resolvedDupMode === "skip") {
-          const existing = items[existingMatchIdx];
-          return res.json({
+      if (existingMatchIdx !== -1 && resolvedDupMode === "skip") {
+        const existing = items[existingMatchIdx];
+        return {
+          status: 200,
+          body: {
             success: true,
             skipped: true,
             item: existing,
             revision: getRevision(),
             message: `Skipped duplicate file "${safeOriginalRaw}".`
-          });
-        }
+          }
+        };
+      }
 
-        let finalOriginalName = safeOriginalRaw;
-        if (existingMatchIdx !== -1 && resolvedDupMode === "rename") {
-          finalOriginalName = resolveDuplicateFileName(safeOriginalRaw, targetFolder, items);
-        }
+      let finalOriginalName = safeOriginalRaw;
+      if (existingMatchIdx !== -1 && resolvedDupMode === "rename") {
+        finalOriginalName = resolveDuplicateFileName(safeOriginalRaw, targetFolder, items);
+      }
 
-        const storedFileName = `${scope === "secret" ? "private" : "vault"}_${Date.now()}_${crypto.randomBytes(6).toString("hex")}.${ext}`;
-        const filePath = resolvePath(storedFileName);
-        if (!filePath) return sendVaultError(res, 400, "INVALID_PATH", "Invalid storage path.");
+      const storedFileName = `${scope === "secret" ? "private" : "vault"}_${Date.now()}_${crypto.randomBytes(6).toString("hex")}.${ext}`;
+      const filePath = resolvePath(storedFileName);
+      if (!filePath) {
+        return {
+          status: 400,
+          isError: true,
+          body: { success: false, ok: false, code: "INVALID_PATH", error: "Invalid storage path.", message: "Invalid storage path.", retryable: false }
+        };
+      }
 
-        const { checksum } = writeEncryptedVaultFile(filePath, fileBuffer, scope);
-        const detectedType = detectFileType(ext, mimeType);
-        const inlineTextContent =
-          detectedType === "text" && fileBuffer.length <= MAX_INLINE_TEXT_BYTES
-            ? fileBuffer.toString("utf-8")
-            : undefined;
-        const now = new Date().toISOString();
+      const { checksum } = writeEncryptedVaultFile(filePath, fileBuffer, scope);
+      const detectedType = detectFileType(ext, typeof mimeType === "string" ? mimeType : undefined);
+      const inlineTextContent =
+        detectedType === "text" && fileBuffer.length <= MAX_INLINE_TEXT_BYTES
+          ? fileBuffer.toString("utf-8")
+          : undefined;
+      const now = new Date().toISOString();
 
+      try {
         if (existingMatchIdx !== -1 && resolvedDupMode === "replace") {
           const prev = items[existingMatchIdx];
-          removePhysicalFileSafe(scope, prev.storedFileName);
+          const oldStoredFileName = prev.storedFileName;
           const replaced: VaultItem = {
             ...prev,
             name: typeof name === "string" && name.trim() ? name.trim() : finalOriginalName,
@@ -3712,10 +4074,14 @@ export function registerVaultRoutes(app: express.Application) {
           };
           items[existingMatchIdx] = replaced;
           const revision = saveItems(items, { type: "upsert", item: replaced });
+          // Only remove old blob AFTER metadata save succeeds so replacement can never lose data
+          if (oldStoredFileName && oldStoredFileName !== storedFileName) {
+            removePhysicalFileSafe(scope, oldStoredFileName);
+          }
           appendAuditLog(req, "file_replaced", scope, "success", `Replaced ${auditName(replaced.name)} (AES-256 encrypted).`);
           const respBody = { success: true, replaced: true, item: replaced, revision, message: "File replaced and encrypted." };
           storeIdempotentResponse(`${scope}:upload`, req, 200, respBody);
-          return res.json(respBody);
+          return { status: 200, body: respBody };
         }
 
         const newItem: VaultItem = {
@@ -3749,10 +4115,229 @@ export function registerVaultRoutes(app: express.Application) {
         appendAuditLog(req, "file_uploaded", scope, "success", `Uploaded ${auditName(newItem.name)} (encrypted at rest).`);
         const respBody = { success: true, item: newItem, revision, message: "File encrypted and uploaded." };
         storeIdempotentResponse(`${scope}:upload`, req, 200, respBody);
-        return res.json(respBody);
+        return { status: 200, body: respBody };
+      } catch (saveErr) {
+        // Roll back newly written blob if metadata save failed so no orphaned file is left behind
+        removePhysicalFileSafe(scope, storedFileName);
+        throw saveErr;
+      }
+    };
+
+    // POST Upload File (AES-256-GCM encrypted at rest, SHA-256 checksum, validation, duplicate handling)
+    app.post(`${prefix}/upload`, ...writeMiddlewares, async (req, res) => {
+      try {
+        const cached = getIdempotentResponse(`${scope}:upload`, req);
+        if (cached) return res.status(cached.status).json(cached.body);
+
+        const body = parseVaultRequestBody(req);
+        const { name, fileName, description, category, folder, isProtected, mimeType, base64Data, duplicateMode, expectedChecksum } = body;
+
+        if (!fileName || typeof fileName !== "string" || !base64Data || typeof base64Data !== "string") {
+          return sendVaultError(res, 400, "INVALID_UPLOAD", "File name and content are required.");
+        }
+
+        const cleanBase64 = base64Data.includes(",") ? base64Data.split(",")[1] : base64Data;
+        const fileBuffer = Buffer.from(cleanBase64, "base64");
+        const result = commitUploadedBuffer({
+          req,
+          fileBuffer,
+          fileName,
+          name,
+          description,
+          category,
+          folder,
+          isProtected,
+          mimeType,
+          duplicateMode,
+          expectedChecksum
+        });
+        return res.status(result.status).json(result.body);
       } catch {
+        appendAuditLog(req, "upload_failed", scope, "failure", `File upload failed in ${label}.`);
         return sendVaultError(res, 500, "UPLOAD_ERROR", "Could not upload file. Please retry.");
       }
+    });
+
+    // POST Chunked Upload Init (for large files avoiding base64 body limits)
+    app.post(`${prefix}/upload/init`, ...writeMiddlewares, (req, res) => {
+      try {
+        const cached = getIdempotentResponse(`${scope}:upload`, req);
+        if (cached) return res.status(cached.status).json({ ...cached.body, alreadyCompleted: true });
+
+        const body = parseVaultRequestBody(req);
+        const { fileName, totalSize, totalChunks, mimeType, folder, name, description, category, isProtected, duplicateMode, expectedChecksum } = body;
+        if (!fileName || typeof fileName !== "string") {
+          return sendVaultError(res, 400, "INVALID_UPLOAD", "File name is required.");
+        }
+        const safeOriginalRaw = path.basename(fileName.trim()).replace(/[\x00-\x1f]/g, "");
+        if (!safeOriginalRaw) return sendVaultError(res, 400, "INVALID_FILENAME", "Invalid file name.");
+        const rawExt = path.extname(safeOriginalRaw).toLowerCase().replace(".", "");
+        if (BLOCKED_DANGEROUS_EXTENSIONS.has(rawExt)) {
+          return sendVaultError(res, 400, "FILE_TYPE_BLOCKED", `Files with .${rawExt} extension are blocked for security. Compress inside a .zip archive instead.`);
+        }
+        const sizeNum = Number(totalSize);
+        const chunksNum = Number(totalChunks);
+        const maxBytes = getMaxUploadBytes();
+        if (!Number.isFinite(sizeNum) || sizeNum < 0 || sizeNum > maxBytes) {
+          return sendVaultError(res, 413, "FILE_TOO_LARGE", `File exceeds the ${loadSettings().maxUploadMb} MB upload limit.`);
+        }
+        if (!Number.isInteger(chunksNum) || chunksNum < 1 || chunksNum > 200) {
+          return sendVaultError(res, 400, "INVALID_CHUNK_COUNT", "Invalid chunk count.");
+        }
+
+        const uploadId = `${scope}_${Date.now()}_${crypto.randomBytes(6).toString("hex")}`;
+        const chunkDir = getSafeChunkUploadDir(uploadId);
+        if (!chunkDir) return sendVaultError(res, 500, "UPLOAD_INIT_ERROR", "Could not initialize upload workspace.");
+        fs.mkdirSync(chunkDir, { recursive: true });
+        writeFileAtomicFsync(
+          path.join(chunkDir, "meta.json"),
+          JSON.stringify({
+            scope,
+            fileName: safeOriginalRaw,
+            totalSize: sizeNum,
+            totalChunks: chunksNum,
+            mimeType: typeof mimeType === "string" ? mimeType : "application/octet-stream",
+            folder: typeof folder === "string" ? folder : undefined,
+            name: typeof name === "string" ? name : undefined,
+            description: typeof description === "string" ? description : undefined,
+            category: typeof category === "string" ? category : undefined,
+            isProtected: Boolean(isProtected),
+            duplicateMode: duplicateMode === "replace" || duplicateMode === "skip" || duplicateMode === "rename" ? duplicateMode : undefined,
+            expectedChecksum: typeof expectedChecksum === "string" ? expectedChecksum.trim() : undefined,
+            clientRequestId: getNormalizedClientRequestId(req) || undefined,
+            createdAt: Date.now()
+          })
+        );
+        return res.json({ success: true, uploadId });
+      } catch {
+        appendAuditLog(req, "upload_failed", scope, "failure", `Chunked upload init failed in ${label}.`);
+        return sendVaultError(res, 500, "UPLOAD_INIT_ERROR", "Could not start chunked upload.");
+      }
+    });
+
+    // POST Chunked Upload Chunk
+    app.post(`${prefix}/upload/chunk`, ...writeMiddlewares, (req, res) => {
+      try {
+        const body = parseVaultRequestBody(req);
+        const { uploadId, chunkIndex, base64Data } = body;
+        const chunkDir = getSafeChunkUploadDir(typeof uploadId === "string" ? uploadId : "");
+        if (!chunkDir || !fs.existsSync(chunkDir)) {
+          return sendVaultError(res, 404, "UPLOAD_NOT_FOUND", "Upload session expired or not found.");
+        }
+        const metaPath = path.join(chunkDir, "meta.json");
+        if (!fs.existsSync(metaPath)) {
+          return sendVaultError(res, 404, "UPLOAD_NOT_FOUND", "Upload session metadata missing.");
+        }
+        const meta = JSON.parse(fs.readFileSync(metaPath, "utf-8")) as { scope: string; totalChunks: number };
+        if (meta.scope !== scope) {
+          return sendVaultError(res, 403, "UPLOAD_SCOPE_MISMATCH", "Upload session belongs to a different Vault.");
+        }
+        const idx = Number(chunkIndex);
+        if (!Number.isInteger(idx) || idx < 0 || idx >= meta.totalChunks) {
+          return sendVaultError(res, 400, "INVALID_CHUNK_INDEX", "Invalid chunk index.");
+        }
+        if (typeof base64Data !== "string" || !base64Data.length) {
+          return sendVaultError(res, 400, "EMPTY_CHUNK", "Chunk data is empty.");
+        }
+        const buf = Buffer.from(base64Data, "base64");
+        if (buf.length > UPLOAD_CHUNK_MAX_BYTES) {
+          return sendVaultError(res, 413, "CHUNK_TOO_LARGE", "Chunk exceeds the maximum allowed size.");
+        }
+        writeFileAtomicFsync(path.join(chunkDir, `${idx}.part`), buf);
+        return res.json({ success: true, uploadId, chunkIndex: idx, receivedBytes: buf.length });
+      } catch {
+        appendAuditLog(req, "upload_failed", scope, "failure", `Chunk write failed in ${label}.`);
+        return sendVaultError(res, 500, "CHUNK_WRITE_ERROR", "Could not save upload chunk.");
+      }
+    });
+
+    // POST Chunked Upload Complete
+    app.post(`${prefix}/upload/complete`, ...writeMiddlewares, (req, res) => {
+      const body = parseVaultRequestBody(req);
+      const uploadId = typeof body?.uploadId === "string" ? body.uploadId : "";
+      const chunkDir = getSafeChunkUploadDir(uploadId);
+      try {
+        const cached = getIdempotentResponse(`${scope}:upload`, req);
+        if (cached) {
+          if (uploadId) cleanupChunkUploadDir(uploadId);
+          return res.status(cached.status).json(cached.body);
+        }
+        if (!chunkDir || !fs.existsSync(chunkDir)) {
+          return sendVaultError(res, 404, "UPLOAD_NOT_FOUND", "Upload session expired or not found.");
+        }
+        const metaPath = path.join(chunkDir, "meta.json");
+        if (!fs.existsSync(metaPath)) {
+          cleanupChunkUploadDir(uploadId);
+          return sendVaultError(res, 404, "UPLOAD_NOT_FOUND", "Upload session metadata missing.");
+        }
+        const meta = JSON.parse(fs.readFileSync(metaPath, "utf-8")) as {
+          scope: string;
+          fileName: string;
+          totalSize: number;
+          totalChunks: number;
+          mimeType?: string;
+          folder?: string;
+          name?: string;
+          description?: string;
+          category?: string;
+          isProtected?: boolean;
+          duplicateMode?: string;
+          expectedChecksum?: string;
+        };
+        if (meta.scope !== scope) {
+          return sendVaultError(res, 403, "UPLOAD_SCOPE_MISMATCH", "Upload session belongs to a different Vault.");
+        }
+
+        const parts: Buffer[] = [];
+        let totalReceived = 0;
+        const maxBytes = getMaxUploadBytes();
+        for (let i = 0; i < meta.totalChunks; i++) {
+          const partPath = path.join(chunkDir, `${i}.part`);
+          if (!fs.existsSync(partPath)) {
+            return sendVaultError(res, 400, "MISSING_CHUNK", `Upload is missing chunk ${i + 1} of ${meta.totalChunks}. Please retry.`);
+          }
+          const partBuf = fs.readFileSync(partPath);
+          totalReceived += partBuf.length;
+          if (totalReceived > maxBytes) {
+            cleanupChunkUploadDir(uploadId);
+            return sendVaultError(res, 413, "FILE_TOO_LARGE", `File exceeds the ${loadSettings().maxUploadMb} MB upload limit.`);
+          }
+          parts.push(partBuf);
+        }
+
+        const fullBuffer = Buffer.concat(parts);
+        if (meta.totalSize > 0 && fullBuffer.length !== meta.totalSize) {
+          cleanupChunkUploadDir(uploadId);
+          appendAuditLog(req, "upload_failed", scope, "failure", `Incomplete chunked upload size mismatch in ${label}.`);
+          return sendVaultError(res, 400, "SIZE_MISMATCH", "Uploaded file size did not match expected size. Please retry.");
+        }
+
+        const result = commitUploadedBuffer({
+          req,
+          fileBuffer: fullBuffer,
+          fileName: meta.fileName,
+          name: meta.name,
+          description: meta.description,
+          category: meta.category,
+          folder: meta.folder,
+          isProtected: meta.isProtected,
+          mimeType: meta.mimeType,
+          duplicateMode: meta.duplicateMode,
+          expectedChecksum: body?.expectedChecksum || meta.expectedChecksum
+        });
+        cleanupChunkUploadDir(uploadId);
+        return res.status(result.status).json(result.body);
+      } catch {
+        if (uploadId) cleanupChunkUploadDir(uploadId);
+        appendAuditLog(req, "upload_failed", scope, "failure", `Chunked upload finalize failed in ${label}.`);
+        return sendVaultError(res, 500, "UPLOAD_COMPLETE_ERROR", "Could not finalize uploaded file. Please retry.");
+      }
+    });
+
+    // DELETE Chunked Upload Cancel
+    app.delete(`${prefix}/upload/:uploadId`, ...writeMiddlewares, (req, res) => {
+      cleanupChunkUploadDir(req.params.uploadId);
+      return res.json({ success: true });
     });
 
     // POST Short-Lived Signed Download Ticket
@@ -4204,6 +4789,7 @@ export function registerVaultRoutes(app: express.Application) {
       const settings = loadSettings();
       const perms = loadPermissions();
       const keyStatus = getMasterKeyStatus();
+      const storageHealth = computeStorageHealthReport(mainItems, secretItems, logs);
 
       return res.json({
         success: true,
@@ -4215,6 +4801,7 @@ export function registerVaultRoutes(app: express.Application) {
             diskBytes,
             totalLogicalBytes: mainBytes + trashBytes + secretBytes
           },
+          storageHealth,
           main: {
             initialized: isMainVaultInitialized(),
             activeFiles: activeMainItems.length,
@@ -4247,7 +4834,9 @@ export function registerVaultRoutes(app: express.Application) {
             lastBackupAt: backupSummary.lastBackupAt,
             maxSnapshots: MAX_BACKUP_SNAPSHOTS,
             recentSnapshots: backupSummary.snapshots.slice(0, 8),
-            storageNote: "Encrypted local atomic storage with rotating recovery snapshots. For off-server disaster recovery, download critical backups regularly."
+            storageNote: storageHealth.storageMode === "ephemeral_tmp"
+              ? "Running on temporary (/tmp) storage. Connect durable cloud storage or redeploy with persistent storage to prevent loss on restart."
+              : "Encrypted local atomic storage with fsync and rotating recovery snapshots. Download critical backups regularly for off-server recovery."
           },
           security: {
             encryptionActive: keyStatus.active,
@@ -4293,6 +4882,23 @@ export function registerVaultRoutes(app: express.Application) {
       });
     } catch {
       return sendVaultError(res, 500, "OVERVIEW_ERROR", "Could not load Vault dashboard overview.");
+    }
+  });
+
+  // Read-only Storage Integrity Reconciliation (never auto-deletes files; never exposes Secret filenames)
+  app.post("/api/vault/admin/reconcile", requireVaultAuth, requireVaultAdmin, (req, res) => {
+    try {
+      const storageHealth = computeStorageHealthReport();
+      appendAuditLog(
+        req,
+        "storage_integrity_checked",
+        "system",
+        storageHealth.status === "healthy" ? "success" : "warning",
+        `Integrity scan complete: ${storageHealth.missingFilesCount} missing ref(s), ${storageHealth.orphanedFilesCount} orphaned file(s), mode=${storageHealth.storageMode}.`
+      );
+      return res.json({ success: true, storageHealth });
+    } catch {
+      return sendVaultError(res, 500, "RECONCILE_ERROR", "Could not run storage integrity check.");
     }
   });
 
@@ -4374,23 +4980,24 @@ export function registerVaultRoutes(app: express.Application) {
       cachedSecretItems = null;
       cachedSecretFolders = null;
       cachedSettings = null;
-      cachedVaultItemsMtime = 0;
-      cachedVaultFoldersMtime = 0;
-      cachedSecretItemsMtime = 0;
-      cachedSecretFoldersMtime = 0;
+      cachedVaultItemsSig = "";
+      cachedVaultFoldersSig = "";
+      cachedSecretItemsSig = "";
+      cachedSecretFoldersSig = "";
+      cachedSettingsSig = "";
 
       const restoredMainItems = loadVaultItems();
       const restoredMainFolders = loadVaultFolders(restoredMainItems);
       const restoredSecretItems = loadSecretItems();
       const restoredSecretFolders = loadSecretFolders(restoredSecretItems);
 
-      vaultRevision += 1;
-      secretRevision += 1;
+      const nextMainRev = persistRevision("main");
+      const nextSecretRev = persistRevision("secret");
       const ts = Date.now();
-      broadcastVaultEvent("vault:items_sync", { revision: vaultRevision, items: restoredMainItems, timestamp: ts });
-      broadcastVaultEvent("vault:folders_sync", { revision: vaultRevision, folders: restoredMainFolders, timestamp: ts });
-      broadcastSecretEvent("private:items_sync", { revision: secretRevision, items: restoredSecretItems, timestamp: ts });
-      broadcastSecretEvent("private:folders_sync", { revision: secretRevision, folders: restoredSecretFolders, timestamp: ts });
+      broadcastVaultEvent("vault:items_sync", { revision: nextMainRev, items: restoredMainItems, timestamp: ts });
+      broadcastVaultEvent("vault:folders_sync", { revision: nextMainRev, folders: restoredMainFolders, timestamp: ts });
+      broadcastSecretEvent("private:items_sync", { revision: nextSecretRev, items: restoredSecretItems, timestamp: ts });
+      broadcastSecretEvent("private:folders_sync", { revision: nextSecretRev, folders: restoredSecretFolders, timestamp: ts });
 
       appendAuditLog(
         req,
@@ -4957,14 +5564,26 @@ export function registerVaultRoutes(app: express.Application) {
 // Standalone Express app factory for serverless environments
 export function createVaultApp(): express.Application {
   const vaultApp = express();
-  vaultApp.use(express.json({ limit: "50mb" }));
-  vaultApp.use(express.urlencoded({ limit: "50mb", extended: true }));
+  vaultApp.use(express.json({ limit: "75mb" }));
+  vaultApp.use(express.urlencoded({ limit: "75mb", extended: true }));
   vaultApp.use(express.text({ type: "text/plain", limit: "1mb" }));
 
   vaultApp.use((err: any, _req: express.Request, res: express.Response, next: express.NextFunction) => {
     if (err) {
-      const status = typeof err.status === "number" && err.status >= 400 && err.status < 500 ? err.status : 400;
-      return sendVaultError(res, status, "INVALID_PAYLOAD", "Invalid request payload. Please try again.");
+      const isTooLarge = err.type === "entity.too.large" || err.status === 413;
+      const status = isTooLarge
+        ? 413
+        : typeof err.status === "number" && err.status >= 400 && err.status < 500
+          ? err.status
+          : 400;
+      return sendVaultError(
+        res,
+        status,
+        isTooLarge ? "PAYLOAD_TOO_LARGE" : "INVALID_PAYLOAD",
+        isTooLarge
+          ? "Upload payload exceeds the server request limit. Larger files should upload in chunks."
+          : "Invalid request payload. Please try again."
+      );
     }
     return next();
   });

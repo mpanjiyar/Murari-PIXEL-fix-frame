@@ -1,0 +1,88 @@
+{
+  "enabled": true,
+  "floatingBadgeEnabled": true,
+  "festivalTheme": "durga",
+  "customLogoUrl": "",
+  "customLogoLink": "",
+  "masterVaultLink": "https://drive.google.com/drive/folders/1jkXdin8dyQ99mYKxC2JOczG8e7EHlF3C?usp=sharing",
+  "supportLink": "https://wa.me/919864361940?text=Hi%20TechVanta,%20I%20have%20a%20question%20about%20the%20150K%2B%20Reels%20Festive%20Pack",
+  "floatingBadgeLink": "",
+  "badgeText": "PUJA OFFER",
+  "discountBadge": "90% OFF LIMITED TIME",
+  "headline": "150K+ MEGA PACK — REELS & SHORTS",
+  "subheadline": "Take your content creation to the next level with a massive collection of high-retention vertical videos. Ready for Instagram Reels, YouTube Shorts, and TikTok.",
+  "originalPrice": 1999,
+  "offerPrice": 199,
+  "currency": "INR",
+  "pricingBadge": "Special Festive Deal",
+  "paymentType": "One-Time Payment",
+  "deliveryNote": "Google Drive Master Vault",
+  "primaryButtonText": "UNLOCK YOUR PACK",
+  "primaryButtonLink": "",
+  "secondaryButtonText": "Explore Categories",
+  "secondaryButtonLink": "",
+  "floatingBadgeTitle": "PUJA OFFER",
+  "floatingBadgeSubtext": "150K+ Reels Pack · ₹199",
+  "trustBadges": [
+    "100% Watermark Free",
+    "1080x1920 9:16 Full HD",
+    "Verified BharatPe UPI"
+  ],
+  "categories": [
+    {
+      "id": "1",
+      "label": "Anime & Shonen",
+      "count": "20K+",
+      "link": ""
+    },
+    {
+      "id": "2",
+      "label": "Cartoons Classic",
+      "count": "18K+",
+      "link": ""
+    },
+    {
+      "id": "3",
+      "label": "Motivation & Mindset",
+      "count": "25K+",
+      "link": ""
+    },
+    {
+      "id": "4",
+      "label": "Woodworking Craft",
+      "count": "15K+",
+      "link": ""
+    },
+    {
+      "id": "5",
+      "label": "Satisfying Videos",
+      "count": "22K+",
+      "link": ""
+    },
+    {
+      "id": "6",
+      "label": "3D & CGI Motion",
+      "count": "16K+",
+      "link": ""
+    },
+    {
+      "id": "7",
+      "label": "Cars & Automotive",
+      "count": "14K+",
+      "link": ""
+    },
+    {
+      "id": "8",
+      "label": "Travel & Nature 4K",
+      "count": "20K+",
+      "link": ""
+    },
+    {
+      "id": "9",
+      "label": "Tech & Lifestyle",
+      "count": "10K+",
+      "link": ""
+    }
+  ],
+  "updatedAt": "2026-10-15T16:30:44.933Z"
+}

@@ -1,0 +1,45 @@
+{
+  "salt": "8bead69dcf54eb8f05bf2f147c739f08",
+  "hash": "5eee771cbeed4c05f0b38af39e76aca40c54ecbe405dead8b73909987d20196f1f1d2f9f749659921a219d235a83d6378e1829b50dfe9b20b16c180b9205583d",
+  "algorithm": "scrypt",
+  "params": {
+    "N": 16384,
+    "r": 8,
+    "p": 1,
+    "keylen": 64
+  },
+  "lastUpdated": "2026-12-27T09:11:09.048Z",
+  "userUpdated": false,
+  "previousHashes": [
+    {
+      "salt": "1a1addee34257907d4542003f627bf87",
+      "hash": "1d5e0ed1a4da7baab8ac23db349d88e53f00566d933a75ab69af9daa1f878266635122347ea1a80afff071df066bc736335afc2b7dd249b4ba1c771af80f3990",
+      "params": {
+        "N": 16384,
+        "r": 8,
+        "p": 1,
+        "keylen": 64
+      }
+    },
+    {
+      "salt": "c49a10bbfdafa4da8eaace486cd9fd90",
+      "hash": "18c6945c826a84d90f543cb6a01320314a3b8fc3acacbedf6486300ae0e777d7e2e81001260796d4db8caedf8201d5d6dc674e36b6095aeb0089aa47fb421e36",
+      "params": {
+        "N": 16384,
+        "r": 8,
+        "p": 1,
+        "keylen": 64
+      }
+    },
+    {
+      "salt": "28343bcb074bb23b9c372cbbde7ef772",
+      "hash": "60b383db9d16fa5b74001d49ca68bf9dffaf93a90ea06bae39a098697c0583451228e5bc2e4b325caa4c8fd8941b913944420fe906359da38f5654dc7d1faf53",
+      "params": {
+        "N": 16384,
+        "r": 8,
+        "p": 1,
+        "keylen": 64
+      }
+    }
+  ]
+}

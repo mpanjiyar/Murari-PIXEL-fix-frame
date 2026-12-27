@@ -7,15 +7,17 @@ interface ComponentLoaderProps {
 
 export const ComponentLoader: React.FC<ComponentLoaderProps> = ({
   className = '',
-  minHeight = 'min-h-[240px]',
+  minHeight = 'min-h-[200px]',
 }) => {
   return (
     <div
-      className={`w-full ${minHeight} flex flex-col items-center justify-center p-8 rounded-2xl border border-white/5 bg-slate-900/10 backdrop-blur-sm animate-pulse ${className}`}
+      className={`w-full ${minHeight} flex flex-col items-center justify-center p-6 rounded-2xl ${className}`}
+      role="status"
+      aria-live="polite"
     >
-      <div className="w-8 h-8 rounded-full border-2 border-brand border-t-transparent animate-spin mb-3" />
-      <span className="text-[11px] font-mono uppercase tracking-wider text-slate-400">
-        Loading module...
+      <div className="w-7 h-7 rounded-full border-2 border-brand/25 border-t-brand animate-spin mb-2.5" />
+      <span className="text-xs font-medium text-slate-500">
+        Loading…
       </span>
     </div>
   );
