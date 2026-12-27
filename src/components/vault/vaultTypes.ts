@@ -11,6 +11,9 @@ export interface VaultFolder {
   color?: string;
   createdAt?: string;
   updatedAt?: string;
+  deletedAt?: string | null;
+  originalParentId?: string | null;
+  trashedBy?: string;
 }
 
 export interface VaultItem {
@@ -92,6 +95,21 @@ export interface VaultPermissionsSummary {
   updatedAt?: string;
 }
 
+export interface VaultBackupSnapshot {
+  id: string;
+  createdAt: string;
+  label: string;
+  mainItems: number;
+  mainFolders: number;
+  mainTrash: number;
+  secretItems: number;
+  secretFolders: number;
+  secretTrash: number;
+  fileCount: number;
+  totalBytes: number;
+  checksum: string;
+}
+
 export interface VaultAdminOverview {
   storage: {
     mainBytes: number;
@@ -105,6 +123,7 @@ export interface VaultAdminOverview {
     activeFiles: number;
     trashedFiles: number;
     folders: number;
+    trashedFolders?: number;
     typeCounts: Record<string, number>;
     lastUpdated: string | null;
   };
@@ -113,7 +132,25 @@ export interface VaultAdminOverview {
     activeFiles: number;
     trashedFiles: number;
     folders: number;
+    trashedFolders?: number;
     activeSessions: number;
+  };
+  trashSummary?: {
+    totalFiles: number;
+    totalFolders: number;
+    totalBytes: number;
+    oldestDeletedAt: string | null;
+    autoDeleteEnabled: boolean;
+    policy: string;
+  };
+  backups?: {
+    status: 'healthy' | 'warning';
+    snapshotCount: number;
+    totalBackupBytes: number;
+    lastBackupAt: string | null;
+    maxSnapshots: number;
+    recentSnapshots: VaultBackupSnapshot[];
+    storageNote: string;
   };
   security: {
     encryptionActive: boolean;
@@ -121,6 +158,7 @@ export interface VaultAdminOverview {
     passwordHashAlgorithm: string;
     keySource: string;
     failedAuthCount: number;
+    failedOpsCount?: number;
     activeLockouts: number;
   };
   permissions?: VaultPermissionsSummary;
@@ -128,10 +166,14 @@ export interface VaultAdminOverview {
     mainRevision: number;
     secretRevision: number;
     connectedClients: number;
+    mainConnectedStreams?: number;
+    secretConnectedStreams?: number;
     serverTime: number;
   };
   sessions: VaultSessionInfo[];
   auditLogs: VaultAuditEvent[];
+  recentLogins?: VaultAuditEvent[];
+  fileAccessLogs?: VaultAuditEvent[];
   recentActivity: Array<{
     id: string;
     name: string;
@@ -156,11 +198,13 @@ export interface QueuedOfflineOp {
 export interface VaultBroadcastMessage {
   sourceId: string;
   scope: 'vault' | 'private';
-  action: 'upsert' | 'delete' | 'folders' | 'sync' | 'locked';
+  action: 'upsert' | 'delete' | 'folders' | 'sync' | 'locked' | 'activity';
   item?: VaultItem;
   id?: string;
   folders?: VaultFolder[];
   revision?: number;
+  expiresAt?: number;
+  privateExpiresAt?: number;
   timestamp: number;
 }
 

@@ -28,6 +28,9 @@ export interface VaultFolder {
   color?: string;
   createdAt?: string;
   updatedAt?: string;
+  deletedAt?: string | null;
+  originalParentId?: string | null;
+  trashedBy?: string;
 }
 
 export interface VaultLink {
@@ -308,6 +311,10 @@ const SECRET_AUTH_FILE = path.resolve(VAULT_DIR, "private_folder_auth.json");
 const SECRET_ITEMS_FILE = path.resolve(VAULT_DIR, "private_folder_items.json");
 const SECRET_FOLDERS_FILE = path.resolve(VAULT_DIR, "private_folder_folders.json");
 
+const BACKUPS_ROOT_DIR = path.resolve(VAULT_DIR, ".backups");
+const BACKUP_SNAPSHOTS_DIR = path.resolve(BACKUPS_ROOT_DIR, "snapshots");
+const MAX_BACKUP_SNAPSHOTS = 20;
+
 const DEFAULT_MAIN_FOLDER = "01 – Windows";
 const DEFAULT_SECRET_FOLDER = "General Private";
 
@@ -416,7 +423,7 @@ function getFileMtimeMs(filePath: string): number {
 }
 
 function ensureDirectories(): void {
-  for (const dir of [VAULT_DIR, FILES_DIR, SECRET_FILES_DIR]) {
+  for (const dir of [VAULT_DIR, FILES_DIR, SECRET_FILES_DIR, BACKUPS_ROOT_DIR, BACKUP_SNAPSHOTS_DIR]) {
     if (!fs.existsSync(dir)) {
       fs.mkdirSync(dir, { recursive: true });
     }
@@ -469,6 +476,174 @@ function readJsonWithBackup<T>(filePath: string): { data: T | null; existed: boo
     }
   }
   return { data: null, existed: primaryExists, recoveredFromBackup: false };
+}
+
+interface BackupSnapshotManifest {
+  id: string;
+  createdAt: string;
+  label: string;
+  mainItems: number;
+  mainFolders: number;
+  mainTrash: number;
+  secretItems: number;
+  secretFolders: number;
+  secretTrash: number;
+  fileCount: number;
+  totalBytes: number;
+  checksum: string;
+}
+
+function dirSizeAndCount(dirPath: string): { bytes: number; count: number } {
+  if (!fs.existsSync(dirPath)) return { bytes: 0, count: 0 };
+  let bytes = 0;
+  let count = 0;
+  try {
+    for (const entry of fs.readdirSync(dirPath, { withFileTypes: true })) {
+      const full = path.join(dirPath, entry.name);
+      if (entry.isDirectory()) {
+        const sub = dirSizeAndCount(full);
+        bytes += sub.bytes;
+        count += sub.count;
+      } else if (entry.isFile()) {
+        try {
+          bytes += fs.statSync(full).size;
+          count += 1;
+        } catch {
+          // ignore
+        }
+      }
+    }
+  } catch {
+    // ignore
+  }
+  return { bytes, count };
+}
+
+function copyDirFlatExact(src: string, dest: string): number {
+  if (!fs.existsSync(src)) return 0;
+  fs.mkdirSync(dest, { recursive: true });
+  let copied = 0;
+  for (const entry of fs.readdirSync(src, { withFileTypes: true })) {
+    if (!entry.isFile() || entry.name.startsWith(".tmp")) continue;
+    const s = path.join(src, entry.name);
+    const d = path.join(dest, entry.name);
+    fs.copyFileSync(s, d);
+    copied += 1;
+  }
+  return copied;
+}
+
+function createVaultBackupSnapshot(label = "Manual Backup"): BackupSnapshotManifest {
+  ensureDirectories();
+  const stamp = new Date().toISOString().replace(/[:.]/g, "-");
+  const snapId = `snap_${stamp}_${crypto.randomBytes(2).toString("hex")}`;
+  const snapDir = path.join(BACKUP_SNAPSHOTS_DIR, snapId);
+  fs.mkdirSync(snapDir, { recursive: true });
+
+  const metaFiles = [
+    ITEMS_FILE,
+    FOLDERS_FILE,
+    SECRET_ITEMS_FILE,
+    SECRET_FOLDERS_FILE,
+    SETTINGS_FILE
+  ];
+  const hash = crypto.createHash("sha256");
+  for (const filePath of metaFiles) {
+    if (fs.existsSync(filePath)) {
+      const buf = fs.readFileSync(filePath);
+      fs.writeFileSync(path.join(snapDir, path.basename(filePath)), buf);
+      hash.update(path.basename(filePath));
+      hash.update(buf);
+    }
+  }
+
+  let fileCount = 0;
+  fileCount += copyDirFlatExact(FILES_DIR, path.join(snapDir, "files"));
+  fileCount += copyDirFlatExact(SECRET_FILES_DIR, path.join(snapDir, "private_files"));
+
+  const mItems = readJsonWithBackup<VaultItem[]>(ITEMS_FILE).data || [];
+  const mFolders = readJsonWithBackup<VaultFolder[]>(FOLDERS_FILE).data || [];
+  const sItems = readJsonWithBackup<VaultItem[]>(SECRET_ITEMS_FILE).data || [];
+  const sFolders = readJsonWithBackup<VaultFolder[]>(SECRET_FOLDERS_FILE).data || [];
+
+  const { bytes: totalBytes } = dirSizeAndCount(snapDir);
+  const manifest: BackupSnapshotManifest = {
+    id: snapId,
+    createdAt: new Date().toISOString(),
+    label: label.trim().slice(0, 60) || "Backup Snapshot",
+    mainItems: mItems.filter((i) => !i.deletedAt).length,
+    mainFolders: mFolders.filter((f) => !f.deletedAt).length,
+    mainTrash: mItems.filter((i) => Boolean(i.deletedAt)).length + mFolders.filter((f) => Boolean(f.deletedAt)).length,
+    secretItems: sItems.filter((i) => !i.deletedAt).length,
+    secretFolders: sFolders.filter((f) => !f.deletedAt).length,
+    secretTrash: sItems.filter((i) => Boolean(i.deletedAt)).length + sFolders.filter((f) => Boolean(f.deletedAt)).length,
+    fileCount,
+    totalBytes,
+    checksum: hash.digest("hex").slice(0, 16)
+  };
+  fs.writeFileSync(path.join(snapDir, "manifest.json"), JSON.stringify(manifest, null, 2), "utf-8");
+
+  // Rotate oldest snapshot folders ONLY (never delete live Vault data or Trash!)
+  try {
+    const dirs = fs.readdirSync(BACKUP_SNAPSHOTS_DIR, { withFileTypes: true })
+      .filter((d) => d.isDirectory() && d.name.startsWith("snap_"))
+      .map((d) => {
+        const full = path.join(BACKUP_SNAPSHOTS_DIR, d.name);
+        let mtime = 0;
+        try { mtime = fs.statSync(full).mtimeMs; } catch { /* ignore */ }
+        return { name: d.name, full, mtime };
+      })
+      .sort((a, b) => b.mtime - a.mtime);
+    for (const old of dirs.slice(MAX_BACKUP_SNAPSHOTS)) {
+      fs.rmSync(old.full, { recursive: true, force: true });
+    }
+  } catch {
+    // non-fatal rotation warning
+  }
+  return manifest;
+}
+
+function listVaultBackupSnapshots(): {
+  snapshots: BackupSnapshotManifest[];
+  totalBackupBytes: number;
+  lastBackupAt: string | null;
+  status: "healthy" | "warning";
+} {
+  ensureDirectories();
+  const snapshots: BackupSnapshotManifest[] = [];
+  let totalBackupBytes = 0;
+  try {
+    for (const entry of fs.readdirSync(BACKUP_SNAPSHOTS_DIR, { withFileTypes: true })) {
+      if (!entry.isDirectory() || !entry.name.startsWith("snap_")) continue;
+      const snapDir = path.join(BACKUP_SNAPSHOTS_DIR, entry.name);
+      const manifestPath = path.join(snapDir, "manifest.json");
+      if (!fs.existsSync(manifestPath)) continue;
+      try {
+        const manifest = JSON.parse(fs.readFileSync(manifestPath, "utf-8")) as BackupSnapshotManifest;
+        if (manifest && manifest.id && manifest.createdAt) {
+          snapshots.push(manifest);
+          totalBackupBytes += Number(manifest.totalBytes || 0);
+        }
+      } catch {
+        // skip unreadable manifest
+      }
+    }
+  } catch {
+    // ignore
+  }
+  snapshots.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+  const lastBackupAt = snapshots[0]?.createdAt || null;
+  const ageMs = lastBackupAt ? Date.now() - new Date(lastBackupAt).getTime() : Infinity;
+  const status: "healthy" | "warning" = snapshots.length > 0 && ageMs < 7 * 24 * 60 * 60 * 1000 ? "healthy" : "warning";
+  return { snapshots, totalBackupBytes, lastBackupAt, status };
+}
+
+function hasExplicitPermanentConfirm(req: express.Request): boolean {
+  const qConfirm = req.query.confirm === "true" || req.query.confirm === "1" || req.query.confirmPermanent === "true" || req.query.confirmPermanent === "1";
+  const hConfirm = req.headers["x-vault-confirm-permanent"] === "1" || req.headers["x-vault-confirm-permanent"] === "true";
+  const body = parseVaultRequestBody(req);
+  const bConfirm = body?.confirmPermanent === true;
+  return qConfirm || hConfirm || bConfirm;
 }
 
 function getClientIp(req: express.Request): string {
@@ -2863,11 +3038,11 @@ export function registerVaultRoutes(app: express.Application) {
         }
         const trimmed = name.trim().slice(0, 80);
         const folders = loadFolders();
-        if (folders.some((f) => f.name.toLowerCase() === trimmed.toLowerCase())) {
-          return sendVaultError(res, 409, "DUPLICATE_FOLDER", "A folder with this name already exists.");
+        if (folders.some((f) => !f.deletedAt && f.name.toLowerCase() === trimmed.toLowerCase())) {
+          return sendVaultError(res, 409, "DUPLICATE_FOLDER", "An active folder with this name already exists.");
         }
         const resolvedParentId =
-          typeof parentId === "string" && parentId.trim() && folders.some((f) => f.id === parentId.trim())
+          typeof parentId === "string" && parentId.trim() && folders.some((f) => !f.deletedAt && f.id === parentId.trim())
             ? parentId.trim()
             : null;
 
@@ -2879,6 +3054,7 @@ export function registerVaultRoutes(app: express.Application) {
           color: typeof color === "string" && /^#[0-9a-fA-F]{3,8}$/.test(color.trim())
             ? color.trim()
             : scope === "secret" ? "#8B5CF6" : "#3B82F6",
+          deletedAt: null,
           createdAt: now,
           updatedAt: now
         };
@@ -2903,21 +3079,24 @@ export function registerVaultRoutes(app: express.Application) {
         if (idx === -1) return sendVaultError(res, 404, "NOT_FOUND", "Folder not found.");
 
         const existing = folders[idx];
+        if (existing.deletedAt) {
+          return sendVaultError(res, 400, "FOLDER_IN_TRASH", "Restore this folder from Trash before editing it.");
+        }
         const nextName = typeof name === "string" && name.trim() ? name.trim().slice(0, 80) : existing.name;
         if (scope === "secret" && existing.name === DEFAULT_SECRET_FOLDER && nextName !== DEFAULT_SECRET_FOLDER) {
           return sendVaultError(res, 400, "PROTECTED_FOLDER", "Default Secret Vault folder cannot be renamed.");
         }
         if (
           nextName.toLowerCase() !== existing.name.toLowerCase() &&
-          folders.some((f) => f.id !== id && f.name.toLowerCase() === nextName.toLowerCase())
+          folders.some((f) => !f.deletedAt && f.id !== id && f.name.toLowerCase() === nextName.toLowerCase())
         ) {
-          return sendVaultError(res, 409, "DUPLICATE_FOLDER", "Another folder already uses that name.");
+          return sendVaultError(res, 409, "DUPLICATE_FOLDER", "Another active folder already uses that name.");
         }
 
         let nextParentId: string | null = existing.parentId ?? null;
         if (parentId !== undefined) {
           const candidate = typeof parentId === "string" && parentId.trim() ? parentId.trim() : null;
-          if (candidate && !folders.some((f) => f.id === candidate)) {
+          if (candidate && !folders.some((f) => !f.deletedAt && f.id === candidate)) {
             return sendVaultError(res, 400, "INVALID_PARENT", "Parent folder not found.");
           }
           if (wouldCreateFolderCycle(folders, id, candidate)) {
@@ -2964,10 +3143,13 @@ export function registerVaultRoutes(app: express.Application) {
       }
     });
 
-    // DELETE Folder (moves contained items & child folders safely to default/parent)
+    // DELETE Folder -> Soft-delete folder + subfolders + contained items to Trash preserving structure.
+    // Permanent deletion requires ?permanent=true AND explicit confirmPermanent confirmation (admin-only).
     app.delete(`${prefix}/folders/:id`, ...writeMiddlewares, (req, res) => {
       try {
         const { id } = req.params;
+        const permanent = req.query.permanent === "true" || req.query.permanent === "1";
+        const confirmed = hasExplicitPermanentConfirm(req);
         const folders = loadFolders();
         const idx = folders.findIndex((f) => f.id === id);
         if (idx === -1) return sendVaultError(res, 404, "NOT_FOUND", "Folder not found.");
@@ -2980,35 +3162,238 @@ export function registerVaultRoutes(app: express.Application) {
           return sendVaultError(res, 400, "PROTECTED_FOLDER", "Core system folders cannot be deleted.");
         }
 
-        // Reparent any direct child folders so no subfolder is orphaned
-        for (let i = 0; i < folders.length; i++) {
-          if (folders[i].parentId === target.id) {
-            folders[i] = { ...folders[i], parentId: target.parentId ?? null };
+        // Collect target + all descendant folder IDs & names
+        const subtreeIds = new Set<string>([target.id]);
+        const subtreeNames = new Set<string>([target.name]);
+        let added = true;
+        while (added) {
+          added = false;
+          for (const f of folders) {
+            if (!subtreeIds.has(f.id) && f.parentId && subtreeIds.has(f.parentId)) {
+              subtreeIds.add(f.id);
+              subtreeNames.add(f.name);
+              added = true;
+            }
           }
         }
-        folders.splice(idx, 1);
-        let revision = saveFolders(folders);
 
+        if (permanent) {
+          if (!confirmed) {
+            return sendVaultError(
+              res,
+              400,
+              "CONFIRM_PERMANENT_REQUIRED",
+              "Permanent folder deletion requires explicit administrator confirmation."
+            );
+          }
+          const allItems = loadItems();
+          const remainingItems: VaultItem[] = [];
+          let removedItemsCount = 0;
+          for (const it of allItems) {
+            const belongs = subtreeNames.has(it.folder || "") || (it.deletedAt && subtreeNames.has(it.originalFolder || ""));
+            if (belongs) {
+              removePhysicalFileSafe(scope, it.storedFileName);
+              removedItemsCount += 1;
+            } else {
+              remainingItems.push(it);
+            }
+          }
+          const remainingFolders = folders.filter((f) => !subtreeIds.has(f.id));
+          let revision = saveFolders(remainingFolders);
+          if (removedItemsCount > 0) {
+            revision = saveItems(remainingItems, { type: "sync" });
+          }
+          appendAuditLog(
+            req,
+            "folder_deleted_permanent",
+            scope,
+            "warning",
+            `Permanently deleted ${auditFolderName(target.name)} (${subtreeIds.size} folder(s), ${removedItemsCount} item(s)).`
+          );
+          return res.json({
+            success: true,
+            permanent: true,
+            removedFolders: subtreeIds.size,
+            removedItems: removedItemsCount,
+            folders: remainingFolders,
+            items: remainingItems,
+            revision,
+            message: "Folder permanently deleted."
+          });
+        }
+
+        if (target.deletedAt) {
+          return sendVaultError(
+            res,
+            409,
+            "ALREADY_IN_TRASH",
+            "This folder is already in Trash. Restore it or confirm permanent deletion from the Admin Panel."
+          );
+        }
+
+        const now = new Date().toISOString();
+        const trashedBy = scope === "secret" ? "Secret Vault Owner" : "TechVanta Admin";
+        const updatedFolders = folders.map((f) => {
+          if (!subtreeIds.has(f.id) || f.deletedAt) return f;
+          return {
+            ...f,
+            deletedAt: now,
+            originalParentId: f.originalParentId !== undefined ? f.originalParentId : (f.parentId ?? null),
+            trashedBy,
+            updatedAt: now
+          };
+        });
         const allItems = loadItems();
-        let anyMoved = false;
-        const fallbackFolder = target.parentId
-          ? folders.find((f) => f.id === target.parentId)?.name || defaultFolder
-          : defaultFolder;
+        let trashedItemsCount = 0;
         const updatedItems = allItems.map((it) => {
-          if (it.folder === target.name) {
-            anyMoved = true;
-            return { ...it, folder: fallbackFolder, updatedAt: new Date().toISOString() };
+          if (!it.deletedAt && subtreeNames.has(it.folder || "")) {
+            trashedItemsCount += 1;
+            return {
+              ...it,
+              deletedAt: now,
+              originalFolder: it.folder || target.name,
+              trashedBy,
+              updatedAt: now
+            };
           }
           return it;
         });
-        if (anyMoved) {
+
+        let revision = saveFolders(updatedFolders);
+        if (trashedItemsCount > 0) {
           revision = saveItems(updatedItems, { type: "sync" });
         }
-
-        appendAuditLog(req, "folder_deleted", scope, "warning", `Removed ${auditFolderName(target.name)}; items moved safely.`);
-        return res.json({ success: true, folders, items: updatedItems, revision });
+        appendAuditLog(
+          req,
+          "folder_trashed",
+          scope,
+          "success",
+          `Moved ${auditFolderName(target.name)} to Trash (${subtreeIds.size} folder(s), ${trashedItemsCount} item(s) preserved).`
+        );
+        return res.json({
+          success: true,
+          permanent: false,
+          trashedFolders: subtreeIds.size,
+          trashedItems: trashedItemsCount,
+          folders: updatedFolders,
+          items: updatedItems,
+          revision,
+          message: `Moved "${target.name}" to Trash. You can restore it anytime.`
+        });
       } catch {
-        return sendVaultError(res, 500, "FOLDER_DELETE_ERROR", "Could not delete folder.");
+        return sendVaultError(res, 500, "FOLDER_DELETE_ERROR", "Could not move folder to Trash.");
+      }
+    });
+
+    // POST Restore Folder (and its parent chain + trashed descendant subfolders + items)
+    app.post(`${prefix}/folders/:id/restore`, ...writeMiddlewares, (req, res) => {
+      try {
+        const { id } = req.params;
+        const folders = loadFolders();
+        const target = folders.find((f) => f.id === id);
+        if (!target) return sendVaultError(res, 404, "NOT_FOUND", "Folder not found.");
+
+        const toRestoreIds = new Set<string>([target.id]);
+        // Restore any ancestor parent folder that is still in Trash so hierarchy stays intact
+        let parentCursor = target.originalParentId ?? target.parentId ?? null;
+        const visited = new Set<string>([target.id]);
+        while (parentCursor && !visited.has(parentCursor)) {
+          visited.add(parentCursor);
+          const parentFolder = folders.find((f) => f.id === parentCursor);
+          if (!parentFolder) break;
+          if (parentFolder.deletedAt) toRestoreIds.add(parentFolder.id);
+          parentCursor = parentFolder.originalParentId ?? parentFolder.parentId ?? null;
+        }
+        // Restore descendant subfolders that were trashed with this folder
+        let added = true;
+        while (added) {
+          added = false;
+          for (const f of folders) {
+            if (!toRestoreIds.has(f.id) && f.deletedAt && f.parentId && toRestoreIds.has(f.parentId)) {
+              toRestoreIds.add(f.id);
+              added = true;
+            }
+          }
+        }
+
+        const now = new Date().toISOString();
+        const activeNames = new Set(
+          folders.filter((f) => !f.deletedAt && !toRestoreIds.has(f.id)).map((f) => f.name.toLowerCase())
+        );
+        const renamedMap = new Map<string, string>();
+        const restoredNames = new Set<string>();
+
+        const updatedFolders = folders.map((f) => {
+          if (!toRestoreIds.has(f.id)) return f;
+          let restoredName = f.name;
+          if (activeNames.has(restoredName.toLowerCase())) {
+            let suffix = 1;
+            let candidate = `${f.name} (Restored)`;
+            while (activeNames.has(candidate.toLowerCase())) {
+              suffix += 1;
+              candidate = `${f.name} (Restored ${suffix})`;
+            }
+            renamedMap.set(f.name, candidate);
+            restoredName = candidate;
+          }
+          activeNames.add(restoredName.toLowerCase());
+          restoredNames.add(f.name);
+          const rawParent = f.originalParentId !== undefined ? f.originalParentId : (f.parentId ?? null);
+          const validParent = rawParent && folders.some((cand) => cand.id === rawParent && (!cand.deletedAt || toRestoreIds.has(cand.id)))
+            ? rawParent
+            : null;
+          return {
+            ...f,
+            name: restoredName,
+            parentId: validParent,
+            deletedAt: null,
+            originalParentId: undefined,
+            trashedBy: undefined,
+            updatedAt: now
+          };
+        });
+
+        const allItems = loadItems();
+        let restoredItemsCount = 0;
+        const updatedItems = allItems.map((it) => {
+          const orig = it.originalFolder || it.folder || "";
+          if (it.deletedAt && restoredNames.has(orig)) {
+            restoredItemsCount += 1;
+            const destFolder = renamedMap.get(orig) || orig;
+            return {
+              ...it,
+              folder: destFolder,
+              deletedAt: null,
+              originalFolder: undefined,
+              trashedBy: undefined,
+              updatedAt: now
+            };
+          }
+          return it;
+        });
+
+        let revision = saveFolders(updatedFolders);
+        if (restoredItemsCount > 0) {
+          revision = saveItems(updatedItems, { type: "sync" });
+        }
+        appendAuditLog(
+          req,
+          "folder_restored",
+          scope,
+          "success",
+          `Restored ${auditFolderName(target.name)} (${toRestoreIds.size} folder(s), ${restoredItemsCount} item(s)).`
+        );
+        return res.json({
+          success: true,
+          restoredFolders: toRestoreIds.size,
+          restoredItems: restoredItemsCount,
+          folders: updatedFolders,
+          items: updatedItems,
+          revision,
+          message: `Restored "${target.name}" and its structure.`
+        });
+      } catch {
+        return sendVaultError(res, 500, "FOLDER_RESTORE_ERROR", "Could not restore folder.");
       }
     });
 
@@ -3083,9 +3468,6 @@ export function registerVaultRoutes(app: express.Application) {
           return sendVaultError(res, 400, "NAME_REQUIRED", "Document title is required.");
         }
 
-        const items = loadItems();
-        const now = new Date().toISOString();
-
         const validatedLinks: VaultLink[] = [];
         if (Array.isArray(links)) {
           for (const link of links) {
@@ -3101,6 +3483,10 @@ export function registerVaultRoutes(app: express.Application) {
             }
           }
         }
+
+        // Load items AFTER async URL checks to prevent concurrent document save overwrites
+        const items = loadItems();
+        const now = new Date().toISOString();
 
         const safeContent = typeof content === "string" ? content : "";
         const contentBuf = Buffer.from(safeContent, "utf-8");
@@ -3484,22 +3870,41 @@ export function registerVaultRoutes(app: express.Application) {
       }
     });
 
-    // DELETE Item -> Moves to Trash by default; ?permanent=true permanently deletes
+    // DELETE Item -> Moves to Trash by default.
+    // Permanent deletion ONLY happens when ?permanent=true AND explicit confirmPermanent confirmation is supplied (admin-only).
     app.delete(`${prefix}/items/:id`, ...writeMiddlewares, (req, res) => {
       try {
         const { id } = req.params;
         const permanent = req.query.permanent === "true" || req.query.permanent === "1";
+        const confirmed = hasExplicitPermanentConfirm(req);
         const items = loadItems();
         const index = items.findIndex((i) => i.id === id);
         if (index === -1) return sendVaultError(res, 404, "NOT_FOUND", "Item not found.");
 
         const item = items[index];
-        if (permanent || item.deletedAt) {
+        if (permanent) {
+          if (!confirmed) {
+            return sendVaultError(
+              res,
+              400,
+              "CONFIRM_PERMANENT_REQUIRED",
+              "Permanent deletion requires explicit administrator confirmation."
+            );
+          }
           removePhysicalFileSafe(scope, item.storedFileName);
           items.splice(index, 1);
           const revision = saveItems(items, { type: "delete", id });
           appendAuditLog(req, "item_deleted_permanent", scope, "warning", `Permanently deleted ${auditName(item.name)}.`);
           return res.json({ success: true, id, permanent: true, revision, message: "Item permanently deleted." });
+        }
+
+        if (item.deletedAt) {
+          return sendVaultError(
+            res,
+            409,
+            "ALREADY_IN_TRASH",
+            "This item is already in Trash. Restore it or perform an explicit permanent deletion from the Admin Panel."
+          );
         }
 
         const now = new Date().toISOString();
@@ -3519,7 +3924,7 @@ export function registerVaultRoutes(app: express.Application) {
       }
     });
 
-    // POST Restore Item from Trash
+    // POST Restore Item from Trash (auto-restores original parent folder if trashed)
     app.post(`${prefix}/items/:id/restore`, ...writeMiddlewares, (req, res) => {
       try {
         const { id } = req.params;
@@ -3528,11 +3933,38 @@ export function registerVaultRoutes(app: express.Application) {
         if (index === -1) return sendVaultError(res, 404, "NOT_FOUND", "Item not found.");
 
         const existing = items[index];
-        const folders = loadFolders();
-        const targetFolder =
-          existing.originalFolder && folders.some((f) => f.name === existing.originalFolder)
-            ? existing.originalFolder
-            : defaultFolder;
+        let folders = loadFolders();
+        let updatedFolders: VaultFolder[] | undefined;
+        let targetFolder = defaultFolder;
+
+        if (existing.originalFolder) {
+          const activeMatch = folders.find((f) => !f.deletedAt && f.name === existing.originalFolder);
+          if (activeMatch) {
+            targetFolder = activeMatch.name;
+          } else {
+            const trashedMatch = folders.find((f) => f.deletedAt && f.name === existing.originalFolder);
+            if (trashedMatch) {
+              const reviveIds = new Set<string>([trashedMatch.id]);
+              let cursor = trashedMatch.originalParentId ?? trashedMatch.parentId ?? null;
+              const seen = new Set<string>([trashedMatch.id]);
+              while (cursor && !seen.has(cursor)) {
+                seen.add(cursor);
+                const pFolder = folders.find((f) => f.id === cursor);
+                if (!pFolder) break;
+                if (pFolder.deletedAt) reviveIds.add(pFolder.id);
+                cursor = pFolder.originalParentId ?? pFolder.parentId ?? null;
+              }
+              const nowIso = new Date().toISOString();
+              updatedFolders = folders.map((f) =>
+                reviveIds.has(f.id)
+                  ? { ...f, deletedAt: null, originalParentId: undefined, trashedBy: undefined, updatedAt: nowIso }
+                  : f
+              );
+              saveFolders(updatedFolders);
+              targetFolder = trashedMatch.name;
+            }
+          }
+        }
 
         const restored: VaultItem = {
           ...existing,
@@ -3545,15 +3977,29 @@ export function registerVaultRoutes(app: express.Application) {
         items[index] = restored;
         const revision = saveItems(items, { type: "upsert", item: restored });
         appendAuditLog(req, "item_restored", scope, "success", `Restored ${auditName(restored.name)} from Trash.`);
-        return res.json({ success: true, item: restored, revision, message: `Restored to ${targetFolder}.` });
+        return res.json({
+          success: true,
+          item: restored,
+          ...(updatedFolders ? { folders: updatedFolders } : {}),
+          revision,
+          message: `Restored to ${targetFolder}.`
+        });
       } catch {
         return sendVaultError(res, 500, "RESTORE_ERROR", "Could not restore item.");
       }
     });
 
-    // POST Empty Trash
+    // POST Empty Trash (Admin-only, requires explicit confirmPermanent confirmation)
     app.post(`${prefix}/trash/empty`, ...writeMiddlewares, (req, res) => {
       try {
+        if (!hasExplicitPermanentConfirm(req)) {
+          return sendVaultError(
+            res,
+            400,
+            "CONFIRM_PERMANENT_REQUIRED",
+            "Emptying Trash permanently deletes items and requires explicit administrator confirmation."
+          );
+        }
         const items = loadItems();
         const remaining: VaultItem[] = [];
         let removedCount = 0;
@@ -3565,16 +4011,34 @@ export function registerVaultRoutes(app: express.Application) {
             remaining.push(item);
           }
         }
-        const revision = saveItems(remaining, { type: "sync" });
-        if (removedCount > 0) {
-          appendAuditLog(req, "trash_emptied", scope, "warning", `Emptied Trash (${removedCount} item${removedCount === 1 ? "" : "s"} purged).`);
+        const folders = loadFolders();
+        const remainingFolders = folders.filter((f) => !f.deletedAt);
+        const removedFoldersCount = folders.length - remainingFolders.length;
+
+        let revision = saveItems(remaining, { type: "sync" });
+        if (removedFoldersCount > 0) {
+          revision = saveFolders(remainingFolders);
+        }
+        if (removedCount > 0 || removedFoldersCount > 0) {
+          appendAuditLog(
+            req,
+            "trash_emptied",
+            scope,
+            "warning",
+            `Emptied Trash (${removedCount} item${removedCount === 1 ? "" : "s"}, ${removedFoldersCount} folder${removedFoldersCount === 1 ? "" : "s"} purged).`
+          );
         }
         return res.json({
           success: true,
           removedCount,
+          removedFoldersCount,
           items: remaining,
+          folders: remainingFolders,
           revision,
-          message: removedCount > 0 ? `Deleted ${removedCount} item${removedCount === 1 ? "" : "s"} permanently.` : "Trash is already empty."
+          message:
+            removedCount > 0 || removedFoldersCount > 0
+              ? `Permanently removed ${removedCount} file(s) and ${removedFoldersCount} folder(s).`
+              : "Trash is already empty."
         });
       } catch {
         return sendVaultError(res, 500, "TRASH_EMPTY_ERROR", "Could not empty Trash.");
@@ -3650,12 +4114,16 @@ export function registerVaultRoutes(app: express.Application) {
       const activeMainItems = mainItems.filter((i) => !i.deletedAt);
       const trashedMainItems = mainItems.filter((i) => Boolean(i.deletedAt));
       const mainFolders = loadVaultFolders(mainItems);
+      const activeMainFolders = mainFolders.filter((f) => !f.deletedAt);
+      const trashedMainFolders = mainFolders.filter((f) => Boolean(f.deletedAt));
 
       // Secret Vault aggregate counts ONLY — never expose names, descriptions, or filenames
       const secretItems = loadSecretItems();
       const activeSecretCount = secretItems.filter((i) => !i.deletedAt).length;
       const trashedSecretCount = secretItems.filter((i) => Boolean(i.deletedAt)).length;
       const secretFolders = loadSecretFolders(secretItems);
+      const activeSecretFoldersCount = secretFolders.filter((f) => !f.deletedAt).length;
+      const trashedSecretFoldersCount = secretFolders.filter((f) => Boolean(f.deletedAt)).length;
       const secretBytes = secretItems.reduce((sum, it) => sum + (it.sizeBytes || 0), 0);
 
       const mainBytes = activeMainItems.reduce((sum, it) => sum + (it.sizeBytes || 0), 0);
@@ -3671,6 +4139,7 @@ export function registerVaultRoutes(app: express.Application) {
       const sessions: Array<{
         jti: string;
         scope: "main" | "secret";
+        role?: VaultRole;
         device: string;
         ipMasked: string;
         createdAt: number;
@@ -3684,6 +4153,7 @@ export function registerVaultRoutes(app: express.Application) {
           sessions.push({
             jti,
             scope: "main",
+            role: s.role || "admin",
             device: s.device,
             ipMasked: s.ipMasked,
             createdAt: s.createdAt,
@@ -3698,6 +4168,7 @@ export function registerVaultRoutes(app: express.Application) {
           sessions.push({
             jti,
             scope: "secret",
+            role: "admin",
             device: s.device,
             ipMasked: s.ipMasked,
             createdAt: s.createdAt,
@@ -3711,6 +4182,25 @@ export function registerVaultRoutes(app: express.Application) {
 
       const logs = loadAuditLogs();
       const failedAuthCount = logs.filter((e) => e.event.includes("auth_failed") || e.event.includes("reset_failed")).length;
+      const failedOpsCount = logs.filter((e) => e.status === "failure").length;
+      const loginEvents = logs.filter((e) =>
+        ["auth_success", "auth_failed", "session_locked", "admin_elevated", "session_revoked", "elevation_failed"].includes(e.event)
+      ).slice(0, 25);
+      const fileAccessEvents = logs.filter((e) =>
+        e.event.startsWith("file_") ||
+        e.event.startsWith("doc_") ||
+        e.event.startsWith("item_") ||
+        e.event.startsWith("folder_") ||
+        e.event.startsWith("trash_") ||
+        e.event.startsWith("backup_")
+      ).slice(0, 35);
+
+      const oldestMainTrash = trashedMainItems
+        .map((i) => i.deletedAt)
+        .filter((d): d is string => Boolean(d))
+        .sort()[0] || null;
+
+      const backupSummary = listVaultBackupSnapshots();
       const settings = loadSettings();
       const perms = loadPermissions();
       const keyStatus = getMasterKeyStatus();
@@ -3729,7 +4219,8 @@ export function registerVaultRoutes(app: express.Application) {
             initialized: isMainVaultInitialized(),
             activeFiles: activeMainItems.length,
             trashedFiles: trashedMainItems.length,
-            folders: mainFolders.length,
+            folders: activeMainFolders.length,
+            trashedFolders: trashedMainFolders.length,
             typeCounts,
             lastUpdated: activeMainItems[0]?.updatedAt || null
           },
@@ -3737,8 +4228,26 @@ export function registerVaultRoutes(app: express.Application) {
             initialized: isSecretVaultInitialized(),
             activeFiles: activeSecretCount,
             trashedFiles: trashedSecretCount,
-            folders: secretFolders.length,
+            folders: activeSecretFoldersCount,
+            trashedFolders: trashedSecretFoldersCount,
             activeSessions: activeSecretTokens.size
+          },
+          trashSummary: {
+            totalFiles: trashedMainItems.length + trashedSecretCount,
+            totalFolders: trashedMainFolders.length + trashedSecretFoldersCount,
+            totalBytes: trashBytes,
+            oldestDeletedAt: oldestMainTrash,
+            autoDeleteEnabled: false,
+            policy: "Manual administrator permanent delete only"
+          },
+          backups: {
+            status: backupSummary.status,
+            snapshotCount: backupSummary.snapshots.length,
+            totalBackupBytes: backupSummary.totalBackupBytes,
+            lastBackupAt: backupSummary.lastBackupAt,
+            maxSnapshots: MAX_BACKUP_SNAPSHOTS,
+            recentSnapshots: backupSummary.snapshots.slice(0, 8),
+            storageNote: "Encrypted local atomic storage with rotating recovery snapshots. For off-server disaster recovery, download critical backups regularly."
           },
           security: {
             encryptionActive: keyStatus.active,
@@ -3746,6 +4255,7 @@ export function registerVaultRoutes(app: express.Application) {
             passwordHashAlgorithm: "scrypt",
             keySource: keyStatus.source === "env" ? "Environment Variable" : keyStatus.source === "keyfile" ? "Server Keyfile" : "Session Key",
             failedAuthCount,
+            failedOpsCount,
             activeLockouts:
               Array.from(authRateLimitMap.values()).filter((r) => r.lockedUntil > now).length +
               Array.from(secretAuthRateLimitMap.values()).filter((r) => r.lockedUntil > now).length
@@ -3759,11 +4269,15 @@ export function registerVaultRoutes(app: express.Application) {
             mainRevision: vaultRevision,
             secretRevision,
             connectedClients: sseClients.size + secretSseClients.size,
+            mainConnectedStreams: sseClients.size,
+            secretConnectedStreams: secretSseClients.size,
             serverTime: now
           },
           sessions,
-          auditLogs: logs.slice(0, 80),
-          recentActivity: activeMainItems.slice(0, 10).map((it) => ({
+          auditLogs: logs.slice(0, 100),
+          recentLogins: loginEvents,
+          fileAccessLogs: fileAccessEvents,
+          recentActivity: activeMainItems.slice(0, 12).map((it) => ({
             id: it.id,
             name: it.name,
             folder: it.folder || DEFAULT_MAIN_FOLDER,
@@ -3779,6 +4293,123 @@ export function registerVaultRoutes(app: express.Application) {
       });
     } catch {
       return sendVaultError(res, 500, "OVERVIEW_ERROR", "Could not load Vault dashboard overview.");
+    }
+  });
+
+  // Admin Backup & Recovery Snapshot Endpoints
+  app.get("/api/vault/admin/backups", requireVaultAuth, requireVaultAdmin, (_req, res) => {
+    try {
+      const info = listVaultBackupSnapshots();
+      return res.json({
+        success: true,
+        status: info.status,
+        snapshotCount: info.snapshots.length,
+        totalBackupBytes: info.totalBackupBytes,
+        lastBackupAt: info.lastBackupAt,
+        maxSnapshots: MAX_BACKUP_SNAPSHOTS,
+        snapshots: info.snapshots
+      });
+    } catch {
+      return sendVaultError(res, 500, "BACKUP_LIST_ERROR", "Could not list backup snapshots.");
+    }
+  });
+
+  app.post("/api/vault/admin/backups", requireVaultAuth, requireVaultAdmin, (req, res) => {
+    try {
+      const body = parseVaultRequestBody(req);
+      const label = typeof body?.label === "string" && body.label.trim() ? body.label.trim() : "Manual Snapshot";
+      const backup = createVaultBackupSnapshot(label);
+      appendAuditLog(req, "backup_created", "system", "success", `Created verified backup snapshot "${backup.label}" (${backup.fileCount} encrypted file(s)).`);
+      return res.json({ success: true, backup, message: "Backup snapshot created and verified." });
+    } catch {
+      return sendVaultError(res, 500, "BACKUP_CREATE_ERROR", "Could not create backup snapshot.");
+    }
+  });
+
+  app.post("/api/vault/admin/backups/:id/restore", requireVaultAuth, requireVaultAdmin, (req, res) => {
+    try {
+      const snapId = req.params.id;
+      if (!snapId || !/^snap_[a-zA-Z0-9_-]{8,80}$/.test(snapId)) {
+        return sendVaultError(res, 400, "INVALID_SNAPSHOT_ID", "Invalid backup snapshot identifier.");
+      }
+      const snapDir = path.resolve(BACKUP_SNAPSHOTS_DIR, snapId);
+      if (!snapDir.startsWith(BACKUP_SNAPSHOTS_DIR + path.sep) || !fs.existsSync(snapDir)) {
+        return sendVaultError(res, 404, "BACKUP_NOT_FOUND", "Backup snapshot not found.");
+      }
+
+      // Take a pre-restore safety backup so restoring never causes data loss
+      createVaultBackupSnapshot("Auto Pre-Restore Safety");
+
+      const restoreMetaFile = (srcName: string, destPath: string) => {
+        const s = path.join(snapDir, srcName);
+        if (fs.existsSync(s)) {
+          const parsed = JSON.parse(fs.readFileSync(s, "utf-8"));
+          atomicWriteJson(destPath, parsed, true);
+        }
+      };
+
+      restoreMetaFile(path.basename(ITEMS_FILE), ITEMS_FILE);
+      restoreMetaFile(path.basename(FOLDERS_FILE), FOLDERS_FILE);
+      restoreMetaFile(path.basename(SECRET_ITEMS_FILE), SECRET_ITEMS_FILE);
+      restoreMetaFile(path.basename(SECRET_FOLDERS_FILE), SECRET_FOLDERS_FILE);
+      restoreMetaFile(path.basename(SETTINGS_FILE), SETTINGS_FILE);
+
+      const copyMissingBlobs = (srcDir: string, destDir: string) => {
+        if (!fs.existsSync(srcDir)) return;
+        fs.mkdirSync(destDir, { recursive: true });
+        for (const entry of fs.readdirSync(srcDir, { withFileTypes: true })) {
+          if (!entry.isFile()) continue;
+          const destFile = path.join(destDir, entry.name);
+          if (!fs.existsSync(destFile)) {
+            fs.copyFileSync(path.join(srcDir, entry.name), destFile);
+          }
+        }
+      };
+      copyMissingBlobs(path.join(snapDir, "files"), FILES_DIR);
+      copyMissingBlobs(path.join(snapDir, "private_files"), SECRET_FILES_DIR);
+
+      // Invalidate caches and broadcast full real-time sync to both scopes
+      cachedVaultItems = null;
+      cachedVaultFolders = null;
+      cachedSecretItems = null;
+      cachedSecretFolders = null;
+      cachedSettings = null;
+      cachedVaultItemsMtime = 0;
+      cachedVaultFoldersMtime = 0;
+      cachedSecretItemsMtime = 0;
+      cachedSecretFoldersMtime = 0;
+
+      const restoredMainItems = loadVaultItems();
+      const restoredMainFolders = loadVaultFolders(restoredMainItems);
+      const restoredSecretItems = loadSecretItems();
+      const restoredSecretFolders = loadSecretFolders(restoredSecretItems);
+
+      vaultRevision += 1;
+      secretRevision += 1;
+      const ts = Date.now();
+      broadcastVaultEvent("vault:items_sync", { revision: vaultRevision, items: restoredMainItems, timestamp: ts });
+      broadcastVaultEvent("vault:folders_sync", { revision: vaultRevision, folders: restoredMainFolders, timestamp: ts });
+      broadcastSecretEvent("private:items_sync", { revision: secretRevision, items: restoredSecretItems, timestamp: ts });
+      broadcastSecretEvent("private:folders_sync", { revision: secretRevision, folders: restoredSecretFolders, timestamp: ts });
+
+      appendAuditLog(
+        req,
+        "backup_restored",
+        "system",
+        "warning",
+        `Restored Vault state from backup snapshot ${snapId} (pre-restore safety backup created).`
+      );
+      return res.json({
+        success: true,
+        restoredMainCount: restoredMainItems.length,
+        restoredMainFoldersCount: restoredMainFolders.length,
+        restoredSecretCount: restoredSecretItems.length,
+        vaultRevision,
+        secretRevision,
+        message: "Vault restored from backup snapshot. Connected devices updated."
+      });
+    } catch {
+      return sendVaultError(res, 500, "BACKUP_RESTORE_ERROR", "Could not restore backup snapshot.");
     }
   });
 

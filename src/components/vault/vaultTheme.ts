@@ -112,28 +112,28 @@ export function getVaultPalette(rawTheme?: string, isSecret = false): VaultPalet
       divider: isSecret ? 'divide-violet-100' : 'divide-slate-100',
       heading: 'text-slate-950',
       text: 'text-slate-800',
-      muted: 'text-slate-600',
-      subtle: 'text-slate-500',
+      muted: 'text-slate-700',
+      subtle: 'text-slate-600',
       hoverBg: isSecret ? 'hover:bg-violet-50' : 'hover:bg-slate-100',
       subtleSurface: isSecret ? 'bg-violet-50/75' : 'bg-slate-100/90',
       navActive: isSecret
-        ? 'bg-violet-600/10 text-violet-800 font-semibold border border-violet-300/75'
-        : 'bg-brand/10 text-brand font-semibold border border-brand/25',
-      navIdle: 'text-slate-600 hover:text-slate-950 hover:bg-slate-100/90 border border-transparent',
+        ? 'bg-violet-600/10 text-violet-900 font-semibold border border-violet-300/85'
+        : 'bg-brand/10 text-brand font-semibold border border-brand/30',
+      navIdle: 'text-slate-700 hover:text-slate-950 hover:bg-slate-100/90 border border-transparent',
       primaryBtn: isSecret
-        ? 'bg-violet-600 hover:bg-violet-700 text-white shadow-sm shadow-violet-600/20 focus-visible:ring-violet-500/50'
-        : 'bg-brand hover:bg-brand-hover text-white shadow-sm shadow-brand/20 focus-visible:ring-brand/50',
-      secondaryBtn: 'bg-white hover:bg-slate-50 border border-slate-200 text-slate-700 hover:text-slate-950',
+        ? 'bg-violet-600 hover:bg-violet-700 text-white shadow-sm shadow-violet-600/25 focus-visible:ring-violet-500/50'
+        : 'bg-brand hover:bg-brand-hover text-white shadow-sm shadow-brand/25 focus-visible:ring-brand/50',
+      secondaryBtn: 'bg-white hover:bg-slate-50 border border-slate-300/90 text-slate-800 hover:text-slate-950',
       accentText: isSecret ? 'text-violet-700' : 'text-brand',
       accentIconBox: isSecret
         ? 'bg-violet-50 border-violet-200/90 text-violet-700'
         : 'bg-brand/10 border-brand/20 text-brand',
       accentDotColor: isSecret ? '#7C3AED' : 'var(--brand-accent)',
       accentProgress: isSecret ? 'bg-violet-600' : 'bg-brand',
-      focusBorder: isSecret ? 'focus:border-violet-500' : 'focus:border-brand',
+      focusBorder: isSecret ? 'focus:border-violet-600' : 'focus:border-brand',
       input: isSecret
-        ? 'bg-white border-slate-300/90 text-slate-900 placeholder:text-slate-400 focus:bg-white focus:border-violet-600'
-        : 'bg-white border-slate-300/90 text-slate-900 placeholder:text-slate-400 focus:bg-white focus:border-brand',
+        ? 'bg-white border-slate-300 text-slate-950 placeholder:text-slate-500 focus:bg-white focus:border-violet-600'
+        : 'bg-white border-slate-300 text-slate-950 placeholder:text-slate-500 focus:bg-white focus:border-brand',
       selectOption: 'bg-white text-slate-900',
       dropzoneIdle: 'border-slate-300 bg-slate-50 hover:border-slate-400',
       dropzoneActive: isSecret ? 'border-violet-500 bg-violet-50' : 'border-brand bg-brand/5',
@@ -181,20 +181,20 @@ export function getVaultPalette(rawTheme?: string, isSecret = false): VaultPalet
       divider: 'divide-zinc-800',
       heading: 'text-white',
       text: 'text-zinc-100',
-      muted: 'text-zinc-300',
-      subtle: 'text-zinc-400',
+      muted: 'text-zinc-200',
+      subtle: 'text-zinc-300',
       hoverBg: 'hover:bg-zinc-900',
       subtleSurface: 'bg-zinc-900/90',
       navActive: 'bg-white text-black font-semibold border border-white',
-      navIdle: 'text-zinc-300 hover:text-white hover:bg-zinc-900 border border-transparent',
+      navIdle: 'text-zinc-200 hover:text-white hover:bg-zinc-900 border border-transparent',
       primaryBtn: 'bg-white hover:bg-zinc-200 text-black font-semibold focus-visible:ring-zinc-400',
-      secondaryBtn: 'bg-black hover:bg-zinc-900 border border-zinc-700 text-zinc-200 hover:text-white',
+      secondaryBtn: 'bg-black hover:bg-zinc-900 border border-zinc-600 text-zinc-100 hover:text-white',
       accentText: 'text-white',
-      accentIconBox: 'bg-zinc-900 border-zinc-700 text-white',
+      accentIconBox: 'bg-zinc-900 border-zinc-600 text-white',
       accentDotColor: '#F4F4F5',
       accentProgress: 'bg-white',
       focusBorder: 'focus:border-white',
-      input: 'bg-black border-zinc-700 text-white placeholder:text-zinc-500 focus:border-white',
+      input: 'bg-black border-zinc-600 text-white placeholder:text-zinc-400 focus:border-white',
       selectOption: 'bg-[#0C0C0E] text-white',
       dropzoneIdle: 'border-zinc-700 bg-black hover:border-zinc-400',
       dropzoneActive: 'border-white bg-zinc-900',
@@ -247,30 +247,30 @@ export function getVaultPalette(rawTheme?: string, isSecret = false): VaultPalet
     dropdownBg: 'bg-[#101829] border-slate-700/85 shadow-2xl shadow-black/85 text-slate-100',
     border: isSecret ? 'border-violet-400/18' : 'border-slate-800/90',
     divider: isSecret ? 'divide-violet-400/12' : 'divide-slate-800/85',
-    heading: 'text-slate-50',
-    text: 'text-slate-200',
-    muted: 'text-slate-300',
-    subtle: 'text-slate-400',
-    hoverBg: isSecret ? 'hover:bg-violet-500/14' : 'hover:bg-slate-800/80',
-    subtleSurface: isSecret ? 'bg-violet-500/10' : 'bg-slate-800/55',
+    heading: 'text-white',
+    text: 'text-slate-100',
+    muted: 'text-slate-200',
+    subtle: 'text-slate-300/90',
+    hoverBg: isSecret ? 'hover:bg-violet-500/16' : 'hover:bg-slate-800/85',
+    subtleSurface: isSecret ? 'bg-violet-500/12' : 'bg-slate-800/65',
     navActive: isSecret
-      ? 'bg-violet-500/20 text-white font-semibold border border-violet-400/35'
-      : 'bg-blue-500/18 text-white font-semibold border border-blue-400/35',
-    navIdle: 'text-slate-300 hover:text-white hover:bg-slate-800/65 border border-transparent',
+      ? 'bg-violet-500/24 text-white font-semibold border border-violet-400/45'
+      : 'bg-blue-500/22 text-white font-semibold border border-blue-400/45',
+    navIdle: 'text-slate-200 hover:text-white hover:bg-slate-800/75 border border-transparent',
     primaryBtn: isSecret
-      ? 'bg-violet-600 hover:bg-violet-500 text-white shadow-sm shadow-violet-950/50 focus-visible:ring-violet-400/70'
-      : 'bg-blue-600 hover:bg-blue-500 text-white shadow-sm shadow-blue-950/50 focus-visible:ring-blue-400/70',
-    secondaryBtn: 'bg-slate-800/75 hover:bg-slate-700/85 border border-slate-700/90 text-slate-100 hover:text-white',
-    accentText: isSecret ? 'text-violet-300' : 'text-sky-400',
+      ? 'bg-violet-600 hover:bg-violet-500 text-white shadow-sm shadow-violet-950/60 focus-visible:ring-violet-400/70'
+      : 'bg-blue-600 hover:bg-blue-500 text-white shadow-sm shadow-blue-950/60 focus-visible:ring-blue-400/70',
+    secondaryBtn: 'bg-slate-800/85 hover:bg-slate-700/90 border border-slate-600/80 text-slate-100 hover:text-white',
+    accentText: isSecret ? 'text-violet-300' : 'text-sky-300',
     accentIconBox: isSecret
-      ? 'bg-violet-500/16 border-violet-400/32 text-violet-200'
-      : 'bg-blue-500/16 border-blue-400/32 text-sky-300',
+      ? 'bg-violet-500/18 border-violet-400/38 text-violet-200'
+      : 'bg-blue-500/18 border-blue-400/38 text-sky-300',
     accentDotColor: isSecret ? '#A78BFA' : '#38BDF8',
     accentProgress: isSecret ? 'bg-violet-500' : 'bg-blue-500',
     focusBorder: isSecret ? 'focus:border-violet-400' : 'focus:border-sky-400',
     input: isSecret
-      ? 'bg-[#090612] border-violet-400/25 text-white placeholder:text-slate-400 focus:border-violet-400 focus:bg-[#0D081B]'
-      : 'bg-[#080D18] border-slate-700/90 text-white placeholder:text-slate-400 focus:border-sky-400 focus:bg-[#0C1323]',
+      ? 'bg-[#090612] border-violet-400/35 text-white placeholder:text-slate-400 focus:border-violet-400 focus:bg-[#0D081B]'
+      : 'bg-[#080D18] border-slate-600/85 text-white placeholder:text-slate-400 focus:border-sky-400 focus:bg-[#0C1323]',
     selectOption: 'bg-[#0E1525] text-white',
     dropzoneIdle: 'border-slate-700 bg-[#080D18]/80 hover:border-sky-400/60',
     dropzoneActive: isSecret ? 'border-violet-400 bg-violet-500/14' : 'border-sky-400 bg-blue-500/14',

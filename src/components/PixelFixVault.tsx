@@ -285,6 +285,7 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
   useEffect(() => { vaultTokenRef.current = vaultToken; }, [vaultToken]);
   useEffect(() => { vaultExpiresAtRef.current = vaultExpiresAt; }, [vaultExpiresAt]);
   useEffect(() => { privateTokenRef.current = privateToken; }, [privateToken]);
+  useEffect(() => { privateExpiresAtRef.current = privateExpiresAt; }, [privateExpiresAt]);
   useEffect(() => { mainRevisionRef.current = mainRevision; }, [mainRevision]);
   useEffect(() => { secretRevisionRef.current = secretRevision; }, [secretRevision]);
   useEffect(() => { offlineQueueRef.current = offlineQueue; }, [offlineQueue]);
@@ -616,7 +617,7 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
         const vLeft = Math.max(0, Math.round((vExp - now) / 1000));
         setVaultRemainingSec(vLeft);
         if (vLeft <= 0) {
-          clearMainSession('Vault locked automatically after inactivity.', true);
+          clearMainSession('Vault locked automatically after 5 minutes of inactivity.', true);
           return;
         }
       }
@@ -631,23 +632,51 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
     };
     tick();
     const interval = setInterval(tick, 1000);
-    return () => clearInterval(interval);
+    const onResume = () => {
+      if (document.visibilityState === 'visible') tick();
+    };
+    document.addEventListener('visibilitychange', onResume);
+    window.addEventListener('focus', onResume);
+    return () => {
+      clearInterval(interval);
+      document.removeEventListener('visibilitychange', onResume);
+      window.removeEventListener('focus', onResume);
+    };
   }, [isMainUnlocked, vaultExpiresAt, privateExpiresAt, clearMainSession, clearSecretSession]);
 
-  // Activity-gated keepalive: ONLY refreshes expiry when the user genuinely interacts.
-  // Never pings unconditionally on idle tabs so the configured 5-minute auto-lock always fires accurately.
+  // Activity-gated keepalive: ONLY extends expiry on genuine user interaction.
+  // Bypasses the normal 15s throttle when <75s remain so an active user is NEVER prematurely logged out.
+  // Syncs updated expiry timestamps across browser tabs via BroadcastChannel.
   const lastPingRef = useRef<number>(0);
+  const lastMouseSampleRef = useRef<number>(0);
+  const sendActivityPingRef = useRef<(force?: boolean) => Promise<void>>(async () => {});
+
+  const recordUserActivity = useCallback((force = false) => {
+    const now = Date.now();
+    lastUserActivityRef.current = now;
+    void sendActivityPingRef.current(force);
+  }, []);
+
   useEffect(() => {
     if (!isMainUnlocked) return;
     lastUserActivityRef.current = Date.now();
     lastPingRef.current = Date.now();
 
-    const sendActivityPing = async () => {
+    const sendActivityPing = async (force = false) => {
       const now = Date.now();
       if (keepaliveInFlightRef.current) return;
-      if (now - lastPingRef.current < 20_000) return;
-      if (lastUserActivityRef.current <= lastPingRef.current) return;
       if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
+
+      const vLeftMs = (vaultExpiresAtRef.current ?? Infinity) - now;
+      const sLeftMs = privateTokenRef.current && privateExpiresAtRef.current
+        ? privateExpiresAtRef.current - now
+        : Infinity;
+      const nearExpiry = vLeftMs < 75_000 || sLeftMs < 75_000;
+      const minGapMs = force || nearExpiry ? 2_000 : 15_000;
+
+      if (now - lastPingRef.current < minGapMs) return;
+      if (!force && lastUserActivityRef.current <= lastPingRef.current) return;
+
       keepaliveInFlightRef.current = true;
       lastPingRef.current = now;
       try {
@@ -673,18 +702,21 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
               setAllowDownload(res.data.role === 'admin' ? true : res.data.allowDownload);
             }
           }
-          if (typeof res.data.expiresAt === 'number') {
-            setVaultExpiresAt(res.data.expiresAt);
-            vaultExpiresAtRef.current = res.data.expiresAt;
-            setVaultRemainingSec(Math.max(0, Math.round((res.data.expiresAt - ts) / 1000)));
+          const nextVExp = typeof res.data.expiresAt === 'number' ? res.data.expiresAt : undefined;
+          if (nextVExp) {
+            setVaultExpiresAt(nextVExp);
+            vaultExpiresAtRef.current = nextVExp;
+            setVaultRemainingSec(Math.max(0, Math.round((nextVExp - ts) / 1000)));
           }
+          let nextSExp: number | undefined;
           if (res.data.privateActive && res.data.privateToken) {
             setPrivateToken(res.data.privateToken);
             privateTokenRef.current = res.data.privateToken;
             if (typeof res.data.privateExpiresAt === 'number') {
-              setPrivateExpiresAt(res.data.privateExpiresAt);
-              privateExpiresAtRef.current = res.data.privateExpiresAt;
-              setSecretRemainingSec(Math.max(0, Math.round((res.data.privateExpiresAt - ts) / 1000)));
+              nextSExp = res.data.privateExpiresAt;
+              setPrivateExpiresAt(nextSExp);
+              privateExpiresAtRef.current = nextSExp;
+              setSecretRemainingSec(Math.max(0, Math.round((nextSExp - ts) / 1000)));
             }
           } else if (
             privateTokenRef.current &&
@@ -693,21 +725,44 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
           ) {
             clearSecretSession('Secret Vault locked after inactivity.', true);
           }
+          if (nextVExp) {
+            publishVaultBroadcast({
+              sourceId: sourceIdRef.current,
+              scope: 'vault',
+              action: 'activity',
+              expiresAt: nextVExp,
+              privateExpiresAt: nextSExp,
+              timestamp: ts
+            });
+          }
         }
       } finally {
         keepaliveInFlightRef.current = false;
       }
     };
 
-    const handleActivity = () => {
+    sendActivityPingRef.current = sendActivityPing;
+
+    const handleDiscreteActivity = () => {
       lastUserActivityRef.current = Date.now();
-      void sendActivityPing();
+      void sendActivityPing(false);
     };
-    const events: Array<keyof WindowEventMap> = ['pointerdown', 'keydown', 'touchstart', 'scroll'];
-    events.forEach((ev) => window.addEventListener(ev, handleActivity, { passive: true }));
+    const handlePointerMove = () => {
+      const now = Date.now();
+      if (now - lastMouseSampleRef.current < 1_000) return;
+      lastMouseSampleRef.current = now;
+      lastUserActivityRef.current = now;
+      void sendActivityPing(false);
+    };
+    const events: Array<keyof WindowEventMap> = ['pointerdown', 'click', 'keydown', 'input', 'touchstart', 'scroll'];
+    events.forEach((ev) => window.addEventListener(ev, handleDiscreteActivity, { passive: true, capture: true }));
+    window.addEventListener('mousemove', handlePointerMove, { passive: true });
+    window.addEventListener('pointermove', handlePointerMove, { passive: true });
 
     return () => {
-      events.forEach((ev) => window.removeEventListener(ev, handleActivity));
+      events.forEach((ev) => window.removeEventListener(ev, handleDiscreteActivity, true));
+      window.removeEventListener('mousemove', handlePointerMove);
+      window.removeEventListener('pointermove', handlePointerMove);
     };
   }, [isMainUnlocked, clearMainSession, clearSecretSession]);
 
@@ -1006,6 +1061,19 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
     const unsub = subscribeVaultBroadcast(sourceIdRef.current, (msg) => {
       if (msg.scope === 'vault') {
         if (msg.action === 'locked') clearMainSession('Vault locked from another tab.', false);
+        else if (msg.action === 'activity') {
+          const ts = Date.now();
+          if (typeof msg.expiresAt === 'number' && msg.expiresAt > (vaultExpiresAtRef.current ?? 0)) {
+            vaultExpiresAtRef.current = msg.expiresAt;
+            setVaultExpiresAt(msg.expiresAt);
+            setVaultRemainingSec(Math.max(0, Math.round((msg.expiresAt - ts) / 1000)));
+          }
+          if (privateTokenRef.current && typeof msg.privateExpiresAt === 'number' && msg.privateExpiresAt > (privateExpiresAtRef.current ?? 0)) {
+            privateExpiresAtRef.current = msg.privateExpiresAt;
+            setPrivateExpiresAt(msg.privateExpiresAt);
+            setSecretRemainingSec(Math.max(0, Math.round((msg.privateExpiresAt - ts) / 1000)));
+          }
+        }
         else if (msg.action === 'upsert' && msg.item) setMainItems((prev) => upsertItemList(prev, msg.item!));
         else if (msg.action === 'delete' && msg.id) setMainItems((prev) => prev.filter((i) => i.id !== msg.id));
         else if (msg.action === 'folders' && msg.folders) setMainFolders(msg.folders);
@@ -1301,7 +1369,7 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
 
     if (typeof navigator !== 'undefined' && navigator.onLine === false) {
       queueOfflineOp({ scope, method: 'POST', url, body: requestBody, label: payload.name });
-      return { ok: true };
+      return { ok: false, error: 'Offline: change queued locally and NOT saved to the server yet. Reconnect to sync.' };
     }
 
     const res = await vaultRequest(url, {
@@ -1315,9 +1383,10 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
     if (res.status === 403) return { ok: false, error: res.errorMessage || 'Administrator access required.' };
     if (res.networkError) {
       queueOfflineOp({ scope, method: 'POST', url, body: requestBody, label: payload.name });
-      return { ok: true };
+      return { ok: false, error: 'Network error: queued for automatic retry. Reconnect before closing this tab.' };
     }
     if (!res.ok || !res.data?.item) return { ok: false, error: res.errorMessage };
+    recordUserActivity(true);
     const saved: VaultItem = res.data.item;
     if (isSecretScopeActive) {
       setSecretItems((prev) => upsertItemList(prev, saved));
@@ -1334,7 +1403,7 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
       }
       publishVaultBroadcast({ sourceId: sourceIdRef.current, scope: 'vault', action: 'upsert', item: saved, timestamp: Date.now() });
     }
-    showToast('success', payload.id ? 'Note updated.' : 'Encrypted note created.');
+    showToast('success', payload.id ? 'Note saved to server.' : 'Encrypted note saved to server.');
     return { ok: true };
   };
 
@@ -1344,7 +1413,7 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
 
     if (typeof navigator !== 'undefined' && navigator.onLine === false) {
       queueOfflineOp({ scope, method: 'PATCH', url, body: payload, label: `Update ${payload.name}` });
-      return { ok: true };
+      return { ok: false, error: 'Offline: change queued locally and NOT saved to the server yet. Reconnect to sync.' };
     }
 
     const res = await vaultRequest(url, {
@@ -1355,6 +1424,7 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
       retry: false
     });
     if (!res.ok || !res.data?.item) return { ok: false, error: res.errorMessage };
+    recordUserActivity(true);
     const updated: VaultItem = res.data.item;
     if (isSecretScopeActive) {
       setSecretItems((prev) => upsertItemList(prev, updated));
@@ -1371,67 +1441,50 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
       }
       publishVaultBroadcast({ sourceId: sourceIdRef.current, scope: 'vault', action: 'upsert', item: updated, timestamp: Date.now() });
     }
-    showToast('success', 'Item updated.');
+    showToast('success', 'Item updated and saved.');
     return { ok: true };
   };
 
+  // Standard Vault view only moves items to Trash. Permanent deletion is restricted to Admin Panel.
   const handleTrashOrDelete = (item: VaultItem) => {
-    const isPermanent = Boolean(item.deletedAt);
+    if (item.deletedAt) {
+      showToast('info', 'Permanent deletion is restricted to authorized Administrators inside the Admin Panel.');
+      return;
+    }
     setConfirmState({
-      title: isPermanent ? 'Delete Forever?' : 'Move to Trash?',
-      message: isPermanent
-        ? `"${item.name}" and its encrypted data will be permanently removed. This cannot be undone.`
-        : `"${item.name}" will move to Trash. You can restore it anytime.`,
-      confirmLabel: isPermanent ? 'Delete Forever' : 'Move to Trash',
-      tone: 'danger',
+      title: 'Move to Trash?',
+      message: `"${item.name}" will be moved safely to Trash preserving its location and metadata. Only an authorized Administrator can permanently delete it from the Admin Panel.`,
+      confirmLabel: 'Move to Trash',
+      tone: 'warning',
       action: async () => {
-        const url = `${currentApiBase}/items/${encodeURIComponent(item.id)}${isPermanent ? '?permanent=true' : ''}`;
-        const res = await vaultRequest(url, {
+        const res = await vaultRequest(`${currentApiBase}/items/${encodeURIComponent(item.id)}`, {
           method: 'DELETE',
           token: vaultTokenRef.current,
           privateToken: isSecretScopeActive ? privateTokenRef.current : undefined,
           retry: false
         });
-        if (!res.ok) {
-          showToast('error', res.errorMessage || 'Action failed.');
+        if (!res.ok || !res.data?.item) {
+          showToast('error', res.errorMessage || 'Could not move item to Trash.');
           return;
         }
-        if (isPermanent) {
-          if (isSecretScopeActive) {
-            setSecretItems((prev) => prev.filter((i) => i.id !== item.id));
-            if (typeof res.data?.revision === 'number') {
-              secretRevisionRef.current = res.data.revision;
-              setSecretRevision(res.data.revision);
-            }
-            publishVaultBroadcast({ sourceId: sourceIdRef.current, scope: 'private', action: 'delete', id: item.id, timestamp: Date.now() });
-          } else {
-            setMainItems((prev) => prev.filter((i) => i.id !== item.id));
-            if (typeof res.data?.revision === 'number') {
-              mainRevisionRef.current = res.data.revision;
-              setMainRevision(res.data.revision);
-            }
-            publishVaultBroadcast({ sourceId: sourceIdRef.current, scope: 'vault', action: 'delete', id: item.id, timestamp: Date.now() });
+        recordUserActivity(true);
+        const trashed: VaultItem = res.data.item;
+        if (isSecretScopeActive) {
+          setSecretItems((prev) => upsertItemList(prev, trashed));
+          if (typeof res.data?.revision === 'number') {
+            secretRevisionRef.current = res.data.revision;
+            setSecretRevision(res.data.revision);
           }
-          showToast('success', 'Item permanently deleted.');
-        } else if (res.data?.item) {
-          const trashed: VaultItem = res.data.item;
-          if (isSecretScopeActive) {
-            setSecretItems((prev) => upsertItemList(prev, trashed));
-            if (typeof res.data?.revision === 'number') {
-              secretRevisionRef.current = res.data.revision;
-              setSecretRevision(res.data.revision);
-            }
-            publishVaultBroadcast({ sourceId: sourceIdRef.current, scope: 'private', action: 'upsert', item: trashed, timestamp: Date.now() });
-          } else {
-            setMainItems((prev) => upsertItemList(prev, trashed));
-            if (typeof res.data?.revision === 'number') {
-              mainRevisionRef.current = res.data.revision;
-              setMainRevision(res.data.revision);
-            }
-            publishVaultBroadcast({ sourceId: sourceIdRef.current, scope: 'vault', action: 'upsert', item: trashed, timestamp: Date.now() });
+          publishVaultBroadcast({ sourceId: sourceIdRef.current, scope: 'private', action: 'upsert', item: trashed, timestamp: Date.now() });
+        } else {
+          setMainItems((prev) => upsertItemList(prev, trashed));
+          if (typeof res.data?.revision === 'number') {
+            mainRevisionRef.current = res.data.revision;
+            setMainRevision(res.data.revision);
           }
-          showToast('success', 'Moved to Trash.');
+          publishVaultBroadcast({ sourceId: sourceIdRef.current, scope: 'vault', action: 'upsert', item: trashed, timestamp: Date.now() });
         }
+        showToast('success', 'Moved to Trash. Restore anytime.');
         setPreviewItem((prev) => (prev?.id === item.id ? null : prev));
       }
     });
@@ -1448,65 +1501,59 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
       showToast('error', res.errorMessage || 'Could not restore item.');
       return;
     }
+    recordUserActivity(true);
     const restored: VaultItem = res.data.item;
     if (isSecretScopeActive) {
       setSecretItems((prev) => upsertItemList(prev, restored));
+      if (Array.isArray(res.data.folders)) setSecretFolders(res.data.folders);
       if (typeof res.data.revision === 'number') {
         secretRevisionRef.current = res.data.revision;
         setSecretRevision(res.data.revision);
       }
-      publishVaultBroadcast({ sourceId: sourceIdRef.current, scope: 'private', action: 'upsert', item: restored, timestamp: Date.now() });
+      publishVaultBroadcast({ sourceId: sourceIdRef.current, scope: 'private', action: 'sync', timestamp: Date.now() });
     } else {
       setMainItems((prev) => upsertItemList(prev, restored));
+      if (Array.isArray(res.data.folders)) setMainFolders(res.data.folders);
       if (typeof res.data.revision === 'number') {
         mainRevisionRef.current = res.data.revision;
         setMainRevision(res.data.revision);
       }
-      publishVaultBroadcast({ sourceId: sourceIdRef.current, scope: 'vault', action: 'upsert', item: restored, timestamp: Date.now() });
+      publishVaultBroadcast({ sourceId: sourceIdRef.current, scope: 'vault', action: 'sync', timestamp: Date.now() });
     }
     setPreviewItem((prev) => (prev?.id === item.id ? null : prev));
     showToast('success', `Restored to ${restored.folder || 'Vault'}.`);
   };
 
-  const handleEmptyTrash = () => {
-    const count = isSecretScopeActive
-      ? secretItems.filter((i) => i.deletedAt).length
-      : mainItems.filter((i) => i.deletedAt).length;
-    if (count === 0) return;
-    setConfirmState({
-      title: 'Empty Trash?',
-      message: `Permanently delete ${count} item${count === 1 ? '' : 's'} from ${isSecretScopeActive ? 'Secret Vault' : 'Main Vault'} Trash? This cannot be undone.`,
-      confirmLabel: 'Empty Trash',
-      tone: 'danger',
-      action: async () => {
-        const res = await vaultRequest(`${currentApiBase}/trash/empty`, {
-          method: 'POST',
-          token: vaultTokenRef.current,
-          privateToken: isSecretScopeActive ? privateTokenRef.current : undefined,
-          retry: false
-        });
-        if (!res.ok) {
-          showToast('error', res.errorMessage || 'Could not empty Trash.');
-          return;
-        }
-        if (isSecretScopeActive) {
-          setSecretItems((prev) => prev.filter((i) => !i.deletedAt));
-          if (typeof res.data?.revision === 'number') {
-            secretRevisionRef.current = res.data.revision;
-            setSecretRevision(res.data.revision);
-          }
-          publishVaultBroadcast({ sourceId: sourceIdRef.current, scope: 'private', action: 'sync', timestamp: Date.now() });
-        } else {
-          setMainItems((prev) => prev.filter((i) => !i.deletedAt));
-          if (typeof res.data?.revision === 'number') {
-            mainRevisionRef.current = res.data.revision;
-            setMainRevision(res.data.revision);
-          }
-          publishVaultBroadcast({ sourceId: sourceIdRef.current, scope: 'vault', action: 'sync', timestamp: Date.now() });
-        }
-        showToast('success', 'Trash emptied.');
-      }
+  const handleRestoreFolder = async (folder: VaultFolder) => {
+    const res = await vaultRequest(`${currentApiBase}/folders/${encodeURIComponent(folder.id)}/restore`, {
+      method: 'POST',
+      token: vaultTokenRef.current,
+      privateToken: isSecretScopeActive ? privateTokenRef.current : undefined,
+      retry: false
     });
+    if (!res.ok) {
+      showToast('error', res.errorMessage || 'Could not restore folder.');
+      return;
+    }
+    recordUserActivity(true);
+    if (isSecretScopeActive) {
+      if (Array.isArray(res.data?.folders)) setSecretFolders(res.data.folders);
+      if (Array.isArray(res.data?.items)) setSecretItems(res.data.items);
+      if (typeof res.data?.revision === 'number') {
+        secretRevisionRef.current = res.data.revision;
+        setSecretRevision(res.data.revision);
+      }
+      publishVaultBroadcast({ sourceId: sourceIdRef.current, scope: 'private', action: 'sync', timestamp: Date.now() });
+    } else {
+      if (Array.isArray(res.data?.folders)) setMainFolders(res.data.folders);
+      if (Array.isArray(res.data?.items)) setMainItems(res.data.items);
+      if (typeof res.data?.revision === 'number') {
+        mainRevisionRef.current = res.data.revision;
+        setMainRevision(res.data.revision);
+      }
+      publishVaultBroadcast({ sourceId: sourceIdRef.current, scope: 'vault', action: 'sync', timestamp: Date.now() });
+    }
+    showToast('success', `Restored folder "${folder.name}" and its contents.`);
   };
 
   const handleSaveFolder = async (payload: { id?: string; name: string; parentId: string | null; color: string }) => {
@@ -1525,6 +1572,7 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
       retry: false
     });
     if (!res.ok) return { ok: false, error: res.errorMessage };
+    recordUserActivity(true);
     if (Array.isArray(res.data?.folders)) {
       if (isSecretScopeActive) {
         setSecretFolders(res.data.folders);
@@ -1550,15 +1598,15 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
         }
       }
     }
-    showToast('success', isEdit ? 'Folder updated.' : 'Folder created.');
+    showToast('success', isEdit ? 'Folder updated and saved.' : 'Folder created and saved.');
     return { ok: true };
   };
 
   const handleDeleteFolder = (folder: VaultFolder) => {
     setConfirmState({
-      title: `Delete "${folder.name}"?`,
-      message: 'Files inside this folder will be moved safely to the parent or default folder instead of being deleted.',
-      confirmLabel: 'Delete Folder',
+      title: `Move "${folder.name}" to Trash?`,
+      message: 'This folder, any nested subfolders, and all files inside will be moved safely to Trash with their structure intact. You can restore them anytime.',
+      confirmLabel: 'Move to Trash',
       tone: 'warning',
       action: async () => {
         const res = await vaultRequest(`${currentApiBase}/folders/${encodeURIComponent(folder.id)}`, {
@@ -1568,9 +1616,10 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
           retry: false
         });
         if (!res.ok) {
-          showToast('error', res.errorMessage || 'Could not delete folder.');
+          showToast('error', res.errorMessage || 'Could not move folder to Trash.');
           return;
         }
+        recordUserActivity(true);
         if (isSecretScopeActive) {
           if (Array.isArray(res.data?.folders)) setSecretFolders(res.data.folders);
           if (Array.isArray(res.data?.items)) setSecretItems(res.data.items);
@@ -1590,7 +1639,7 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
           if (activeView === folder.name) setActiveView('ALL');
           publishVaultBroadcast({ sourceId: sourceIdRef.current, scope: 'vault', action: 'sync', timestamp: Date.now() });
         }
-        showToast('success', 'Folder removed.');
+        showToast('success', 'Folder moved to Trash.');
       }
     });
   };
@@ -1665,13 +1714,22 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
   // ---------------------------------------------------------------------------
 
   const activeItemsSource = isSecretScopeActive ? secretItems : mainItems;
-  const activeFoldersSource = isSecretScopeActive ? secretFolders : mainFolders;
-  const currentTrashCount = useMemo(() => activeItemsSource.filter((i) => Boolean(i.deletedAt)).length, [activeItemsSource]);
-  const mainTrashCount = useMemo(() => mainItems.filter((i) => Boolean(i.deletedAt)).length, [mainItems]);
+  const activeFoldersRaw = isSecretScopeActive ? secretFolders : mainFolders;
+  const activeFoldersSource = useMemo(() => activeFoldersRaw.filter((f) => !f.deletedAt), [activeFoldersRaw]);
+  const trashedFoldersSource = useMemo(() => activeFoldersRaw.filter((f) => Boolean(f.deletedAt)), [activeFoldersRaw]);
+  const activeMainFoldersOnly = useMemo(() => mainFolders.filter((f) => !f.deletedAt), [mainFolders]);
+  const activeSecretFoldersOnly = useMemo(() => secretFolders.filter((f) => !f.deletedAt), [secretFolders]);
+
+  const currentTrashFileCount = useMemo(() => activeItemsSource.filter((i) => Boolean(i.deletedAt)).length, [activeItemsSource]);
+  const currentTrashCount = currentTrashFileCount + trashedFoldersSource.length;
+  const mainTrashCount = useMemo(
+    () => mainItems.filter((i) => Boolean(i.deletedAt)).length + mainFolders.filter((f) => Boolean(f.deletedAt)).length,
+    [mainItems, mainFolders]
+  );
 
   const orderedFolders = useMemo(() => buildFolderTree(activeFoldersSource), [activeFoldersSource]);
-  const mainFolderTree = useMemo(() => buildFolderTree(mainFolders), [mainFolders]);
-  const secretFolderTree = useMemo(() => buildFolderTree(secretFolders), [secretFolders]);
+  const mainFolderTree = useMemo(() => buildFolderTree(activeMainFoldersOnly), [activeMainFoldersOnly]);
+  const secretFolderTree = useMemo(() => buildFolderTree(activeSecretFoldersOnly), [activeSecretFoldersOnly]);
 
   const visibleFolderCounts = useMemo(() => {
     const counts: Record<string, number> = {};
@@ -2213,15 +2271,21 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
 
             {!isSecretScopeActive && vaultExpiresAt && (
               <span
-                title="Main Vault auto-locks after 5 minutes of inactivity"
-                className={`hidden md:inline-flex items-center gap-1.5 text-xs font-mono px-2.5 h-9 rounded-lg border tabular-nums whitespace-nowrap shrink-0 transition-colors ${
-                  vaultRemainingSec <= 60
+                title="Main Vault auto-locks after 5 minutes of genuine inactivity"
+                className={`inline-flex items-center gap-1.5 text-[11px] sm:text-xs font-mono px-2 sm:px-2.5 h-8 sm:h-9 rounded-lg border tabular-nums whitespace-nowrap shrink-0 transition-colors ${
+                  vaultRemainingSec <= 20
                     ? p.isMono
-                      ? 'border-white/70 bg-zinc-900 text-white'
+                      ? 'border-white bg-zinc-900 text-white'
                       : p.isLight
-                        ? 'border-amber-300 bg-amber-50 text-amber-800'
-                        : 'border-amber-400/45 bg-amber-500/12 text-amber-300'
-                    : `${p.border} ${p.subtleSurface} ${p.muted}`
+                        ? 'border-rose-300 bg-rose-50 text-rose-800'
+                        : 'border-rose-400/55 bg-rose-500/15 text-rose-200'
+                    : vaultRemainingSec <= 60
+                      ? p.isMono
+                        ? 'border-white/70 bg-zinc-900 text-white'
+                        : p.isLight
+                          ? 'border-amber-300 bg-amber-50 text-amber-900'
+                          : 'border-amber-400/50 bg-amber-500/14 text-amber-200'
+                      : `${p.border} ${p.subtleSurface} ${p.muted}`
                 }`}
               >
                 <Clock size={12} /> {formatCountdown(vaultRemainingSec)}
@@ -2231,15 +2295,21 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
             {isSecretScopeActive && (
               <>
                 <span
-                  title="Secret Vault auto-locks after inactivity"
-                  className={`hidden md:inline-flex items-center gap-1.5 text-xs font-mono px-2.5 h-9 rounded-lg border tabular-nums whitespace-nowrap shrink-0 transition-colors ${
-                    secretRemainingSec <= 60
+                  title="Secret Vault auto-locks after 5 minutes of genuine inactivity"
+                  className={`inline-flex items-center gap-1.5 text-[11px] sm:text-xs font-mono px-2 sm:px-2.5 h-8 sm:h-9 rounded-lg border tabular-nums whitespace-nowrap shrink-0 transition-colors ${
+                    secretRemainingSec <= 20
                       ? p.isMono
-                        ? 'border-white/70 bg-zinc-900 text-white'
+                        ? 'border-white bg-zinc-900 text-white'
                         : p.isLight
-                          ? 'border-amber-300 bg-amber-50 text-amber-800'
-                          : 'border-amber-400/45 bg-amber-500/12 text-amber-300'
-                      : `${p.border} ${p.subtleSurface} ${p.accentText}`
+                          ? 'border-rose-300 bg-rose-50 text-rose-800'
+                          : 'border-rose-400/55 bg-rose-500/15 text-rose-200'
+                      : secretRemainingSec <= 60
+                        ? p.isMono
+                          ? 'border-white/70 bg-zinc-900 text-white'
+                          : p.isLight
+                            ? 'border-amber-300 bg-amber-50 text-amber-900'
+                            : 'border-amber-400/50 bg-amber-500/14 text-amber-200'
+                        : `${p.border} ${p.subtleSurface} ${p.accentText}`
                   }`}
                 >
                   <Clock size={12} /> {formatCountdown(secretRemainingSec)}
@@ -2529,63 +2599,154 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
                 </div>
               )}
 
-              {inTrash && isAdmin && (
-                <div className={`flex flex-wrap items-center justify-between gap-3 px-4 py-3 rounded-xl border ${p.warningBox}`}>
-                  <span className="text-xs">Items in Trash can be restored or permanently erased.</span>
-                  {currentTrashCount > 0 && (
-                    <button
-                      type="button"
-                      onClick={handleEmptyTrash}
-                      className={`h-8 px-3 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer ${p.dangerBtn}`}
-                    >
-                      <Trash2 size={13} /> Empty Trash ({currentTrashCount})
-                    </button>
+              {/* Pending Offline Sync Warning Banner */}
+              {offlineQueue.length > 0 && (
+                <div className={`flex flex-wrap items-center justify-between gap-2 px-4 py-3 rounded-xl border text-xs ${p.warningBox}`}>
+                  <span>{offlineQueue.length} offline change{offlineQueue.length === 1 ? '' : 's'} pending server sync. Changes are not permanently saved until synced.</span>
+                  <button
+                    type="button"
+                    onClick={() => void flushOfflineQueue()}
+                    className={`h-8 px-3 rounded-lg text-xs font-semibold cursor-pointer ${p.secondaryBtn}`}
+                  >
+                    Retry Sync
+                  </button>
+                </div>
+              )}
+
+              {/* Trash Policy Banner + Trashed Folders Recovery List */}
+              {inTrash && (
+                <div className="space-y-3">
+                  <div className={`flex flex-wrap items-center justify-between gap-3 px-4 py-3 rounded-xl border ${p.infoBox}`}>
+                    <div className="flex items-start gap-2.5 text-xs">
+                      <ShieldCheck size={15} className={`shrink-0 mt-0.5 ${p.accentText}`} />
+                      <span className="leading-relaxed">
+                        Trash never auto-deletes. Restore files or folders anytime; permanent deletion is restricted to authorized Administrators inside the Admin Panel.
+                      </span>
+                    </div>
+                  </div>
+                  {trashedFoldersSource.length > 0 && (
+                    <div className={`rounded-2xl border overflow-hidden ${p.panel}`}>
+                      <div className={`px-4 py-2.5 border-b flex items-center justify-between text-xs font-semibold ${p.border} ${p.tableHeadBg}`}>
+                        <span>Trashed Folders ({trashedFoldersSource.length})</span>
+                        <span className={`font-normal ${p.subtle}`}>Hierarchy preserved</span>
+                      </div>
+                      <div className={`divide-y ${p.divider}`}>
+                        {trashedFoldersSource.map((tf) => (
+                          <div key={tf.id} className="px-4 py-3 flex items-center justify-between gap-3">
+                            <div className="flex items-center gap-2.5 min-w-0">
+                              <FolderOpen size={16} className={p.accentText} />
+                              <div className="min-w-0">
+                                <div className={`text-sm font-medium truncate ${p.heading}`}>{tf.name}</div>
+                                <div className={`text-[11px] truncate ${p.subtle}`}>
+                                  Deleted {formatShortDate(tf.deletedAt || tf.updatedAt)}
+                                  {tf.trashedBy ? ` · by ${tf.trashedBy}` : ''}
+                                </div>
+                              </div>
+                            </div>
+                            {isAdmin && (
+                              <button
+                                type="button"
+                                onClick={() => void handleRestoreFolder(tf)}
+                                className={`h-8 px-3 rounded-lg text-xs font-medium inline-flex items-center gap-1.5 shrink-0 cursor-pointer ${p.secondaryBtn}`}
+                              >
+                                <RotateCcw size={13} /> Restore
+                              </button>
+                            )}
+                          </div>
+                        ))}
+                      </div>
+                    </div>
                   )}
                 </div>
               )}
 
-              {/* Empty / Grid / List */}
-              {filteredItems.length === 0 ? (
-                <div className={`rounded-2xl border p-12 text-center space-y-3 ${p.panel}`}>
-                  <div className={`w-12 h-12 rounded-2xl border flex items-center justify-center mx-auto ${p.emptyIconBox}`}>
-                    {inTrash ? <Trash2 size={22} /> : <FolderOpen size={22} />}
+              {/* Quick Folder Square Cards when browsing ALL in Grid mode */}
+              {!inTrash && viewMode === 'grid' && !searchQuery && typeFilter === 'all' && ((isSecretScopeActive && activeSecretFolder === 'ALL') || (!isSecretScopeActive && activeView === 'ALL')) && activeFoldersSource.length > 0 && (
+                <div className="space-y-2.5">
+                  <div className={`text-xs font-semibold tracking-wide uppercase ${p.subtle}`}>
+                    Folders ({activeFoldersSource.length})
                   </div>
-                  <div className={`text-sm font-medium ${p.heading}`}>
-                    {inTrash ? 'Trash is empty' : searchQuery ? 'No matching files' : 'No files in this location yet'}
+                  <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-3">
+                    {activeFoldersSource.map((fld) => (
+                      <button
+                        key={fld.id}
+                        type="button"
+                        onClick={() => {
+                          recordUserActivity(false);
+                          if (isSecretScopeActive) setActiveSecretFolder(fld.name);
+                          else setActiveView(fld.name);
+                        }}
+                        className={`group rounded-2xl border p-3.5 flex flex-col justify-between aspect-[4/3] text-left transition-[transform,border-color,box-shadow] duration-200 hover:-translate-y-0.5 cursor-pointer min-w-0 ${p.panel} ${p.cardHover}`}
+                      >
+                        <div className="flex items-center justify-between w-full">
+                          <span
+                            className={`w-9 h-9 rounded-xl border flex items-center justify-center shrink-0 transition-transform group-hover:scale-105 ${p.panelAlt}`}
+                            style={{ borderColor: p.isMono ? undefined : `${fld.color || p.accentDotColor}44` }}
+                          >
+                            <FolderOpen size={17} style={{ color: p.isMono ? undefined : (fld.color || p.accentDotColor) }} />
+                          </span>
+                          <span className={`text-[11px] font-mono tabular-nums ${p.subtle}`}>
+                            {visibleFolderCounts[fld.name] || 0}
+                          </span>
+                        </div>
+                        <div className="min-w-0 w-full">
+                          <div className={`text-xs font-semibold truncate ${p.heading}`}>{fld.name}</div>
+                          <div className={`text-[11px] ${p.subtle}`}>
+                            {visibleFolderCounts[fld.name] || 0} item{(visibleFolderCounts[fld.name] || 0) === 1 ? '' : 's'}
+                          </div>
+                        </div>
+                      </button>
+                    ))}
                   </div>
-                  <p className={`text-xs max-w-sm mx-auto ${p.muted}`}>
-                    {inTrash
-                      ? 'Deleted items appear here until permanently cleared.'
-                      : searchQuery
-                        ? 'Try a different keyword or clear the active filter.'
-                        : isAdmin
-                          ? 'Upload encrypted files or create a secure note to get started.'
-                          : 'No files are stored in this folder yet.'}
-                  </p>
-                  {!inTrash && !searchQuery && isAdmin && (
-                    <div className="flex items-center justify-center gap-2 pt-2">
-                      <button type="button" onClick={() => setEditorItem(null)} className={`h-9 px-4 rounded-xl text-xs font-medium cursor-pointer ${p.secondaryBtn}`}>
-                        New Note
-                      </button>
-                      <button type="button" onClick={() => setUploadOpen(true)} className={`h-9 px-4 rounded-xl text-xs font-semibold cursor-pointer ${p.primaryBtn}`}>
-                        Upload Files
-                      </button>
-                    </div>
-                  )}
                 </div>
+              )}
+
+              {/* Empty / Square-Box Grid / Responsive Non-Overlapping Table */}
+              {filteredItems.length === 0 ? (
+                inTrash && trashedFoldersSource.length > 0 ? null : (
+                  <div className={`rounded-2xl border p-10 sm:p-12 text-center space-y-3 ${p.panel}`}>
+                    <div className={`w-12 h-12 rounded-2xl border flex items-center justify-center mx-auto ${p.emptyIconBox}`}>
+                      {inTrash ? <Trash2 size={22} /> : <FolderOpen size={22} />}
+                    </div>
+                    <div className={`text-sm font-medium ${p.heading}`}>
+                      {inTrash ? 'Trash is empty' : searchQuery ? 'No matching files' : 'No files in this location yet'}
+                    </div>
+                    <p className={`text-xs max-w-sm mx-auto ${p.muted}`}>
+                      {inTrash
+                        ? 'Deleted files and folders are preserved here until restored or removed by an Administrator.'
+                        : searchQuery
+                          ? 'Try a different keyword or clear the active filter.'
+                          : isAdmin
+                            ? 'Upload encrypted files or create a secure note to get started.'
+                            : 'No files are stored in this folder yet.'}
+                    </p>
+                    {!inTrash && !searchQuery && isAdmin && (
+                      <div className="flex items-center justify-center gap-2 pt-2">
+                        <button type="button" onClick={() => setEditorItem(null)} className={`h-9 px-4 rounded-xl text-xs font-medium cursor-pointer ${p.secondaryBtn}`}>
+                          New Note
+                        </button>
+                        <button type="button" onClick={() => setUploadOpen(true)} className={`h-9 px-4 rounded-xl text-xs font-semibold cursor-pointer ${p.primaryBtn}`}>
+                          Upload Files
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                )
               ) : viewMode === 'grid' ? (
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4 vault-fade-up">
+                <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-3 sm:gap-4 vault-fade-up">
                   {pagedItems.map((item) => (
                     <div
                       key={item.id}
-                      onClick={() => setPreviewItem(item)}
-                      className={`group vault-card-opt rounded-2xl border p-4 flex flex-col gap-3 transition-[transform,border-color,box-shadow] duration-200 ease-out hover:-translate-y-0.5 cursor-pointer ${p.panel} ${p.cardHover}`}
+                      onClick={() => { recordUserActivity(false); setPreviewItem(item); }}
+                      className={`group vault-card-opt relative rounded-2xl border p-3.5 sm:p-4 flex flex-col justify-between aspect-square min-w-0 transition-[transform,border-color,box-shadow] duration-200 ease-out hover:-translate-y-0.5 cursor-pointer ${p.panel} ${p.cardHover}`}
                     >
-                      <div className="flex items-start justify-between gap-2">
-                        <div className={`w-10 h-10 rounded-xl border flex items-center justify-center transition-transform duration-200 group-hover:scale-105 ${p.panelAlt}`}>
-                          {getFileIcon(item, isSecretScopeActive, p.isMono, p.isLight)}
-                        </div>
-                        <div className="relative">
+                      {/* Top row: Encryption mark + Action menu */}
+                      <div className="flex items-center justify-between gap-1 shrink-0">
+                        <span className={`inline-flex items-center gap-1 text-[10px] font-medium truncate ${p.subtle}`}>
+                          {item.encrypted && <ShieldCheck size={12} className={`shrink-0 ${p.accentText}`} />}
+                          <span className="truncate">{getItemTypeLabel(item)}</span>
+                        </span>
+                        <div className="relative shrink-0">
                           <button
                             type="button"
                             onClick={(e) => {
@@ -2593,7 +2754,7 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
                               setOpenMenuId((curr) => (curr === item.id ? null : item.id));
                             }}
                             aria-label="Item actions"
-                            className={`w-8 h-8 rounded-lg flex items-center justify-center cursor-pointer ${p.muted} ${p.hoverBg}`}
+                            className={`w-7 h-7 sm:w-8 sm:h-8 rounded-lg flex items-center justify-center cursor-pointer ${p.muted} ${p.hoverBg}`}
                           >
                             <MoreVertical size={15} />
                           </button>
@@ -2625,80 +2786,148 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
                                   <RotateCcw size={13} /> Restore
                                 </button>
                               )}
-                              {isAdmin && (
+                              {isAdmin && !inTrash && (
                                 <button type="button" onClick={() => { handleTrashOrDelete(item); setOpenMenuId(null); }} className={`w-full px-3 py-2 text-xs flex items-center gap-2 cursor-pointer ${p.isMono ? '' : p.isLight ? 'text-rose-700' : 'text-rose-400'} ${p.hoverBg}`}>
-                                  <Trash2 size={13} /> {inTrash ? 'Delete Forever' : 'Move to Trash'}
+                                  <Trash2 size={13} /> Move to Trash
                                 </button>
                               )}
                             </div>
                           )}
                         </div>
                       </div>
-                      <div className="min-w-0 flex-1">
-                        <div className={`text-sm font-medium truncate ${p.heading}`}>{item.name}</div>
-                        <div className={`text-xs line-clamp-2 mt-1 min-h-[2rem] ${p.muted}`}>
-                          {item.description || item.originalFileName || getItemTypeLabel(item)}
+
+                      {/* Centered Icon Box */}
+                      <div className="flex-1 flex flex-col items-center justify-center gap-2.5 min-h-0 px-1 py-2">
+                        <div className={`w-12 h-12 sm:w-14 sm:h-14 rounded-2xl border flex items-center justify-center shrink-0 transition-transform duration-200 group-hover:scale-105 ${p.panelAlt}`}>
+                          {getFileIcon(item, isSecretScopeActive, p.isMono, p.isLight)}
+                        </div>
+                        <div className={`text-xs sm:text-[13px] font-semibold text-center line-clamp-2 leading-snug break-words w-full ${p.heading}`}>
+                          {item.name}
                         </div>
                       </div>
-                      <div className={`pt-2.5 border-t flex items-center justify-between text-[11px] tabular-nums ${p.border} ${p.subtle}`}>
-                        <span className="inline-flex items-center gap-1">
-                          {item.encrypted && <ShieldCheck size={11} className={p.accentText} />}
-                          {formatBytes(item.sizeBytes)}
-                        </span>
-                        <span>{formatShortDate(item.updatedAt)}</span>
+
+                      {/* Footer Metadata */}
+                      <div className={`pt-2 border-t flex items-center justify-between gap-2 text-[10px] sm:text-[11px] tabular-nums shrink-0 ${p.border} ${p.subtle}`}>
+                        <span className="truncate">{formatBytes(item.sizeBytes)}</span>
+                        <span className="shrink-0">{formatShortDate(inTrash ? (item.deletedAt || item.updatedAt) : item.updatedAt)}</span>
                       </div>
                     </div>
                   ))}
                 </div>
               ) : (
                 <div className={`rounded-2xl border overflow-hidden vault-fade-up ${p.panel}`}>
-                  <div className="overflow-x-auto">
-                    <table className="w-full text-left text-xs">
+                  {/* Mobile Stacked List (< md) — Zero overlapping columns */}
+                  <div className={`md:hidden divide-y ${p.divider}`}>
+                    {pagedItems.map((item) => (
+                      <div
+                        key={item.id}
+                        onClick={() => { recordUserActivity(false); setPreviewItem(item); }}
+                        className={`p-3.5 space-y-2.5 cursor-pointer ${p.tableRowHover}`}
+                      >
+                        <div className="flex items-start gap-3 min-w-0">
+                          <div className={`w-9 h-9 rounded-xl border flex items-center justify-center shrink-0 mt-0.5 ${p.panelAlt}`}>
+                            {getFileIcon(item, isSecretScopeActive, p.isMono, p.isLight)}
+                          </div>
+                          <div className="min-w-0 flex-1">
+                            <div className={`text-sm font-medium leading-snug break-words flex items-start gap-1.5 ${p.heading}`}>
+                              <span className="line-clamp-2">{item.name}</span>
+                              {item.encrypted && <ShieldCheck size={12} className={`shrink-0 mt-1 ${p.accentText}`} />}
+                            </div>
+                            <div className={`text-[11px] mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 tabular-nums ${p.subtle}`}>
+                              <span className="truncate max-w-[160px]">{inTrash ? (item.originalFolder || item.folder || '—') : (item.folder || '—')}</span>
+                              <span aria-hidden="true">·</span>
+                              <span>{formatBytes(item.sizeBytes)}</span>
+                              <span aria-hidden="true">·</span>
+                              <span>{formatShortDate(inTrash ? (item.deletedAt || item.updatedAt) : item.updatedAt)}</span>
+                            </div>
+                          </div>
+                        </div>
+                        <div className="flex items-center justify-end gap-1.5 pt-1" onClick={(e) => e.stopPropagation()}>
+                          {inTrash ? (
+                            isAdmin && (
+                              <button type="button" onClick={() => void handleRestoreItem(item)} className={`h-8 px-3 rounded-lg text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer ${p.secondaryBtn}`}>
+                                <RotateCcw size={13} /> Restore
+                              </button>
+                            )
+                          ) : (
+                            <>
+                              {canDownload && (
+                                <button type="button" onClick={() => void handleDownloadItem(item)} title="Download" className={`w-9 h-9 rounded-lg flex items-center justify-center cursor-pointer ${p.secondaryBtn}`}>
+                                  <Download size={14} />
+                                </button>
+                              )}
+                              {isAdmin && item.fileType === 'text' && (
+                                <button type="button" onClick={() => setEditorItem(item)} title="Edit" className={`w-9 h-9 rounded-lg flex items-center justify-center cursor-pointer ${p.secondaryBtn}`}>
+                                  <Pencil size={14} />
+                                </button>
+                              )}
+                              {isAdmin && (
+                                <button type="button" onClick={() => setRenameItem(item)} title="Rename / Move" className={`w-9 h-9 rounded-lg flex items-center justify-center cursor-pointer ${p.secondaryBtn}`}>
+                                  <FolderOpen size={14} />
+                                </button>
+                              )}
+                              {isAdmin && (
+                                <button type="button" onClick={() => handleTrashOrDelete(item)} title="Move to Trash" className={`w-9 h-9 rounded-lg border flex items-center justify-center cursor-pointer ${p.dangerTextBtn}`}>
+                                  <Trash2 size={14} />
+                                </button>
+                              )}
+                            </>
+                          )}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+
+                  {/* Tablet / Desktop Fixed-Layout Table (md+) — Guaranteed Zero Overlap */}
+                  <div className="hidden md:block overflow-x-auto">
+                    <table className="w-full min-w-[700px] table-fixed text-left text-xs border-collapse">
                       <thead className={`border-b ${p.border} ${p.tableHeadBg}`}>
                         <tr>
-                          <th className="py-3 px-4 font-medium">Name</th>
-                          <th className="py-3 px-3 font-medium hidden md:table-cell">Folder</th>
-                          <th className="py-3 px-3 font-medium hidden sm:table-cell">Size</th>
-                          <th className="py-3 px-3 font-medium hidden lg:table-cell">Updated</th>
-                          <th className="py-3 px-4 font-medium text-right">Actions</th>
+                          <th className="w-[38%] py-3 px-4 font-semibold">Name</th>
+                          <th className="w-[20%] py-3 px-3 font-semibold">{inTrash ? 'Original Folder' : 'Folder'}</th>
+                          <th className="w-[11%] py-3 px-3 font-semibold">Size</th>
+                          <th className="w-[15%] py-3 px-3 font-semibold">{inTrash ? 'Deleted' : 'Updated'}</th>
+                          <th className="w-[16%] py-3 px-4 font-semibold text-right">Actions</th>
                         </tr>
                       </thead>
                       <tbody className={`divide-y ${p.divider}`}>
                         {pagedItems.map((item) => (
                           <tr
                             key={item.id}
-                            onClick={() => setPreviewItem(item)}
+                            onClick={() => { recordUserActivity(false); setPreviewItem(item); }}
                             className={`transition-colors cursor-pointer ${p.tableRowHover}`}
                           >
-                            <td className="py-3 px-4">
-                              <div className="flex items-center gap-3 min-w-0 max-w-xs sm:max-w-md">
+                            <td className="py-3 px-4 overflow-hidden">
+                              <div className="flex items-center gap-3 min-w-0">
                                 {getFileIcon(item, isSecretScopeActive, p.isMono, p.isLight)}
-                                <div className="min-w-0">
-                                  <div className={`text-sm font-medium truncate flex items-center gap-1.5 ${p.heading}`}>
+                                <div className="min-w-0 flex-1">
+                                  <div className={`text-sm font-medium flex items-center gap-1.5 min-w-0 ${p.heading}`}>
                                     <span className="truncate">{item.name}</span>
                                     {item.encrypted && <ShieldCheck size={12} className={`shrink-0 ${p.accentText}`} />}
                                   </div>
-                                  <div className={`text-[11px] truncate ${p.muted}`}>
+                                  <div className={`text-[11px] truncate ${p.subtle}`}>
                                     {item.description || getItemTypeLabel(item)}
                                   </div>
                                 </div>
                               </div>
                             </td>
-                            <td className={`py-3 px-3 hidden md:table-cell max-w-[160px] truncate ${p.muted}`}>
-                              {item.folder || '—'}
+                            <td className={`py-3 px-3 overflow-hidden ${p.muted}`}>
+                              <span className="block truncate" title={inTrash ? (item.originalFolder || item.folder || '—') : (item.folder || '—')}>
+                                {inTrash ? (item.originalFolder || item.folder || '—') : (item.folder || '—')}
+                              </span>
                             </td>
-                            <td className={`py-3 px-3 hidden sm:table-cell tabular-nums whitespace-nowrap ${p.muted}`}>
+                            <td className={`py-3 px-3 tabular-nums whitespace-nowrap ${p.muted}`}>
                               {formatBytes(item.sizeBytes)}
                             </td>
-                            <td className={`py-3 px-3 hidden lg:table-cell tabular-nums whitespace-nowrap ${p.subtle}`}>
-                              {formatShortDate(item.updatedAt)}
+                            <td className={`py-3 px-3 tabular-nums whitespace-nowrap ${p.subtle}`}>
+                              {formatShortDate(inTrash ? (item.deletedAt || item.updatedAt) : item.updatedAt)}
                             </td>
                             <td className="py-3 px-4 text-right whitespace-nowrap" onClick={(e) => e.stopPropagation()}>
-                              <div className="inline-flex items-center gap-1">
+                              <div className="inline-flex items-center justify-end gap-1">
                                 {inTrash ? (
                                   isAdmin && (
-                                    <button type="button" onClick={() => void handleRestoreItem(item)} title="Restore" className={`w-8 h-8 rounded-lg flex items-center justify-center cursor-pointer ${p.isMono ? '' : p.isLight ? 'text-emerald-700' : 'text-emerald-400'} ${p.hoverBg}`}>
-                                      <RotateCcw size={14} />
+                                    <button type="button" onClick={() => void handleRestoreItem(item)} title="Restore" className={`h-8 px-2.5 rounded-lg text-xs font-medium inline-flex items-center gap-1 cursor-pointer ${p.isMono ? p.secondaryBtn : p.isLight ? 'bg-emerald-50 text-emerald-700 hover:bg-emerald-100 border border-emerald-200' : 'bg-emerald-500/12 text-emerald-300 hover:bg-emerald-500/20 border border-emerald-400/25'}`}>
+                                      <RotateCcw size={13} /> Restore
                                     </button>
                                   )
                                 ) : (
@@ -2714,16 +2943,16 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
                                       </button>
                                     )}
                                     {isAdmin && (
-                                      <button type="button" onClick={() => setRenameItem(item)} title="Rename / Move" className={`w-8 h-8 rounded-lg hidden sm:flex items-center justify-center cursor-pointer ${p.muted} ${p.hoverBg}`}>
+                                      <button type="button" onClick={() => setRenameItem(item)} title="Rename / Move" className={`w-8 h-8 rounded-lg flex items-center justify-center cursor-pointer ${p.muted} ${p.hoverBg}`}>
                                         <FolderOpen size={14} />
                                       </button>
                                     )}
+                                    {isAdmin && (
+                                      <button type="button" onClick={() => handleTrashOrDelete(item)} title="Move to Trash" className={`w-8 h-8 rounded-lg flex items-center justify-center cursor-pointer ${p.muted} ${p.isMono ? '' : p.isLight ? 'hover:text-rose-700' : 'hover:text-rose-400'} ${p.hoverBg}`}>
+                                        <Trash2 size={14} />
+                                      </button>
+                                    )}
                                   </>
-                                )}
-                                {isAdmin && (
-                                  <button type="button" onClick={() => handleTrashOrDelete(item)} title={inTrash ? 'Delete Forever' : 'Move to Trash'} className={`w-8 h-8 rounded-lg flex items-center justify-center cursor-pointer ${p.muted} ${p.isMono ? '' : p.isLight ? 'hover:text-rose-700' : 'hover:text-rose-400'} ${p.hoverBg}`}>
-                                    <Trash2 size={14} />
-                                  </button>
                                 )}
                               </div>
                             </td>

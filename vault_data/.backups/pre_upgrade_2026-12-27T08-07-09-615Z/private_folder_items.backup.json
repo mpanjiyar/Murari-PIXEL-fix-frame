@@ -1,0 +1,36 @@
+[
+  {
+    "id": "private_doc_1798302335244_c37f0df0",
+    "name": "12.26",
+    "description": "",
+    "category": "Secret Vault",
+    "folder": "General Private",
+    "isProtected": true,
+    "fileType": "text",
+    "content": "dsfdsf",
+    "links": [],
+    "sizeBytes": 6,
+    "checksum": "2575e5a64c4ab002d97e77f20777667befd17d48675bd2d90f9365794e63086b",
+    "encrypted": true,
+    "revision": 1,
+    "deletedAt": null,
+    "createdAt": "2026-12-26T16:25:35.244Z",
+    "updatedAt": "2026-12-26T16:25:35.244Z",
+    "createdBy": "Secret Vault Owner"
+  },
+  {
+    "id": "private_doc_1795805413372_e1f9bf77",
+    "name": "sdsd",
+    "description": "",
+    "category": "Private Folder",
+    "folder": "General Private",
+    "isProtected": true,
+    "fileType": "text",
+    "content": "sdsad",
+    "links": [],
+    "sizeBytes": 5,
+    "createdAt": "2026-11-27T18:50:13.372Z",
+    "updatedAt": "2026-11-27T18:50:13.372Z",
+    "createdBy": "Private Folder Owner"
+  }
+]

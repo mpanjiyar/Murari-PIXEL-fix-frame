@@ -16,12 +16,20 @@ import {
   Users,
   Radio,
   KeyRound,
-  Shield
+  Shield,
+  Trash2,
+  DatabaseBackup,
+  RotateCcw,
+  Plus,
+  History,
+  FileClock,
+  AlertTriangle
 } from 'lucide-react';
 import {
   VaultAdminOverview,
   VaultSettings,
   VaultPermissionsSummary,
+  VaultBackupSnapshot,
   DuplicateMode,
   formatBytes,
   formatCountdown,
@@ -37,6 +45,8 @@ export interface VaultDashboardPanelProps {
   currentTheme?: string;
   onSettingsUpdated?: (settings: VaultSettings) => void;
   onSessionExpired?: () => void;
+  onRestored?: () => void;
+  onOpenTrash?: () => void;
   onNotify?: (type: 'success' | 'error' | 'info', message: string) => void;
 }
 
@@ -45,6 +55,8 @@ export const VaultDashboardPanel: React.FC<VaultDashboardPanelProps> = ({
   currentTheme = 'normal',
   onSettingsUpdated,
   onSessionExpired,
+  onRestored,
+  onOpenTrash,
   onNotify
 }) => {
   const p = getVaultPalette(currentTheme, false);
@@ -53,20 +65,29 @@ export const VaultDashboardPanel: React.FC<VaultDashboardPanelProps> = ({
   const tokenRef = useRef(vaultToken);
   const onSessionExpiredRef = useRef(onSessionExpired);
   const onSettingsUpdatedRef = useRef(onSettingsUpdated);
+  const onRestoredRef = useRef(onRestored);
   const onNotifyRef = useRef(onNotify);
   const loadedOnceRef = useRef(false);
 
   useEffect(() => { tokenRef.current = vaultToken; }, [vaultToken]);
   useEffect(() => { onSessionExpiredRef.current = onSessionExpired; }, [onSessionExpired]);
   useEffect(() => { onSettingsUpdatedRef.current = onSettingsUpdated; }, [onSettingsUpdated]);
+  useEffect(() => { onRestoredRef.current = onRestored; }, [onRestored]);
   useEffect(() => { onNotifyRef.current = onNotify; }, [onNotify]);
 
   const [overview, setOverview] = useState<VaultAdminOverview | null>(null);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  const [logTab, setLogTab] = useState<'all' | 'logins' | 'files'>('all');
   const [logScopeFilter, setLogScopeFilter] = useState<'all' | 'main' | 'secret' | 'system'>('all');
   const [revokingJti, setRevokingJti] = useState<string | null>(null);
+
+  const [backupLabel, setBackupLabel] = useState('');
+  const [creatingBackup, setCreatingBackup] = useState(false);
+  const [confirmRestoreSnap, setConfirmRestoreSnap] = useState<VaultBackupSnapshot | null>(null);
+  const [restoringSnapId, setRestoringSnapId] = useState<string | null>(null);
 
   const [mainTimeoutMinutes, setMainTimeoutMinutes] = useState(5);
   const [secretTimeoutMinutes, setSecretTimeoutMinutes] = useState(5);
@@ -166,6 +187,56 @@ export const VaultDashboardPanel: React.FC<VaultDashboardPanelProps> = ({
       onSessionExpiredRef.current?.();
       return;
     }
+    void loadOverview(true);
+  };
+
+  const handleCreateBackup = async (e?: React.FormEvent) => {
+    if (e) e.preventDefault();
+    setCreatingBackup(true);
+    const label = backupLabel.trim() || 'manual-snapshot';
+    const res = await vaultRequest<{ success: boolean; backup?: VaultBackupSnapshot }>(
+      '/api/vault/admin/backups',
+      {
+        method: 'POST',
+        token: tokenRef.current,
+        body: { label },
+        retry: false
+      }
+    );
+    setCreatingBackup(false);
+    if (res.status === 401) {
+      onSessionExpiredRef.current?.();
+      return;
+    }
+    if (!res.ok) {
+      onNotifyRef.current?.('error', res.errorMessage || 'Could not create backup snapshot.');
+      return;
+    }
+    setBackupLabel('');
+    onNotifyRef.current?.('success', `Backup snapshot created (${res.data?.backup?.label || label}).`);
+    void loadOverview(true);
+  };
+
+  const handleRestoreSnapshot = async (snapshot: VaultBackupSnapshot) => {
+    setRestoringSnapId(snapshot.id);
+    const res = await vaultRequest(`/api/vault/admin/backups/${encodeURIComponent(snapshot.id)}/restore`, {
+      method: 'POST',
+      token: tokenRef.current,
+      body: { confirmRestore: true },
+      retry: false
+    });
+    setRestoringSnapId(null);
+    setConfirmRestoreSnap(null);
+    if (res.status === 401) {
+      onSessionExpiredRef.current?.();
+      return;
+    }
+    if (!res.ok) {
+      onNotifyRef.current?.('error', res.errorMessage || 'Could not restore backup snapshot.');
+      return;
+    }
+    onNotifyRef.current?.('success', `Restored snapshot "${snapshot.label}". A pre-restore safety backup was saved.`);
+    onRestoredRef.current?.();
     void loadOverview(true);
   };
 
@@ -273,7 +344,7 @@ export const VaultDashboardPanel: React.FC<VaultDashboardPanelProps> = ({
           <AlertCircle size={18} className="shrink-0 mt-0.5" />
           <div>
             <div className="text-sm font-semibold">Dashboard unavailable</div>
-            <div className="text-xs opacity-85 mt-0.5">{error || 'No metrics returned.'}</div>
+            <div className="text-xs opacity-90 mt-0.5">{error || 'No metrics returned.'}</div>
           </div>
         </div>
         <button
@@ -292,18 +363,27 @@ export const VaultDashboardPanel: React.FC<VaultDashboardPanelProps> = ({
   const secretPct = Math.round((overview.storage.secretBytes / totalStorageBase) * 100);
   const trashPct = Math.max(0, 100 - mainPct - secretPct);
 
-  const filteredLogs = overview.auditLogs.filter((entry) =>
-    logScopeFilter === 'all' ? true : entry.scope === logScopeFilter
-  );
+  const trashTotalFiles = overview.trashSummary?.totalFiles ?? (overview.main.trashedFiles + overview.secret.trashedFiles);
+  const trashTotalFolders = overview.trashSummary?.totalFolders ?? ((overview.main.trashedFolders ?? 0) + (overview.secret.trashedFolders ?? 0));
+  const trashTotalBytes = overview.trashSummary?.totalBytes ?? overview.storage.trashBytes;
+
+  const displayedLogs = (() => {
+    if (logTab === 'logins') return overview.recentLogins || overview.auditLogs.filter((e) => /auth|login|unlock|lock|elevat|reset/i.test(e.event));
+    if (logTab === 'files') return overview.fileAccessLogs || overview.auditLogs.filter((e) => /item|file|folder|doc|upload|download|trash|restore|backup/i.test(e.event));
+    return overview.auditLogs.filter((entry) => (logScopeFilter === 'all' ? true : entry.scope === logScopeFilter));
+  })();
+
+  const backupHealth = overview.backups?.status === 'healthy';
+  const snapshots = overview.backups?.recentSnapshots || [];
 
   return (
     <div className="space-y-6 vault-fade-up">
       {/* Header */}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h2 className={`text-xl font-semibold leading-tight vault-font-display ${p.heading}`}>Security & Storage Overview</h2>
+          <h2 className={`text-xl font-semibold leading-tight vault-font-display ${p.heading}`}>Security & Storage Dashboard</h2>
           <p className={`text-xs mt-1 leading-relaxed ${p.muted}`}>
-            Secret Vault filenames and metadata stay hidden even in administrative summaries.
+            Real-time metrics, encrypted storage health, recovery snapshots, and isolated Secret Vault counts. Secret filenames stay hidden.
           </p>
         </div>
         <button
@@ -320,7 +400,7 @@ export const VaultDashboardPanel: React.FC<VaultDashboardPanelProps> = ({
       {/* KPI Row */}
       <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
         <div className={`vault-card-opt rounded-2xl border p-5 space-y-3 ${p.panel}`}>
-          <div className={`flex items-center justify-between text-xs ${p.muted}`}>
+          <div className={`flex items-center justify-between text-xs font-medium ${p.muted}`}>
             <span>Encrypted Storage</span>
             <HardDrive size={15} className={p.accentText} />
           </div>
@@ -332,7 +412,7 @@ export const VaultDashboardPanel: React.FC<VaultDashboardPanelProps> = ({
             <div className={`h-full ${p.isMono ? 'bg-zinc-500' : 'bg-violet-500'}`} style={{ width: `${secretPct}%` }} />
             <div className={`h-full ${p.isMono ? 'bg-zinc-700' : 'bg-amber-500/80'}`} style={{ width: `${trashPct}%` }} />
           </div>
-          <div className={`flex items-center justify-between text-[11px] tabular-nums ${p.muted}`}>
+          <div className={`flex flex-wrap items-center justify-between gap-x-2 gap-y-0.5 text-[11px] tabular-nums ${p.muted}`}>
             <span>Main {formatBytes(overview.storage.mainBytes)}</span>
             <span>Secret {formatBytes(overview.storage.secretBytes)}</span>
             <span>Trash {formatBytes(overview.storage.trashBytes)}</span>
@@ -340,35 +420,35 @@ export const VaultDashboardPanel: React.FC<VaultDashboardPanelProps> = ({
         </div>
 
         <div className={`rounded-2xl border p-5 space-y-2.5 ${p.panel}`}>
-          <div className={`flex items-center justify-between text-xs ${p.muted}`}>
+          <div className={`flex items-center justify-between text-xs font-medium ${p.muted}`}>
             <span>Main Vault</span>
             <FolderOpen size={15} className={p.accentText} />
           </div>
-          <div className={`text-2xl font-semibold tabular-nums ${p.heading}`}>{overview.main.activeFiles} files</div>
+          <div className={`text-2xl font-semibold tabular-nums vault-font-display ${p.heading}`}>{overview.main.activeFiles} files</div>
           <div className={`text-xs tabular-nums ${p.muted}`}>
-            {overview.main.folders} folders · {overview.main.trashedFiles} in Trash
+            {overview.main.folders} active folders · {overview.main.trashedFiles} trashed
           </div>
           <div className={`text-[11px] ${p.subtle}`}>
-            Last activity: {overview.main.lastUpdated ? formatShortDate(overview.main.lastUpdated) : '—'}
+            Updated: {overview.main.lastUpdated ? formatShortDate(overview.main.lastUpdated) : '—'}
           </div>
         </div>
 
         <div className={`rounded-2xl border p-5 space-y-2.5 ${ps.panel}`}>
-          <div className={`flex items-center justify-between text-xs ${ps.accentText}`}>
+          <div className={`flex items-center justify-between text-xs font-medium ${ps.accentText}`}>
             <span>Secret Vault</span>
             <ShieldAlert size={15} />
           </div>
-          <div className={`text-2xl font-semibold tabular-nums ${ps.heading}`}>{overview.secret.activeFiles} files</div>
+          <div className={`text-2xl font-semibold tabular-nums vault-font-display ${ps.heading}`}>{overview.secret.activeFiles} files</div>
           <div className={`text-xs tabular-nums ${ps.muted}`}>
-            {overview.secret.folders} folders · {overview.secret.trashedFiles} in Trash
+            {overview.secret.folders} active folders · {overview.secret.trashedFiles} trashed
           </div>
-          <div className={`text-[11px] tabular-nums ${ps.accentText}`}>
+          <div className={`text-[11px] tabular-nums font-medium ${ps.accentText}`}>
             {overview.secret.activeSessions} active session{overview.secret.activeSessions === 1 ? '' : 's'}
           </div>
         </div>
 
         <div className={`rounded-2xl border p-5 space-y-2.5 ${p.panel}`}>
-          <div className={`flex items-center justify-between text-xs ${p.muted}`}>
+          <div className={`flex items-center justify-between text-xs font-medium ${p.muted}`}>
             <span>Protection Status</span>
             <ShieldCheck size={15} className={p.isMono ? 'text-white' : p.isLight ? 'text-emerald-700' : 'text-emerald-400'} />
           </div>
@@ -376,15 +456,211 @@ export const VaultDashboardPanel: React.FC<VaultDashboardPanelProps> = ({
             {overview.security.encryptionActive ? overview.security.encryptionAlgorithm : 'Standard'}
           </div>
           <div className={`text-xs ${p.muted}`}>
-            Hashing: {overview.security.passwordHashAlgorithm} · {overview.security.keySource}
+            {overview.security.passwordHashAlgorithm} · {overview.security.keySource}
           </div>
           <div className={`text-[11px] tabular-nums ${p.subtle}`}>
-            {overview.security.failedAuthCount} failed auth · {overview.security.activeLockouts} lockout{overview.security.activeLockouts === 1 ? '' : 's'}
+            {overview.security.failedAuthCount} failed auth · {overview.security.failedOpsCount ?? 0} failed ops · {overview.security.activeLockouts} lockout{overview.security.activeLockouts === 1 ? '' : 's'}
           </div>
         </div>
       </div>
 
-      {/* Live Sync & Read-Only Access Permissions */}
+      {/* Trash & Recovery Summary + Backup & Storage Health */}
+      <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
+        <section className={`rounded-2xl border overflow-hidden flex flex-col ${p.panel}`}>
+          <div className={`px-5 py-4 border-b flex items-center justify-between gap-2 ${p.border}`}>
+            <div className="flex items-center gap-2">
+              <Trash2 size={15} className={p.isMono ? 'text-white' : p.isLight ? 'text-amber-700' : 'text-amber-400'} />
+              <h3 className={`text-sm font-semibold ${p.heading}`}>Trash & Recovery</h3>
+            </div>
+            <span className={`text-[11px] font-semibold ${p.isMono ? 'text-white' : p.isLight ? 'text-emerald-700' : 'text-emerald-400'}`}>
+              No auto-delete
+            </span>
+          </div>
+          <div className="p-5 flex-1 flex flex-col justify-between gap-4">
+            <div className="grid grid-cols-2 gap-3">
+              <div className={`rounded-xl border p-3.5 ${p.panelAlt}`}>
+                <div className={`text-[11px] ${p.muted}`}>Trashed Files</div>
+                <div className={`text-xl font-semibold tabular-nums mt-0.5 ${p.heading}`}>{trashTotalFiles}</div>
+              </div>
+              <div className={`rounded-xl border p-3.5 ${p.panelAlt}`}>
+                <div className={`text-[11px] ${p.muted}`}>Trashed Folders</div>
+                <div className={`text-xl font-semibold tabular-nums mt-0.5 ${p.heading}`}>{trashTotalFolders}</div>
+              </div>
+            </div>
+            <div className={`text-xs space-y-1.5 ${p.muted}`}>
+              <div className="flex items-center justify-between">
+                <span>Recoverable size</span>
+                <span className={`font-semibold tabular-nums ${p.heading}`}>{formatBytes(trashTotalBytes)}</span>
+              </div>
+              <div className="flex items-center justify-between">
+                <span>Oldest trashed item</span>
+                <span className={`tabular-nums ${p.text}`}>
+                  {overview.trashSummary?.oldestDeletedAt ? formatShortDate(overview.trashSummary.oldestDeletedAt) : '—'}
+                </span>
+              </div>
+              <p className={`text-[11px] pt-1 leading-relaxed ${p.subtle}`}>
+                {overview.trashSummary?.policy || 'Items stay in Trash indefinitely until an Administrator permanently deletes them from the Admin Panel.'}
+              </p>
+            </div>
+            {onOpenTrash && (
+              <button
+                type="button"
+                onClick={onOpenTrash}
+                className={`w-full h-9 rounded-xl text-xs font-semibold inline-flex items-center justify-center gap-2 cursor-pointer ${p.secondaryBtn}`}
+              >
+                <RotateCcw size={13} />
+                <span>Manage Trash & Restore</span>
+              </button>
+            )}
+          </div>
+        </section>
+
+        <section className={`lg:col-span-2 rounded-2xl border overflow-hidden flex flex-col ${p.panel}`}>
+          <div className={`px-5 py-4 border-b flex flex-wrap items-center justify-between gap-2 ${p.border}`}>
+            <div className="flex items-center gap-2">
+              <DatabaseBackup size={15} className={p.accentText} />
+              <h3 className={`text-sm font-semibold ${p.heading}`}>Backup & Storage Health</h3>
+            </div>
+            <span
+              className={`text-[11px] font-semibold inline-flex items-center gap-1.5 ${
+                p.isMono
+                  ? 'text-white'
+                  : backupHealth
+                    ? p.isLight ? 'text-emerald-700' : 'text-emerald-400'
+                    : p.isLight ? 'text-amber-700' : 'text-amber-400'
+              }`}
+            >
+              {backupHealth ? <ShieldCheck size={13} /> : <AlertTriangle size={13} />}
+              <span>{backupHealth ? 'Snapshots healthy' : 'Create first snapshot'}</span>
+            </span>
+          </div>
+
+          <div className="p-5 space-y-4">
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+              <div className={`rounded-xl border p-3 min-w-0 ${p.panelAlt}`}>
+                <div className={`text-[11px] ${p.muted}`}>Snapshots</div>
+                <div className={`text-base font-semibold tabular-nums mt-0.5 ${p.heading}`}>
+                  {overview.backups?.snapshotCount ?? snapshots.length} / {overview.backups?.maxSnapshots ?? 20}
+                </div>
+              </div>
+              <div className={`rounded-xl border p-3 min-w-0 ${p.panelAlt}`}>
+                <div className={`text-[11px] ${p.muted}`}>Backup Size</div>
+                <div className={`text-base font-semibold tabular-nums mt-0.5 ${p.heading}`}>
+                  {formatBytes(overview.backups?.totalBackupBytes ?? 0)}
+                </div>
+              </div>
+              <div className={`rounded-xl border p-3 min-w-0 col-span-2 ${p.panelAlt}`}>
+                <div className={`text-[11px] ${p.muted}`}>Last Snapshot</div>
+                <div className={`text-sm font-semibold mt-1 truncate ${p.heading}`}>
+                  {overview.backups?.lastBackupAt ? formatExactDate(overview.backups.lastBackupAt) : 'None yet'}
+                </div>
+              </div>
+            </div>
+
+            <form onSubmit={handleCreateBackup} className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5">
+              <input
+                type="text"
+                value={backupLabel}
+                onChange={(e) => setBackupLabel(e.target.value)}
+                placeholder="Optional snapshot label (e.g. before-cleanup)"
+                maxLength={48}
+                className={`flex-1 h-10 rounded-xl border px-3.5 text-xs outline-none ${p.input}`}
+              />
+              <button
+                type="submit"
+                disabled={creatingBackup}
+                className={`h-10 px-4 rounded-xl text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50 shrink-0 ${p.primaryBtn}`}
+              >
+                {creatingBackup ? <Loader2 size={13} className="animate-spin" /> : <Plus size={13} />}
+                <span>{creatingBackup ? 'Creating...' : 'Create Backup'}</span>
+              </button>
+            </form>
+
+            {confirmRestoreSnap && (
+              <div className={`rounded-xl border p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${p.warningBox}`}>
+                <div className="text-xs leading-relaxed">
+                  <strong>Restore "{confirmRestoreSnap.label}"?</strong> A safety backup of your current state will be saved automatically first.
+                </div>
+                <div className="flex items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    disabled={Boolean(restoringSnapId)}
+                    onClick={() => setConfirmRestoreSnap(null)}
+                    className={`h-8 px-3 rounded-lg text-xs font-medium cursor-pointer ${p.secondaryBtn}`}
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="button"
+                    disabled={Boolean(restoringSnapId)}
+                    onClick={() => void handleRestoreSnapshot(confirmRestoreSnap)}
+                    className={`h-8 px-3 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50 ${p.warningBtn}`}
+                  >
+                    {restoringSnapId === confirmRestoreSnap.id && <Loader2 size={12} className="animate-spin" />}
+                    <span>Confirm Restore</span>
+                  </button>
+                </div>
+              </div>
+            )}
+
+            <div className={`rounded-xl border overflow-x-auto max-h-56 ${p.border}`}>
+              <table className="w-full min-w-[540px] text-left text-xs table-fixed">
+                <thead className={`sticky top-0 border-b ${p.border} ${p.tableHeadBg}`}>
+                  <tr>
+                    <th className="w-[34%] py-2.5 px-3 font-medium">Snapshot</th>
+                    <th className="w-[24%] py-2.5 px-3 font-medium">Counts (M / S)</th>
+                    <th className="w-[14%] py-2.5 px-3 font-medium">Size</th>
+                    <th className="w-[16%] py-2.5 px-3 font-medium">Created</th>
+                    <th className="w-[12%] py-2.5 px-3 font-medium text-right">Action</th>
+                  </tr>
+                </thead>
+                <tbody className={`divide-y ${p.divider}`}>
+                  {snapshots.length === 0 ? (
+                    <tr>
+                      <td colSpan={5} className={`py-6 text-center ${p.subtle}`}>
+                        No backup snapshots yet. Create your first snapshot above.
+                      </td>
+                    </tr>
+                  ) : (
+                    snapshots.slice(0, 6).map((snap) => (
+                      <tr key={snap.id} className={p.tableRowHover}>
+                        <td className="py-2.5 px-3 min-w-0">
+                          <div className={`font-medium truncate ${p.heading}`}>{snap.label}</div>
+                          <div className={`text-[10px] font-mono truncate ${p.subtle}`}>{snap.checksum.slice(0, 12)}</div>
+                        </td>
+                        <td className={`py-2.5 px-3 tabular-nums ${p.muted}`}>
+                          {snap.mainItems}f/{snap.mainFolders}d · {snap.secretItems}f/{snap.secretFolders}d
+                        </td>
+                        <td className={`py-2.5 px-3 tabular-nums ${p.muted}`}>{formatBytes(snap.totalBytes)}</td>
+                        <td className={`py-2.5 px-3 tabular-nums whitespace-nowrap ${p.subtle}`} title={formatExactDate(snap.createdAt)}>
+                          {formatShortDate(snap.createdAt)}
+                        </td>
+                        <td className="py-2.5 px-3 text-right">
+                          <button
+                            type="button"
+                            onClick={() => setConfirmRestoreSnap(snap)}
+                            className={`h-7 px-2.5 rounded-lg text-[11px] font-medium inline-flex items-center gap-1 cursor-pointer ${p.secondaryBtn}`}
+                          >
+                            <RotateCcw size={11} /> Restore
+                          </button>
+                        </td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
+            </div>
+
+            {overview.backups?.storageNote && (
+              <p className={`text-[11px] leading-relaxed ${p.subtle}`}>
+                {overview.backups.storageNote}
+              </p>
+            )}
+          </div>
+        </section>
+      </div>
+
+      {/* Access Permissions + Real-Time Sync */}
       <div className="grid grid-cols-1 lg:grid-cols-5 gap-5">
         <section className={`lg:col-span-3 rounded-2xl border overflow-hidden ${p.panel}`}>
           <div className={`px-5 py-4 border-b flex flex-wrap items-center justify-between gap-2 ${p.border}`}>
@@ -478,34 +754,34 @@ export const VaultDashboardPanel: React.FC<VaultDashboardPanelProps> = ({
           </div>
           <div className="p-5 grid grid-cols-2 gap-3 flex-1">
             <div className={`rounded-xl border p-3.5 min-w-0 ${p.panelAlt}`}>
-              <div className={`text-xs ${p.muted}`}>Main Revision</div>
-              <div
-                className={`text-sm font-semibold font-mono tabular-nums truncate mt-1 ${p.heading}`}
-                title={`#${overview.sync?.mainRevision ?? 0}`}
-              >
+              <div className={`text-[11px] ${p.muted}`}>Main Revision</div>
+              <div className={`text-sm font-semibold font-mono tabular-nums truncate mt-1 ${p.heading}`} title={`#${overview.sync?.mainRevision ?? 0}`}>
                 #{overview.sync?.mainRevision ?? 0}
               </div>
             </div>
             <div className={`rounded-xl border p-3.5 min-w-0 ${p.panelAlt}`}>
-              <div className={`text-xs ${p.muted}`}>Secret Revision</div>
-              <div
-                className={`text-sm font-semibold font-mono tabular-nums truncate mt-1 ${p.heading}`}
-                title={`#${overview.sync?.secretRevision ?? 0}`}
-              >
+              <div className={`text-[11px] ${p.muted}`}>Secret Revision</div>
+              <div className={`text-sm font-semibold font-mono tabular-nums truncate mt-1 ${p.heading}`} title={`#${overview.sync?.secretRevision ?? 0}`}>
                 #{overview.sync?.secretRevision ?? 0}
               </div>
             </div>
             <div className={`rounded-xl border p-3.5 min-w-0 ${p.panelAlt}`}>
-              <div className={`text-xs ${p.muted}`}>Connected Streams</div>
+              <div className={`text-[11px] ${p.muted}`}>Main Streams</div>
               <div className={`text-lg font-semibold font-mono tabular-nums mt-0.5 ${p.heading}`}>
-                {overview.sync?.connectedClients ?? 0}
+                {overview.sync?.mainConnectedStreams ?? overview.sync?.connectedClients ?? 0}
               </div>
             </div>
             <div className={`rounded-xl border p-3.5 min-w-0 ${p.panelAlt}`}>
-              <div className={`text-xs ${p.muted}`}>Server Clock</div>
-              <div className={`text-xs font-medium font-mono tabular-nums mt-1.5 leading-snug ${p.heading}`}>
-                {overview.sync?.serverTime ? formatExactDate(overview.sync.serverTime) : '—'}
+              <div className={`text-[11px] ${p.muted}`}>Secret Streams</div>
+              <div className={`text-lg font-semibold font-mono tabular-nums mt-0.5 ${p.heading}`}>
+                {overview.sync?.secretConnectedStreams ?? 0}
               </div>
+            </div>
+            <div className={`rounded-xl border p-3.5 min-w-0 col-span-2 flex items-center justify-between gap-2 ${p.panelAlt}`}>
+              <span className={`text-[11px] ${p.muted}`}>Server Clock</span>
+              <span className={`text-xs font-medium font-mono tabular-nums truncate ${p.heading}`}>
+                {overview.sync?.serverTime ? formatExactDate(overview.sync.serverTime) : '—'}
+              </span>
             </div>
           </div>
         </section>
@@ -646,48 +922,76 @@ export const VaultDashboardPanel: React.FC<VaultDashboardPanelProps> = ({
       {/* Audit & Security Logs + Recent Main Activity */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
         <section className={`lg:col-span-2 rounded-2xl border overflow-hidden flex flex-col ${p.panel}`}>
-          <div className={`px-5 py-4 border-b flex flex-wrap items-center justify-between gap-2 ${p.border}`}>
-            <div className="flex items-center gap-2">
+          <div className={`px-5 py-4 border-b flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${p.border}`}>
+            <div className="flex items-center gap-2 flex-wrap">
               <Activity size={15} className={p.accentText} />
-              <h3 className={`text-sm font-semibold ${p.heading}`}>Security & Audit Logs</h3>
-            </div>
-            <div className={`flex items-center gap-1 p-0.5 rounded-lg border ${p.border} ${p.subtleSurface}`}>
-              {(['all', 'main', 'secret', 'system'] as const).map((scope) => (
+              <h3 className={`text-sm font-semibold ${p.heading}`}>Security & Activity Logs</h3>
+              <div className={`flex items-center gap-1 p-0.5 rounded-lg border ml-0 sm:ml-2 ${p.border} ${p.subtleSurface}`}>
                 <button
-                  key={scope}
                   type="button"
-                  onClick={() => setLogScopeFilter(scope)}
-                  className={`px-2.5 py-1 rounded-md text-[11px] font-medium capitalize transition-colors cursor-pointer ${
-                    logScopeFilter === scope ? p.navActive : p.navIdle
-                  }`}
+                  onClick={() => setLogTab('all')}
+                  className={`px-2.5 py-1 rounded-md text-[11px] font-medium cursor-pointer inline-flex items-center gap-1 ${logTab === 'all' ? p.navActive : p.navIdle}`}
                 >
-                  {scope}
+                  <Activity size={11} /> All
                 </button>
-              ))}
+                <button
+                  type="button"
+                  onClick={() => setLogTab('logins')}
+                  className={`px-2.5 py-1 rounded-md text-[11px] font-medium cursor-pointer inline-flex items-center gap-1 ${logTab === 'logins' ? p.navActive : p.navIdle}`}
+                >
+                  <History size={11} /> Logins
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setLogTab('files')}
+                  className={`px-2.5 py-1 rounded-md text-[11px] font-medium cursor-pointer inline-flex items-center gap-1 ${logTab === 'files' ? p.navActive : p.navIdle}`}
+                >
+                  <FileClock size={11} /> Files
+                </button>
+              </div>
             </div>
+            {logTab === 'all' && (
+              <div className={`flex items-center gap-1 p-0.5 rounded-lg border self-start sm:self-auto ${p.border} ${p.subtleSurface}`}>
+                {(['all', 'main', 'secret', 'system'] as const).map((scope) => (
+                  <button
+                    key={scope}
+                    type="button"
+                    onClick={() => setLogScopeFilter(scope)}
+                    className={`px-2 py-1 rounded-md text-[11px] font-medium capitalize transition-colors cursor-pointer ${
+                      logScopeFilter === scope ? p.navActive : p.navIdle
+                    }`}
+                  >
+                    {scope}
+                  </button>
+                ))}
+              </div>
+            )}
           </div>
           <div className="overflow-x-auto max-h-96">
-            <table className="w-full text-left text-xs">
+            <table className="w-full min-w-[520px] text-left text-xs table-fixed">
               <thead className={`sticky top-0 border-b ${p.border} ${p.tableHeadBg}`}>
                 <tr>
-                  <th className="py-2.5 px-4 font-medium">Event</th>
-                  <th className="py-2.5 px-3 font-medium">Scope</th>
-                  <th className="py-2.5 px-3 font-medium hidden sm:table-cell">Status</th>
-                  <th className="py-2.5 px-4 font-medium text-right">Time</th>
+                  <th className="w-[50%] py-2.5 px-4 font-medium">Event</th>
+                  <th className="w-[15%] py-2.5 px-3 font-medium">Scope</th>
+                  <th className="w-[15%] py-2.5 px-3 font-medium">Status</th>
+                  <th className="w-[20%] py-2.5 px-4 font-medium text-right">Time</th>
                 </tr>
               </thead>
               <tbody className={`divide-y ${p.divider}`}>
-                {filteredLogs.length === 0 ? (
+                {displayedLogs.length === 0 ? (
                   <tr>
-                    <td colSpan={4} className={`py-8 text-center ${p.subtle}`}>No matching audit events.</td>
+                    <td colSpan={4} className={`py-8 text-center ${p.subtle}`}>No matching events recorded.</td>
                   </tr>
                 ) : (
-                  filteredLogs.map((ev) => (
+                  displayedLogs.map((ev) => (
                     <tr key={ev.id} className={p.tableRowHover}>
-                      <td className={`py-2.5 px-4 ${p.text}`}>{ev.message}</td>
+                      <td className={`py-2.5 px-4 min-w-0 ${p.text}`}>
+                        <div className="truncate" title={ev.message}>{ev.message}</div>
+                        <div className={`text-[10px] truncate mt-0.5 ${p.subtle}`}>{ev.device} · {ev.ipMasked}</div>
+                      </td>
                       <td className={`py-2.5 px-3 capitalize ${p.muted}`}>{ev.scope}</td>
                       <td
-                        className={`py-2.5 px-3 hidden sm:table-cell capitalize font-medium ${
+                        className={`py-2.5 px-3 capitalize font-medium ${
                           p.isMono
                             ? p.muted
                             : ev.status === 'failure'

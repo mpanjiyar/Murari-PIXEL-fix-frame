@@ -439,7 +439,7 @@ export const VaultAuthGate: React.FC<VaultAuthGateProps> = ({
                     ? isSecret ? 'Initialize Secret Vault' : 'Initialize TechVanta Vault'
                     : isSecret ? 'Secret Vault' : 'TechVanta Vault'}
             </h2>
-            <p className={`text-xs mt-1 leading-relaxed ${p.muted}`}>
+            <p className={`text-xs mt-1 leading-relaxed font-medium ${p.muted}`}>
               {showResetMode
                 ? 'Verify ownership to set a new independent password.'
                 : subtitleOverride
@@ -799,7 +799,7 @@ export const VaultAuthGate: React.FC<VaultAuthGateProps> = ({
                   setResetNewPw('');
                   setResetConfirmPw('');
                 }}
-                className={`text-xs transition-colors cursor-pointer underline underline-offset-4 ${p.muted} hover:opacity-80`}
+                className={`text-xs font-medium transition-colors cursor-pointer underline underline-offset-4 ${p.text} hover:opacity-80`}
               >
                 Forgot password? Recover access
               </button>
@@ -809,9 +809,15 @@ export const VaultAuthGate: React.FC<VaultAuthGateProps> = ({
       )}
 
       {/* Security footnote */}
-      <div className={`mt-6 pt-4 border-t flex items-center justify-between text-xs ${p.border} ${p.subtle}`}>
-        <span>AES-256 encrypted storage</span>
-        <span>Auto-lock protected</span>
+      <div className={`mt-6 pt-4 border-t flex flex-wrap items-center justify-between gap-2 text-[11px] font-medium ${p.border} ${p.muted}`}>
+        <span className="inline-flex items-center gap-1.5">
+          <ShieldCheck size={13} className={p.accentText} />
+          <span>AES-256-GCM encrypted</span>
+        </span>
+        <span className="inline-flex items-center gap-1.5">
+          <Lock size={12} className={p.accentText} />
+          <span>5-min idle auto-lock</span>
+        </span>
       </div>
 
       {onBack && !embedded && (
