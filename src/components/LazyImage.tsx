@@ -265,7 +265,7 @@ export const LazyImage: React.FC<LazyImageProps> = React.memo(
     const resolvedSizes = activeSrcSet
       ? sizes ||
         (isThumbnail
-          ? '(max-width: 480px) 96vw, (max-width: 768px) 48vw, (max-width: 1280px) 32vw, 24vw'
+          ? '(max-width: 767px) 48vw, (max-width: 1279px) 32vw, 24vw'
           : '(max-width: 768px) 100vw, 1200px')
       : undefined;
 
@@ -275,26 +275,26 @@ export const LazyImage: React.FC<LazyImageProps> = React.memo(
         id={id}
         className={`relative overflow-hidden w-full h-full bg-slate-200/50 dark:bg-zinc-900 ${placeholderClassName}`}
       >
-        {/* Lightweight compositor-only shimmer placeholder while decoding */}
+        {/* Static low-cost placeholder surface (zero continuous animation overhead) */}
         {!isLoaded && !hasError && (
           <div
             aria-hidden="true"
-            className="absolute inset-0 z-0 gallery-shimmer bg-gradient-to-br from-slate-200/80 via-slate-100/70 to-slate-200/80 dark:from-zinc-900 dark:via-zinc-800/80 dark:to-zinc-900 pointer-events-none"
+            className="absolute inset-0 z-0 bg-slate-200/70 dark:bg-zinc-900 pointer-events-none"
           />
         )}
 
         {hasError ? (
-          <div className="absolute inset-0 z-10 flex flex-col items-center justify-center gap-2 p-4 text-center bg-gradient-to-br from-slate-100 to-slate-200/80 dark:from-zinc-900 dark:to-zinc-950 select-none">
-            <div className="w-10 h-10 rounded-full bg-black/5 dark:bg-white/5 flex items-center justify-center text-slate-400 dark:text-zinc-500">
-              <ImageIcon size={18} />
+          <div className="absolute inset-0 z-10 flex flex-col items-center justify-center gap-2 p-4 text-center bg-slate-100 dark:bg-zinc-900 select-none">
+            <div className="w-9 h-9 rounded-full bg-black/5 dark:bg-white/5 flex items-center justify-center text-slate-400 dark:text-zinc-500">
+              <ImageIcon size={16} />
             </div>
             <span className="text-[11px] font-medium text-slate-500 dark:text-zinc-400">
-              Preview unavailable
+              Unavailable
             </span>
             <button
               type="button"
               onClick={handleManualRetry}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-[11px] font-semibold bg-white dark:bg-zinc-800 text-slate-700 dark:text-zinc-200 border border-slate-200 dark:border-zinc-700 hover:border-brand hover:text-brand transition-colors cursor-pointer"
+              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-[11px] font-medium bg-white dark:bg-zinc-800 text-slate-700 dark:text-zinc-200 border border-slate-200 dark:border-zinc-700 hover:border-brand hover:text-brand cursor-pointer"
             >
               <RefreshCw size={11} />
               <span>Retry</span>
@@ -309,6 +309,8 @@ export const LazyImage: React.FC<LazyImageProps> = React.memo(
               src={currentSrc}
               srcSet={activeSrcSet}
               sizes={resolvedSizes}
+              width={isThumbnail ? resolvedWidth : undefined}
+              height={isThumbnail ? Math.round(resolvedWidth * 0.75) : undefined}
               alt={alt}
               decoding="async"
               loading={priority || eagerLoad ? 'eager' : 'lazy'}
@@ -319,9 +321,7 @@ export const LazyImage: React.FC<LazyImageProps> = React.memo(
               style={style}
               className={`absolute inset-0 w-full h-full ${
                 className.includes('object-') ? '' : 'object-cover'
-              } ${className} transition-opacity duration-150 ease-out ${
-                isLoaded ? 'opacity-100' : 'opacity-0'
-              }`}
+              } ${className} ${isLoaded ? 'opacity-100' : 'opacity-0'}`}
             />
           )
         )}

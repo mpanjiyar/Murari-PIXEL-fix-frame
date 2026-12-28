@@ -6,13 +6,6 @@ import { LOCAL_GALLERY_ASSETS, prewarmGalleryImages } from '../utils/galleryImag
 
 export type GalleryTagFilter = 'all' | 'Recent' | 'Featured' | 'Client Favorites';
 
-const COLLECTION_FILTERS: ReadonlyArray<{ id: GalleryTagFilter; label: string }> = [
-  { id: 'all', label: 'All' },
-  { id: 'Recent', label: 'Recent' },
-  { id: 'Featured', label: 'Featured' },
-  { id: 'Client Favorites', label: 'Favorites' },
-];
-
 const INITIAL_RENDER_BATCH = 12;
 const EXPAND_BATCH_SIZE = 12;
 
@@ -20,18 +13,18 @@ export interface GallerySectionProps {
   galleryItems: GalleryItem[];
   filteredItems: GalleryItem[];
   isGalleryLoading: boolean;
-  galleryTagsMap: Map<string, ('Recent' | 'Featured' | 'Client Favorites')[]>;
+  galleryTagsMap?: Map<string, ('Recent' | 'Featured' | 'Client Favorites')[]>;
   galleryCategoryCounts: Record<string, number>;
   activeGalleryFilter: string;
   setActiveGalleryFilter: (filter: string) => void;
-  activeGalleryTagFilter: GalleryTagFilter;
-  setActiveGalleryTagFilter: (filter: GalleryTagFilter) => void;
-  gallerySearchQuery: string;
-  setGallerySearchQuery: (query: string) => void;
+  activeGalleryTagFilter?: GalleryTagFilter;
+  setActiveGalleryTagFilter?: (filter: GalleryTagFilter) => void;
+  gallerySearchQuery?: string;
+  setGallerySearchQuery?: (query: string) => void;
   getCategoryLabel: (category: string) => string;
   currentTheme: 'normal' | 'mono' | 'light';
-  taglineClass: string;
-  cardStyle: string;
+  taglineClass?: string;
+  cardStyle?: string;
   isAuthorized: boolean;
   onPreview: (item: GalleryItem) => void;
   onEdit: (item: GalleryItem) => void;
@@ -44,48 +37,55 @@ export const GallerySection: React.FC<GallerySectionProps> = React.memo(
     galleryItems,
     filteredItems,
     isGalleryLoading,
-    galleryTagsMap,
+    galleryCategoryCounts,
     activeGalleryFilter,
     setActiveGalleryFilter,
-    activeGalleryTagFilter,
-    setActiveGalleryTagFilter,
-    gallerySearchQuery,
-    setGallerySearchQuery,
     getCategoryLabel,
     currentTheme,
-    taglineClass,
-    cardStyle,
     isAuthorized,
     onPreview,
     onEdit,
     onDelete,
     onAddNew,
   }) => {
-    // Progressive auto-expanding batch count: renders all up to 36 immediately,
-    // and smoothly auto-expands large collections (hundreds of photos) without manual clicks or frame drops
     const [renderCount, setRenderCount] = useState(INITIAL_RENDER_BATCH);
     const sentinelRef = useRef<HTMLDivElement>(null);
 
-    // Defer search filtering rendering so typing stays silky-smooth at 60fps
     const deferredItems = useDeferredValue(filteredItems);
+    const isLight = currentTheme === 'light';
 
-    // Reset render window cleanly when active filters shrink or change
+    // Build clean category list containing only categories present in the gallery
+    const availableCategories = useMemo(() => {
+      const seen = new Set<string>();
+      const list: Array<{ id: string; label: string; count: number }> = [];
+      for (const item of galleryItems) {
+        if (!item.category || seen.has(item.category)) continue;
+        seen.add(item.category);
+        list.push({
+          id: item.category,
+          label: getCategoryLabel(item.category),
+          count: galleryCategoryCounts[item.category] || 0,
+        });
+      }
+      return list;
+    }, [galleryItems, galleryCategoryCounts, getCategoryLabel]);
+
+    // Reset visible batch cleanly on category change
     useEffect(() => {
       setRenderCount(Math.min(deferredItems.length || INITIAL_RENDER_BATCH, INITIAL_RENDER_BATCH));
-    }, [activeGalleryFilter, activeGalleryTagFilter, gallerySearchQuery, deferredItems.length]);
+    }, [activeGalleryFilter, deferredItems.length]);
 
-    // Prewarm only the immediate visible + next batch (avoids saturating bandwidth on slow connections)
+    // Prewarm only the immediate visible + small lookahead thumbnails at viewport-appropriate size
     useEffect(() => {
-      if (deferredItems.length > 0) {
-        const end = Math.min(renderCount + 8, 24);
-        prewarmGalleryImages(deferredItems.slice(0, end), 800);
-      }
+      if (deferredItems.length === 0 || typeof window === 'undefined') return;
+      const tier: 480 | 800 = window.innerWidth < 768 ? 480 : 800;
+      const end = Math.min(renderCount + 4, 16);
+      prewarmGalleryImages(deferredItems.slice(0, end), tier);
     }, [deferredItems, renderCount]);
 
-    // Smoothly expand large collections as the user scrolls near the bottom
+    // Auto-expand large galleries seamlessly as user scrolls
     useEffect(() => {
       if (renderCount >= deferredItems.length) return;
-
       const el = sentinelRef.current;
       if (!el || typeof IntersectionObserver === 'undefined') return;
 
@@ -95,7 +95,7 @@ export const GallerySection: React.FC<GallerySectionProps> = React.memo(
             setRenderCount((prev) => Math.min(prev + EXPAND_BATCH_SIZE, deferredItems.length));
           }
         },
-        { rootMargin: '900px 0px', threshold: 0.01 }
+        { rootMargin: '700px 0px', threshold: 0.01 }
       );
       observer.observe(el);
 
@@ -107,17 +107,6 @@ export const GallerySection: React.FC<GallerySectionProps> = React.memo(
       [deferredItems, renderCount]
     );
 
-    const hasActiveFilters =
-      activeGalleryFilter !== 'all' ||
-      activeGalleryTagFilter !== 'all' ||
-      gallerySearchQuery.trim() !== '';
-
-    const handleResetFilters = () => {
-      setActiveGalleryFilter('all');
-      setActiveGalleryTagFilter('all');
-      setGallerySearchQuery('');
-    };
-
     const handleAddClick = () => {
       onAddNew(
         activeGalleryFilter === 'all' ? 'wedding' : activeGalleryFilter,
@@ -128,169 +117,137 @@ export const GallerySection: React.FC<GallerySectionProps> = React.memo(
     return (
       <section
         key="gallery"
-        aria-label="Curated Client Portfolio Gallery"
-        className="space-y-6 sm:space-y-8 text-left"
+        aria-label="Photo Gallery"
+        className="space-y-4 sm:space-y-5 text-left"
       >
-        {/* Editorial Header + Quick Search */}
-        <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-4 pb-5 border-b border-slate-200/70 dark:border-white/10">
-          <div className="space-y-1.5 max-w-2xl">
-            <p className={`text-xs font-semibold tracking-wide ${taglineClass}`}>
-              Pixel Frame · Curated Photography Archive
-            </p>
-            <h1
-              className={`text-2xl sm:text-3xl md:text-4xl font-black tracking-tight text-balance ${
-                currentTheme === 'light' ? 'text-slate-900' : 'text-white'
-              }`}
-            >
-              Curated Client Portfolios
-            </h1>
-            <p
-              className={`text-sm leading-relaxed ${
-                currentTheme === 'light' ? 'text-slate-600' : 'text-slate-400'
-              }`}
-            >
-              Explore wedding rituals, bridal portraits, pre-wedding sessions, and corporate highlights captured across Guwahati and Assam. Select any frame to inspect full details.
-            </p>
-          </div>
-
-          {/* Live Count */}
-          <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5 w-full lg:w-auto">
-            <div
-              className={`flex items-center justify-between sm:justify-center gap-2 px-3.5 min-h-[42px] rounded-xl border text-xs font-medium whitespace-nowrap tabular-nums ${
-                currentTheme === 'light'
-                  ? 'bg-slate-50 border-slate-200 text-slate-600'
-                  : 'bg-white/5 border-white/10 text-slate-300'
-              }`}
-            >
-              <span>
-                Showing{' '}
-                <strong className={currentTheme === 'light' ? 'text-slate-900' : 'text-white'}>
-                  {filteredItems.length}
-                </strong>{' '}
-                of {galleryItems.length}
-              </span>
-            </div>
-          </div>
+        {/* Minimal Header: Title + Photo Count */}
+        <div
+          className={`flex items-baseline justify-between gap-4 pb-3 border-b ${
+            isLight ? 'border-slate-200' : 'border-white/10'
+          }`}
+        >
+          <h1
+            className={`text-2xl sm:text-3xl font-bold tracking-tight ${
+              isLight ? 'text-slate-900' : 'text-white'
+            }`}
+          >
+            Gallery
+          </h1>
+          <span
+            className={`text-xs sm:text-sm font-medium tabular-nums whitespace-nowrap ${
+              isLight ? 'text-slate-500' : 'text-slate-400'
+            }`}
+          >
+            {filteredItems.length} {filteredItems.length === 1 ? 'photo' : 'photos'}
+          </span>
         </div>
 
-        {/* Collection Segmented Control + Active Reset */}
-        <div className="space-y-3">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar max-w-full">
-              <span
-                className={`text-xs font-medium mr-1 whitespace-nowrap shrink-0 ${
-                  currentTheme === 'light' ? 'text-slate-500' : 'text-zinc-400'
-                }`}
-              >
-                Collection:
-              </span>
-              <div
-                className={`inline-flex items-center gap-1 p-1 rounded-xl border ${
-                  currentTheme === 'light'
-                    ? 'bg-slate-100/90 border-slate-200'
-                    : 'bg-zinc-900/80 border-white/10'
-                }`}
-              >
-                {COLLECTION_FILTERS.map((tagFilter) => {
-                  const isActive = activeGalleryTagFilter === tagFilter.id;
-                  return (
-                    <button
-                      key={tagFilter.id}
-                      type="button"
-                      onClick={() => setActiveGalleryTagFilter(tagFilter.id)}
-                      className={`min-h-[34px] px-3 py-1 rounded-lg text-xs font-semibold whitespace-nowrap shrink-0 transition-colors duration-150 cursor-pointer ${
-                        isActive
-                          ? currentTheme === 'light'
-                            ? 'bg-white text-slate-900 shadow-xs'
-                            : 'bg-brand text-white shadow-xs'
-                          : currentTheme === 'light'
-                            ? 'text-slate-600 hover:text-slate-900'
-                            : 'text-slate-400 hover:text-white'
-                      }`}
-                    >
-                      {tagFilter.label}
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
+        {/* Clean Horizontal Category Filter Strip */}
+        {availableCategories.length > 1 && (
+          <nav
+            aria-label="Photo categories"
+            className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5"
+          >
+            <button
+              type="button"
+              onClick={() => setActiveGalleryFilter('all')}
+              className={`px-3 py-1.5 rounded-lg text-xs font-medium whitespace-nowrap shrink-0 cursor-pointer border ${
+                activeGalleryFilter === 'all'
+                  ? isLight
+                    ? 'bg-slate-900 text-white border-slate-900'
+                    : 'bg-white text-slate-950 border-white'
+                  : isLight
+                    ? 'bg-white text-slate-600 border-slate-200 hover:border-slate-300'
+                    : 'bg-zinc-900 text-slate-300 border-white/10 hover:border-white/25'
+              }`}
+            >
+              All
+            </button>
+            {availableCategories.map((cat) => {
+              const isActive = activeGalleryFilter === cat.id;
+              return (
+                <button
+                  key={cat.id}
+                  type="button"
+                  onClick={() => setActiveGalleryFilter(cat.id)}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-medium whitespace-nowrap shrink-0 cursor-pointer border ${
+                    isActive
+                      ? isLight
+                        ? 'bg-slate-900 text-white border-slate-900'
+                        : 'bg-white text-slate-950 border-white'
+                      : isLight
+                        ? 'bg-white text-slate-600 border-slate-200 hover:border-slate-300'
+                        : 'bg-zinc-900 text-slate-300 border-white/10 hover:border-white/25'
+                  }`}
+                >
+                  {cat.label}
+                </button>
+              );
+            })}
+          </nav>
+        )}
 
-            {hasActiveFilters && (
-              <button
-                type="button"
-                onClick={handleResetFilters}
-                className="text-xs font-semibold text-brand hover:underline whitespace-nowrap shrink-0 cursor-pointer"
-              >
-                Reset filters
-              </button>
-            )}
-          </div>
-        </div>
-
-        {/* Responsive Photo Grid — all available photos load smoothly and progressively together */}
+        {/* Responsive Photo Grid — lightweight static skeleton, zero layout shift */}
         {isGalleryLoading && galleryItems.length === 0 ? (
-          <div className="grid grid-cols-1 xs:grid-cols-2 sm:grid-cols-2 md:grid-cols-3 xl:grid-cols-4 gap-4 sm:gap-5 lg:gap-6">
+          <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-4 gap-3 sm:gap-4 lg:gap-5">
             {Array.from({ length: 8 }).map((_, i) => (
               <div
                 key={`gallery-sk-${i}`}
-                className={`rounded-2xl border overflow-hidden ${
-                  currentTheme === 'light'
+                className={`rounded-xl border overflow-hidden ${
+                  isLight
                     ? 'bg-white border-slate-200'
-                    : 'bg-zinc-900/60 border-white/10'
+                    : 'bg-zinc-950 border-white/10'
                 }`}
               >
-                <div className="aspect-[4/3] gallery-shimmer bg-slate-200/70 dark:bg-zinc-800/80" />
-                <div className="p-3.5 space-y-2">
-                  <div className="h-3 w-2/3 rounded bg-slate-200 dark:bg-zinc-800" />
-                  <div className="h-2.5 w-1/2 rounded bg-slate-100 dark:bg-zinc-800/60" />
+                <div className={`aspect-[4/3] ${isLight ? 'bg-slate-100' : 'bg-zinc-900'}`} />
+                <div className="px-3 py-2.5">
+                  <div className={`h-3 w-1/2 rounded ${isLight ? 'bg-slate-200' : 'bg-zinc-800'}`} />
                 </div>
               </div>
             ))}
           </div>
         ) : deferredItems.length === 0 ? (
           <div
-            className={`py-16 px-6 text-center rounded-2xl border border-dashed flex flex-col items-center gap-3 ${
-              currentTheme === 'light'
+            className={`py-14 px-6 text-center rounded-xl border border-dashed flex flex-col items-center gap-3 ${
+              isLight
                 ? 'bg-slate-50 border-slate-300 text-slate-600'
-                : 'bg-zinc-900/40 border-white/10 text-zinc-400'
+                : 'bg-zinc-950 border-white/10 text-zinc-400'
             }`}
           >
-            <p className="text-sm font-semibold">
-              No photos match your current filter selection.
-            </p>
-            <div className="flex flex-wrap items-center justify-center gap-2.5">
-              <button
-                type="button"
-                onClick={handleResetFilters}
-                className={`px-4 py-2 rounded-xl text-xs font-semibold border cursor-pointer transition-colors ${
-                  currentTheme === 'light'
-                    ? 'bg-white border-slate-200 text-slate-800 hover:bg-slate-100'
-                    : 'bg-white/5 border-white/10 text-white hover:bg-white/10'
-                }`}
-              >
-                Show All Photos
-              </button>
+            <p className="text-sm font-medium">No photos in this category.</p>
+            <div className="flex flex-wrap items-center justify-center gap-2">
+              {activeGalleryFilter !== 'all' && (
+                <button
+                  type="button"
+                  onClick={() => setActiveGalleryFilter('all')}
+                  className={`px-4 py-2 rounded-lg text-xs font-medium border cursor-pointer ${
+                    isLight
+                      ? 'bg-white border-slate-200 text-slate-800 hover:bg-slate-100'
+                      : 'bg-white/5 border-white/10 text-white hover:bg-white/10'
+                  }`}
+                >
+                  Show All
+                </button>
+              )}
               {isAuthorized && (
                 <button
                   type="button"
                   onClick={handleAddClick}
-                  className="bg-brand hover:bg-brand-hover text-white px-4 py-2 rounded-xl text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+                  className="bg-brand hover:bg-brand-hover text-white px-4 py-2 rounded-lg text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
                 >
-                  <Plus size={14} /> Add First Showcase
+                  <Plus size={14} /> Add Photo
                 </button>
               )}
             </div>
           </div>
         ) : (
-          <div className="space-y-6">
-            <div className="grid grid-cols-1 xs:grid-cols-2 sm:grid-cols-2 md:grid-cols-3 xl:grid-cols-4 gap-4 sm:gap-5 lg:gap-6">
+          <div className="space-y-5">
+            <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-4 gap-3 sm:gap-4 lg:gap-5">
               {visibleItems.map((item, idx) => (
                 <GalleryItemCard
                   key={item.id}
                   item={item}
-                  tags={galleryTagsMap.get(item.id) || []}
                   categoryLabel={getCategoryLabel(item.category)}
-                  cardStyle={cardStyle}
                   currentTheme={currentTheme}
                   isAuthorized={isAuthorized}
                   priority={idx < 4}
@@ -305,33 +262,32 @@ export const GallerySection: React.FC<GallerySectionProps> = React.memo(
                 <button
                   type="button"
                   onClick={handleAddClick}
-                  className={`group rounded-2xl overflow-hidden min-h-[240px] border-2 border-dashed flex flex-col items-center justify-center gap-2 p-6 cursor-pointer transition-colors ${
-                    currentTheme === 'light'
-                      ? 'border-slate-300 hover:border-brand hover:bg-slate-50 text-slate-600'
-                      : 'border-white/15 hover:border-brand hover:bg-white/5 text-slate-300'
+                  className={`rounded-xl overflow-hidden min-h-[160px] aspect-[4/3] border-2 border-dashed flex flex-col items-center justify-center gap-1.5 p-4 cursor-pointer ${
+                    isLight
+                      ? 'border-slate-300 hover:border-brand text-slate-600'
+                      : 'border-white/15 hover:border-brand text-slate-300'
                   }`}
                 >
-                  <Plus size={26} className="text-brand" />
-                  <span className="text-xs font-bold text-center">Add New Showcase</span>
+                  <Plus size={22} className="text-brand" />
+                  <span className="text-xs font-semibold">Add Photo</span>
                 </button>
               )}
             </div>
 
-            {/* Progressive reveal sentinel + clean Load More action */}
             {renderCount < deferredItems.length && (
-              <div ref={sentinelRef} className="flex justify-center pt-2">
+              <div ref={sentinelRef} className="flex justify-center pt-1">
                 <button
                   type="button"
                   onClick={() =>
                     setRenderCount((prev) => Math.min(prev + EXPAND_BATCH_SIZE, deferredItems.length))
                   }
-                  className={`min-h-[42px] px-5 py-2.5 rounded-xl text-xs font-semibold border transition-colors cursor-pointer tabular-nums ${
-                    currentTheme === 'light'
-                      ? 'bg-white border-slate-200 text-slate-700 hover:border-brand hover:text-brand'
-                      : 'bg-zinc-900/70 border-white/10 text-zinc-200 hover:border-brand hover:text-white'
+                  className={`px-4 py-2 rounded-lg text-xs font-medium border cursor-pointer tabular-nums ${
+                    isLight
+                      ? 'bg-white border-slate-200 text-slate-700 hover:border-slate-300'
+                      : 'bg-zinc-900 border-white/10 text-zinc-200 hover:border-white/25'
                   }`}
                 >
-                  Load more photos ({deferredItems.length - renderCount} remaining)
+                  Load more ({deferredItems.length - renderCount})
                 </button>
               </div>
             )}

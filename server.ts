@@ -2355,13 +2355,13 @@ async function optimizeImageBuffer(
     let outType: string;
 
     if (targetFormat === 'avif') {
-      outBuffer = await pipeline.avif({ quality: 56, effort: 2 }).toBuffer();
+      outBuffer = await pipeline.avif({ quality: 54, effort: 1 }).toBuffer();
       outType = 'image/avif';
     } else if (targetFormat === 'jpeg') {
-      outBuffer = await pipeline.jpeg({ quality: 80, progressive: true, mozjpeg: true }).toBuffer();
+      outBuffer = await pipeline.jpeg({ quality: 78, progressive: true, mozjpeg: true }).toBuffer();
       outType = 'image/jpeg';
     } else {
-      outBuffer = await pipeline.webp({ quality: 78, effort: 3 }).toBuffer();
+      outBuffer = await pipeline.webp({ quality: 76, effort: 2 }).toBuffer();
       outType = 'image/webp';
     }
 
@@ -2555,7 +2555,9 @@ function negotiateImageFormat(req: express.Request): 'webp' | 'avif' | 'jpeg' {
   if (fmtQuery === 'jpeg' || fmtQuery === 'jpg') return 'jpeg';
   if (fmtQuery === 'webp') return 'webp';
   const accept = String(req.headers.accept || '').toLowerCase();
-  // Default to ultra-fast WebP for browsers supporting WebP (or generic */*), JPEG only if client explicitly excludes WebP
+  if (accept.includes('image/avif')) {
+    return 'avif';
+  }
   if (!accept || accept.includes('image/webp') || accept.includes('*/*')) {
     return 'webp';
   }

@@ -1,13 +1,11 @@
 import React from 'react';
-import { Sliders, Trash2, Expand } from 'lucide-react';
+import { Sliders, Trash2 } from 'lucide-react';
 import { GalleryItem } from '../types';
 import { LazyImage } from './LazyImage';
 
 export interface GalleryItemCardProps {
   item: GalleryItem;
-  tags: ('Recent' | 'Featured' | 'Client Favorites')[];
   categoryLabel: string;
-  cardStyle: string;
   currentTheme?: 'normal' | 'mono' | 'light';
   isAuthorized: boolean;
   priority?: boolean;
@@ -17,23 +15,10 @@ export interface GalleryItemCardProps {
   onDelete: (item: GalleryItem) => void;
 }
 
-const formatDisplayDate = (dateStr?: string): string => {
-  if (!dateStr) return '';
-  const parsed = new Date(dateStr);
-  if (Number.isNaN(parsed.getTime())) return dateStr;
-  return parsed.toLocaleDateString('en-IN', {
-    day: 'numeric',
-    month: 'short',
-    year: 'numeric',
-  });
-};
-
 export const GalleryItemCard = React.memo<GalleryItemCardProps>(
   ({
     item,
-    tags,
     categoryLabel,
-    cardStyle,
     currentTheme = 'light',
     isAuthorized,
     priority = false,
@@ -42,11 +27,6 @@ export const GalleryItemCard = React.memo<GalleryItemCardProps>(
     onEdit,
     onDelete,
   }) => {
-    const primaryTag = tags[0];
-    const shortCamera = item.cameraInfo
-      ? item.cameraInfo.split('•')[0].trim()
-      : 'Nikon Z Series';
-
     const handleKeyDown = (e: React.KeyboardEvent<HTMLElement>) => {
       if (e.key === 'Enter' || e.key === ' ') {
         e.preventDefault();
@@ -54,59 +34,50 @@ export const GalleryItemCard = React.memo<GalleryItemCardProps>(
       }
     };
 
+    const isLight = currentTheme === 'light';
+
     return (
       <article
         role="button"
         tabIndex={0}
         onClick={() => onPreview(item)}
         onKeyDown={handleKeyDown}
-        aria-label={`View ${item.title} in full screen`}
-        className={`gallery-card-opt group relative rounded-2xl overflow-hidden border ${cardStyle} flex flex-col cursor-pointer select-none transition-[transform,border-color,box-shadow] duration-200 ease-out hover:-translate-y-1 hover:shadow-xl hover:border-brand/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand focus-visible:ring-offset-2 ${
-          currentTheme === 'light'
-            ? 'focus-visible:ring-offset-white'
-            : 'focus-visible:ring-offset-zinc-950'
+        aria-label={`View ${categoryLabel} photo`}
+        className={`gallery-card-opt group relative rounded-xl overflow-hidden border flex flex-col cursor-pointer select-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand ${
+          isLight
+            ? 'bg-white border-slate-200 hover:border-slate-300'
+            : currentTheme === 'mono'
+              ? 'bg-zinc-950 border-zinc-800 hover:border-zinc-600'
+              : 'bg-zinc-950 border-white/10 hover:border-white/25'
         }`}
       >
-        {/* Fixed 4:3 Media Frame prevents layout shift across all screen sizes */}
+        {/* Fixed 4:3 frame eliminates layout shifts across all viewports */}
         <div
           className={`relative w-full aspect-[4/3] overflow-hidden ${
-            currentTheme === 'light' ? 'bg-slate-100' : 'bg-zinc-900'
+            isLight ? 'bg-slate-100' : 'bg-zinc-900'
           }`}
         >
           <LazyImage
             src={item.imageUrl}
-            alt={item.altText || item.title}
+            alt={categoryLabel}
             priority={priority}
             eagerLoad={eagerLoad}
             isThumbnail={true}
             targetWidth={800}
-            className="w-full h-full object-cover object-center transition-transform duration-300 ease-out group-hover:scale-[1.03]"
+            className="w-full h-full object-cover object-center"
           />
 
-          {/* Lightweight gradient scrim (compositor-friendly, zero backdrop-blur jank) */}
-          <div
-            aria-hidden="true"
-            className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/70 via-black/10 to-black/20 opacity-80 group-hover:opacity-95 transition-opacity duration-200"
-          />
-
-          {/* Crisp collection tag without expensive per-card backdrop-blur */}
-          {primaryTag && (
-            <span className="pointer-events-none absolute top-3 left-3 z-10 px-2.5 py-1 rounded-md text-[10px] font-semibold tracking-wide bg-black/75 text-white border border-white/10">
-              {primaryTag}
-            </span>
-          )}
-
-          {/* Admin Quick Controls */}
+          {/* Admin-only quick controls (hidden for visitors) */}
           {isAuthorized && (
             <div
-              className="absolute top-2.5 right-2.5 z-20 flex items-center gap-1.5"
+              className="absolute top-2 right-2 z-20 flex items-center gap-1.5"
               onClick={(e) => e.stopPropagation()}
             >
               <button
                 type="button"
                 onClick={() => onEdit(item)}
-                className="bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-[10px] tracking-wide px-2.5 py-1.5 rounded-lg shadow-md flex items-center gap-1 cursor-pointer transition-colors"
-                aria-label={`Edit ${item.title}`}
+                className="bg-indigo-600 hover:bg-indigo-700 text-white font-semibold text-[11px] px-2 py-1 rounded-md flex items-center gap-1 cursor-pointer"
+                aria-label={`Edit ${categoryLabel} photo`}
               >
                 <Sliders size={11} />
                 <span>Edit</span>
@@ -114,59 +85,28 @@ export const GalleryItemCard = React.memo<GalleryItemCardProps>(
               <button
                 type="button"
                 onClick={() => onDelete(item)}
-                className="bg-rose-600 hover:bg-rose-700 text-white font-bold text-[10px] tracking-wide px-2.5 py-1.5 rounded-lg shadow-md flex items-center gap-1 cursor-pointer transition-colors"
-                aria-label={`Delete ${item.title}`}
+                className="bg-rose-600 hover:bg-rose-700 text-white font-semibold text-[11px] px-2 py-1 rounded-md flex items-center gap-1 cursor-pointer"
+                aria-label={`Delete ${categoryLabel} photo`}
               >
                 <Trash2 size={11} />
                 <span>Del</span>
               </button>
             </div>
           )}
-
-          {/* Expand affordance on hover (desktop) */}
-          {!isAuthorized && (
-            <div
-              aria-hidden="true"
-              className="pointer-events-none absolute top-3 right-3 z-10 w-8 h-8 rounded-full bg-black/70 text-white flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity duration-200 border border-white/10"
-            >
-              <Expand size={14} />
-            </div>
-          )}
-
-          {/* Clean bottom title overlay */}
-          <div className="pointer-events-none absolute inset-x-0 bottom-0 z-10 p-3.5 sm:p-4">
-            <div className="flex items-center gap-1.5 text-[11px] font-medium text-amber-300/95 mb-1">
-              <span className="truncate">{categoryLabel}</span>
-              {item.date && (
-                <>
-                  <span aria-hidden="true" className="text-white/50">·</span>
-                  <span className="text-white/80 whitespace-nowrap tabular-nums">
-                    {formatDisplayDate(item.date)}
-                  </span>
-                </>
-              )}
-            </div>
-            <h3 className="text-sm sm:text-[15px] font-bold text-white leading-snug line-clamp-2 drop-shadow-xs">
-              {item.title}
-            </h3>
-          </div>
         </div>
 
-        {/* Clean Unboxed Footer Metadata Strip */}
+        {/* Minimal single category label only */}
         <div
-          className={`px-3.5 py-2.5 sm:px-4 sm:py-3 flex items-center justify-between gap-2 text-xs border-t ${
-            currentTheme === 'light'
-              ? 'bg-white border-slate-100 text-slate-600'
+          className={`px-3 py-2 border-t text-left ${
+            isLight
+              ? 'border-slate-100 text-slate-700'
               : currentTheme === 'mono'
-                ? 'bg-zinc-950 border-zinc-800/80 text-zinc-400'
-                : 'bg-zinc-950/80 border-white/5 text-slate-400'
+                ? 'border-zinc-800/80 text-zinc-300'
+                : 'border-white/5 text-slate-200'
           }`}
         >
-          <span className="truncate font-mono text-[11px]" title={item.cameraInfo}>
-            {shortCamera}
-          </span>
-          <span className="text-[11px] font-semibold text-brand whitespace-nowrap shrink-0 group-hover:underline">
-            Inspect
+          <span className="block truncate text-xs sm:text-[13px] font-medium leading-tight">
+            {categoryLabel}
           </span>
         </div>
       </article>

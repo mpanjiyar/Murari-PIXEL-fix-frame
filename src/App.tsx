@@ -139,8 +139,9 @@ import { AdminCornerTrigger } from './components/AdminCornerTrigger';
 import { SectionErrorBoundary } from './components/SectionErrorBoundary';
 import { lazyWithRetry, retryDynamicImport } from './lib/lazyWithRetry';
 
+// Eagerly import lightweight GallerySection so clicking Gallery opens instantaneously with zero fallback delay
+import { GallerySection } from './components/GallerySection';
 // Dynamic code-split lazy loaded components with retry & stale-chunk recovery
-const GallerySection = lazyWithRetry(() => import('./components/GallerySection').then(m => ({ default: m.GallerySection })), 'GallerySection');
 const ReviewQRCode = lazyWithRetry(() => import('./components/ReviewQRCode').then(m => ({ default: m.ReviewQRCode })), 'ReviewQRCode');
 const DurgaPujaOfferPopup = lazyWithRetry(() => import('./components/DurgaPujaOfferPopup').then(m => ({ default: m.DurgaPujaOfferPopup })), 'DurgaPujaOfferPopup');
 const ReelsPackModal = lazyWithRetry(() => import('./components/ReelsPackModal').then(m => ({ default: m.ReelsPackModal })), 'ReelsPackModal');
@@ -504,18 +505,20 @@ const toDirectDriveUrl = (url: string): string => {
 const getCategoryLabel = (category: string): string => {
   const map: Record<string, string> = {
     wedding: 'Wedding',
+    wedding_ceremony: 'Wedding Ceremony',
     haldi: 'Haldi',
     mehendi: 'Mehendi',
     reception: 'Reception',
     engagement: 'Engagement',
     pre_wedding: 'Pre-Wedding',
-    bridal_portraits: 'Bridal Portraits',
-    groom_portraits: 'Groom Portraits',
-    couple_portraits: 'Couple Portraits',
-    candid_moments: 'Candid Moments',
-    family_photos: 'Family Photos',
+    bridal_portraits: 'Bridal Portrait',
+    groom_portraits: 'Groom Portrait',
+    couple_portraits: 'Couple Portrait',
+    candid_moments: 'Candid',
+    family_photos: 'Family',
+    birthday: 'Birthday',
     corporate: 'Corporate',
-    party: 'Events',
+    party: 'Event Photography',
     custom: 'Outdoor'
   };
   return map[category] || category;
@@ -4464,8 +4467,7 @@ export default function App() {
       items = items.filter((p) => {
         const title = (p.title || '').toLowerCase();
         const cat = getCategoryLabel(p.category).toLowerCase();
-        const cam = (p.cameraInfo || '').toLowerCase();
-        return title.includes(q) || cat.includes(q) || cam.includes(q);
+        return title.includes(q) || cat.includes(q);
       });
     }
 
@@ -7710,33 +7712,24 @@ export default function App() {
           </motion.div>
         )}
 
-        {/* FULL CLIENT PORTFOLIO GALLERY (Isolated memoized lazy component for 60fps performance) */}
+        {/* FULL CLIENT PORTFOLIO GALLERY (Instant eager-rendered minimal grid) */}
         {activeTab === 'gallery' && (
-          <SectionErrorBoundary sectionName="Gallery" currentTheme={currentTheme} minHeight="min-h-[360px]">
-            <React.Suspense fallback={<ComponentLoader minHeight="min-h-[360px]" />}>
-              <GallerySection
-                galleryItems={galleryItems}
-                filteredItems={filteredItems}
-                isGalleryLoading={isGalleryLoading}
-                galleryTagsMap={galleryTagsMap}
-                galleryCategoryCounts={galleryCategoryCounts}
-                activeGalleryFilter={activeGalleryFilter}
-                setActiveGalleryFilter={setActiveGalleryFilter}
-                activeGalleryTagFilter={activeGalleryTagFilter}
-                setActiveGalleryTagFilter={setActiveGalleryTagFilter}
-                gallerySearchQuery={gallerySearchQuery}
-                setGallerySearchQuery={setGallerySearchQuery}
-                getCategoryLabel={getCategoryLabel}
-                currentTheme={currentTheme}
-                taglineClass={s.tagline}
-                cardStyle={s.card}
-                isAuthorized={isAuthorized}
-                onPreview={handlePreviewGalleryItem}
-                onEdit={handleEditGalleryItem}
-                onDelete={handleDeleteGalleryCardItem}
-                onAddNew={handleAddNewGalleryItem}
-              />
-            </React.Suspense>
+          <SectionErrorBoundary sectionName="Gallery" currentTheme={currentTheme} minHeight="min-h-[300px]">
+            <GallerySection
+              galleryItems={galleryItems}
+              filteredItems={filteredItems}
+              isGalleryLoading={isGalleryLoading}
+              galleryCategoryCounts={galleryCategoryCounts}
+              activeGalleryFilter={activeGalleryFilter}
+              setActiveGalleryFilter={setActiveGalleryFilter}
+              getCategoryLabel={getCategoryLabel}
+              currentTheme={currentTheme}
+              isAuthorized={isAuthorized}
+              onPreview={handlePreviewGalleryItem}
+              onEdit={handleEditGalleryItem}
+              onDelete={handleDeleteGalleryCardItem}
+              onAddNew={handleAddNewGalleryItem}
+            />
           </SectionErrorBoundary>
         )}
 
@@ -13048,205 +13041,145 @@ export default function App() {
 
       </main>
 
-      {/* DYNAMIC SHOWCASE PICTURE DETAIL PREVIEW SPEC MODAL */}
-      <AnimatePresence>
-        {previewImage && (
-          <motion.div
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            transition={{ duration: 0.18, ease: 'easeOut' }}
-            onTouchStart={handleTouchStart}
-            onTouchMove={handleTouchMove}
-            onTouchEnd={handleTouchEnd}
-            onClick={(e) => {
-              if (isSwipingRef.current) return;
-              if (e.target === e.currentTarget) {
-                setPreviewImage(null);
-              }
-            }}
-            role="dialog"
-            aria-modal="true"
-            aria-label={previewImage.title}
-            className="fixed inset-0 z-50 bg-black/90 backdrop-blur-md flex items-center justify-center p-3 sm:p-5"
+      {/* MINIMAL INSTANT PHOTO LIGHTBOX */}
+      {previewImage && (
+        <div
+          onTouchStart={handleTouchStart}
+          onTouchMove={handleTouchMove}
+          onTouchEnd={handleTouchEnd}
+          onClick={(e) => {
+            if (isSwipingRef.current) return;
+            if (e.target === e.currentTarget) {
+              setPreviewImage(null);
+            }
+          }}
+          role="dialog"
+          aria-modal="true"
+          aria-label={getCategoryLabel(previewImage.category)}
+          className="fixed inset-0 z-50 bg-black/92 flex items-center justify-center p-2.5 sm:p-5"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className={`border rounded-2xl p-3 sm:p-4 max-w-5xl w-full max-h-[94dvh] flex flex-col gap-3 relative select-none ${
+              currentTheme === 'light'
+                ? 'bg-white border-slate-200'
+                : 'bg-[#121216] border-white/10'
+            }`}
           >
-            <motion.div
-              initial={{ opacity: 0, scale: 0.96, y: 10 }}
-              animate={{ opacity: 1, scale: 1, y: 0 }}
-              exit={{ opacity: 0, scale: 0.96, y: 8 }}
-              transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
-              onClick={(e) => e.stopPropagation()}
-              className={`border rounded-2xl sm:rounded-3xl p-4 sm:p-6 max-w-4xl w-full max-h-[94dvh] overflow-y-auto text-left space-y-4 relative select-none ${
-                currentTheme === 'light'
-                  ? 'bg-white border-slate-200 shadow-2xl'
-                  : 'bg-[#141418] border-white/10 shadow-2xl'
-              }`}
-            >
-              {/* Top Bar: Category, Counter, Close */}
-              <div className="flex items-center justify-between gap-3">
-                <div className="flex items-center gap-2 text-xs font-medium min-w-0">
-                  <span className="font-semibold text-brand truncate">
-                    {getCategoryLabel(previewImage.category)}
-                  </span>
-                  {previewImageIndex !== -1 && (
-                    <>
-                      <span aria-hidden="true" className="text-slate-400">·</span>
-                      <span
-                        className={`tabular-nums font-mono text-xs whitespace-nowrap ${
-                          currentTheme === 'light' ? 'text-slate-500' : 'text-slate-400'
-                        }`}
-                      >
-                        {previewImageIndex + 1} / {filteredItems.length}
-                      </span>
-                    </>
-                  )}
-                </div>
-
-                <button
-                  type="button"
-                  onClick={() => setPreviewImage(null)}
-                  aria-label="Close photo preview"
-                  className={`min-w-[40px] min-h-[40px] flex items-center justify-center rounded-full cursor-pointer transition-colors ${
-                    currentTheme === 'light'
-                      ? 'text-slate-600 hover:text-slate-900 bg-slate-100 hover:bg-slate-200'
-                      : 'text-slate-300 hover:text-white bg-white/10 hover:bg-white/20'
-                  }`}
-                >
-                  <X size={18} />
-                </button>
-              </div>
-
-              {/* Stable High-Res Photographic Stage (No Layout Shift) */}
-              <div
-                className={`relative w-full h-[46vh] sm:h-[58vh] rounded-xl sm:rounded-2xl overflow-hidden border flex items-center justify-center ${
-                  currentTheme === 'light'
-                    ? 'bg-slate-950 border-slate-200'
-                    : 'bg-black border-white/10'
-                }`}
-              >
-                <LazyImage
-                  key={previewImage.id}
-                  src={previewImage.imageUrl}
-                  alt={previewImage.altText || previewImage.title}
-                  isThumbnail={false}
-                  targetWidth={1400}
-                  priority={true}
-                  eagerLoad={true}
-                  className="w-full h-full object-contain select-none"
-                  placeholderClassName="absolute inset-0 z-0 bg-black"
-                />
-
-                {/* Previous Photo Button */}
-                {hasPrevPreview && (
-                  <button
-                    type="button"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      navigatePrevPreview();
-                    }}
-                    aria-label="Previous photo"
-                    className="absolute left-2.5 sm:left-4 top-1/2 -translate-y-1/2 min-w-[44px] min-h-[44px] rounded-full cursor-pointer transition-colors z-10 flex items-center justify-center bg-black/65 hover:bg-black/85 text-white border border-white/15 backdrop-blur-sm"
-                    title="Previous image (Left Arrow)"
-                  >
-                    <ChevronLeft size={20} />
-                  </button>
-                )}
-
-                {/* Next Photo Button */}
-                {hasNextPreview && (
-                  <button
-                    type="button"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      navigateNextPreview();
-                    }}
-                    aria-label="Next photo"
-                    className="absolute right-2.5 sm:right-4 top-1/2 -translate-y-1/2 min-w-[44px] min-h-[44px] rounded-full cursor-pointer transition-colors z-10 flex items-center justify-center bg-black/65 hover:bg-black/85 text-white border border-white/15 backdrop-blur-sm"
-                    title="Next image (Right Arrow)"
-                  >
-                    <ChevronRight size={20} />
-                  </button>
-                )}
-              </div>
-
-              {/* Photo Details */}
-              <div className="space-y-2 text-left">
-                <h3
-                  className={`text-lg sm:text-xl font-bold leading-snug ${
+            {/* Minimal Top Bar: Category Label, Counter, Close */}
+            <div className="flex items-center justify-between gap-3 px-0.5">
+              <div className="flex items-center gap-2 text-xs sm:text-sm min-w-0">
+                <span
+                  className={`font-semibold truncate ${
                     currentTheme === 'light' ? 'text-slate-900' : 'text-white'
                   }`}
                 >
-                  {previewImage.title}
-                </h3>
-
-                <div
-                  className={`flex flex-wrap items-center justify-between gap-x-4 gap-y-1.5 text-xs pt-2 border-t ${
-                    currentTheme === 'light'
-                      ? 'text-slate-600 border-slate-200'
-                      : 'text-slate-400 border-white/10'
-                  }`}
-                >
-                  <div className="flex flex-wrap items-center gap-x-3 gap-y-1 font-mono tabular-nums">
-                    {previewImage.date && <span>Shot {previewImage.date}</span>}
-                    {previewImage.date && <span aria-hidden="true">·</span>}
-                    <span>
-                      <strong
-                        className={
-                          currentTheme === 'light'
-                            ? 'text-slate-900 font-semibold'
-                            : 'text-slate-200 font-medium'
-                        }
-                      >
-                        {previewImage.cameraInfo || 'Nikon Z8 · High Definition Output'}
-                      </strong>
-                    </span>
-                  </div>
+                  {getCategoryLabel(previewImage.category)}
+                </span>
+                {previewImageIndex !== -1 && (
                   <span
-                    className={`text-[11px] ${
-                      currentTheme === 'light' ? 'text-slate-400' : 'text-slate-500'
+                    className={`tabular-nums font-mono text-xs whitespace-nowrap ${
+                      currentTheme === 'light' ? 'text-slate-500' : 'text-slate-400'
                     }`}
                   >
-                    Swipe or press Left / Right keys
+                    {previewImageIndex + 1} / {filteredItems.length}
                   </span>
-                </div>
+                )}
               </div>
 
-              {/* Action Buttons */}
-              <div
-                className={`pt-3 border-t flex flex-col sm:flex-row gap-2.5 ${
-                  currentTheme === 'light' ? 'border-slate-200' : 'border-white/10'
+              <button
+                type="button"
+                onClick={() => setPreviewImage(null)}
+                aria-label="Close photo"
+                className={`min-w-[38px] min-h-[38px] flex items-center justify-center rounded-full cursor-pointer ${
+                  currentTheme === 'light'
+                    ? 'text-slate-700 hover:text-slate-950 bg-slate-100 hover:bg-slate-200'
+                    : 'text-slate-200 hover:text-white bg-white/10 hover:bg-white/20'
                 }`}
               >
+                <X size={18} />
+              </button>
+            </div>
+
+            {/* Crisp Full-Size Image Stage */}
+            <div
+              className={`relative w-full h-[58vh] sm:h-[68vh] rounded-xl overflow-hidden flex items-center justify-center ${
+                currentTheme === 'light' ? 'bg-slate-950' : 'bg-black'
+              }`}
+            >
+              <LazyImage
+                key={previewImage.id}
+                src={previewImage.imageUrl}
+                alt={getCategoryLabel(previewImage.category)}
+                isThumbnail={false}
+                targetWidth={1400}
+                priority={true}
+                eagerLoad={true}
+                className="w-full h-full object-contain select-none"
+                placeholderClassName="absolute inset-0 z-0 bg-black"
+              />
+
+              {hasPrevPreview && (
                 <button
                   type="button"
-                  onClick={() => {
-                    setPreviewImage(null);
-                    triggerQuickBooking(
-                      'photography',
-                      `Hi Murari, I just saw your photo "${previewImage.title}" in your portfolio! I would like to inquire about similar event coverage details.`
-                    );
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    navigatePrevPreview();
                   }}
-                  className="w-full sm:flex-1 min-h-[44px] bg-brand hover:bg-brand-hover text-white px-5 py-2.5 rounded-xl text-xs sm:text-sm font-semibold flex items-center justify-center gap-2 cursor-pointer transition-colors"
+                  aria-label="Previous photo"
+                  className="absolute left-2 sm:left-3 top-1/2 -translate-y-1/2 min-w-[42px] min-h-[42px] rounded-full cursor-pointer z-10 flex items-center justify-center bg-black/75 hover:bg-black text-white border border-white/15"
                 >
-                  <WhatsAppIcon size={15} />
-                  <span>Book a Similar Shoot</span>
+                  <ChevronLeft size={20} />
                 </button>
+              )}
+
+              {hasNextPreview && (
                 <button
                   type="button"
-                  onClick={() => setPreviewImage(null)}
-                  className={`w-full sm:w-auto min-h-[44px] px-5 py-2.5 rounded-xl text-xs sm:text-sm font-semibold cursor-pointer transition-colors ${
-                    currentTheme === 'light'
-                      ? 'bg-slate-100 hover:bg-slate-200 text-slate-800'
-                      : 'bg-white/10 hover:bg-white/15 text-white'
-                  }`}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    navigateNextPreview();
+                  }}
+                  aria-label="Next photo"
+                  className="absolute right-2 sm:right-3 top-1/2 -translate-y-1/2 min-w-[42px] min-h-[42px] rounded-full cursor-pointer z-10 flex items-center justify-center bg-black/75 hover:bg-black text-white border border-white/15"
                 >
-                  Close
+                  <ChevronRight size={20} />
                 </button>
-              </div>
-            </motion.div>
-          </motion.div>
-        )}
-      </AnimatePresence>
+              )}
+            </div>
+
+            {/* Compact Action Row */}
+            <div className="flex flex-col sm:flex-row gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  const categoryName = getCategoryLabel(previewImage.category);
+                  setPreviewImage(null);
+                  triggerQuickBooking(
+                    'photography',
+                    `Hi Murari, I saw a ${categoryName} photo in your gallery and would like to inquire about booking a similar shoot.`
+                  );
+                }}
+                className="w-full sm:flex-1 min-h-[42px] bg-brand hover:bg-brand-hover text-white px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold flex items-center justify-center gap-2 cursor-pointer"
+              >
+                <WhatsAppIcon size={15} />
+                <span>Book Similar Shoot</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setPreviewImage(null)}
+                className={`w-full sm:w-auto min-h-[42px] px-5 py-2 rounded-xl text-xs sm:text-sm font-semibold cursor-pointer ${
+                  currentTheme === 'light'
+                    ? 'bg-slate-100 hover:bg-slate-200 text-slate-800'
+                    : 'bg-white/10 hover:bg-white/15 text-white'
+                }`}
+              >
+                Close
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* INTERACTIVE SMPS PSU CALCULATOR MODAL */}
       <AnimatePresence>
