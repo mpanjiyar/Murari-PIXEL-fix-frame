@@ -253,7 +253,10 @@ async function verifyOwnerFirebaseIdToken(idToken: string): Promise<{ valid: boo
 // STORAGE PATHS & SAFE INITIALIZATION
 // =========================================================================
 
-const PRIMARY_VAULT_DIR = path.resolve(process.cwd(), "vault_data");
+const CONFIGURED_VAULT_DIR = process.env.VAULT_DATA_DIR?.trim();
+const PRIMARY_VAULT_DIR = CONFIGURED_VAULT_DIR
+  ? path.resolve(CONFIGURED_VAULT_DIR)
+  : path.resolve(process.cwd(), "vault_data");
 const FALLBACK_VAULT_DIR = path.resolve("/tmp", "techvanta_vault_data");
 
 function copyDirRecursiveSync(src: string, dest: string): void {
@@ -423,7 +426,7 @@ function sendVaultError(
 function getFileStatSig(filePath: string): string {
   try {
     const st = fs.statSync(filePath);
-    return `${st.mtimeMs}:${st.size}`;
+    return `${st.ino}:${st.mtimeMs}:${st.ctimeMs}:${st.size}`;
   } catch {
     return "";
   }
@@ -511,7 +514,14 @@ function getBackupPath(filePath: string): string {
 function atomicWriteJson(filePath: string, data: unknown, writeBackup = false): void {
   ensureDirectories();
   const payload = JSON.stringify(data, null, 2);
+  const expectedBytes = Buffer.byteLength(payload, "utf-8");
   writeFileAtomicFsync(filePath, payload);
+
+  // Verify write durability on disk before returning success or broadcasting sync events
+  const verifiedStat = fs.statSync(filePath);
+  if (verifiedStat.size !== expectedBytes) {
+    throw new Error(`Persistence verification failed for ${path.basename(filePath)} (size mismatch).`);
+  }
 
   if (writeBackup) {
     try {
@@ -1658,6 +1668,11 @@ function isPassiveRequest(req?: express.Request): boolean {
   return false;
 }
 
+// 60-second server grace window absorbs browser timer throttling and in-flight network latency
+// while clients strictly enforce the exact configured 5-minute inactivity countdown.
+// Explicit /lock calls revoke JTIs immediately via revokedJtis.
+const SERVER_SESSION_GRACE_MS = 60 * 1000;
+
 function verifyMainTokenString(
   rawToken: string,
   now = Date.now(),
@@ -1671,7 +1686,7 @@ function verifyMainTokenString(
 
   const local = activeTokens.get(payload.jti);
   const effectiveExp = local ? Math.max(local.expiresAt, payload.exp) : payload.exp;
-  if (now >= effectiveExp) {
+  if (now >= effectiveExp + SERVER_SESSION_GRACE_MS) {
     activeTokens.delete(payload.jti);
     return { valid: false };
   }
@@ -1713,7 +1728,7 @@ function verifySecretTokenString(
   const local = activeSecretTokens.get(payload.jti);
   if (local && local.vaultJti !== expectedVaultJti) return { valid: false };
   const effectiveExp = local ? Math.max(local.expiresAt, payload.exp) : payload.exp;
-  if (now >= effectiveExp) {
+  if (now >= effectiveExp + SERVER_SESSION_GRACE_MS) {
     activeSecretTokens.delete(payload.jti);
     return { valid: false };
   }
@@ -3312,13 +3327,14 @@ export function registerVaultRoutes(app: express.Application) {
         const expiryMeta = typeof expiresAt === "number"
           ? { serverTime: now, expiresAt, expiresIn: Math.max(0, Math.round((expiresAt - now) / 1000)) }
           : { serverTime: now };
+        const storageMode: "persistent_local" | "ephemeral_tmp" = STORAGE_IS_FALLBACK ? "ephemeral_tmp" : "persistent_local";
         if (Number.isFinite(sinceParam) && sinceParam === rev && cacheUnchanged) {
-          return res.json({ success: true, unchanged: true, revision: rev, ...expiryMeta });
+          return res.json({ success: true, unchanged: true, revision: rev, storageMode, ...expiryMeta });
         }
         const items = loadItems();
         const folders = loadFolders(items);
         const updatedRev = getRevision();
-        return res.json({ success: true, unchanged: false, items, folders, revision: updatedRev, ...expiryMeta });
+        return res.json({ success: true, unchanged: false, items, folders, revision: updatedRev, storageMode, ...expiryMeta });
       } catch {
         return sendVaultError(res, 500, "LOAD_ERROR", `Could not load ${label} items.`);
       }
@@ -3369,7 +3385,8 @@ export function registerVaultRoutes(app: express.Application) {
         folders.push(newFolder);
         const revision = saveFolders(folders);
         appendAuditLog(req, "folder_created", scope, "success", `Created ${auditFolderName(trimmed)}.`);
-        const body = { success: true, folder: newFolder, folders, revision };
+        const storageMode: "persistent_local" | "ephemeral_tmp" = STORAGE_IS_FALLBACK ? "ephemeral_tmp" : "persistent_local";
+        const body = { success: true, persisted: true, storageMode, folder: newFolder, folders, revision };
         storeIdempotentResponse(`${scope}:folder`, req, 200, body);
         return res.json(body);
       } catch {
@@ -3445,8 +3462,9 @@ export function registerVaultRoutes(app: express.Application) {
           }
         }
 
+        const storageMode: "persistent_local" | "ephemeral_tmp" = STORAGE_IS_FALLBACK ? "ephemeral_tmp" : "persistent_local";
         appendAuditLog(req, "folder_updated", scope, "success", `Updated ${auditFolderName(nextName)}.`);
-        return res.json({ success: true, folder: updatedFolder, folders, items, revision });
+        return res.json({ success: true, persisted: true, storageMode, folder: updatedFolder, folders, items, revision });
       } catch {
         appendAuditLog(req, "folder_update_failed", scope, "failure", `Failed to update folder in ${label}.`);
         return sendVaultError(res, 500, "FOLDER_UPDATE_ERROR", "Could not update folder.");
@@ -3849,8 +3867,9 @@ export function registerVaultRoutes(app: express.Application) {
               }
             }
             const revision = saveItems(items, { type: "upsert", item: updated });
+            const storageMode: "persistent_local" | "ephemeral_tmp" = STORAGE_IS_FALLBACK ? "ephemeral_tmp" : "persistent_local";
             appendAuditLog(req, "doc_updated", scope, "success", `Updated ${auditName(updated.name)}.`);
-            const body = { success: true, item: updated, revision, message: "Document updated." };
+            const body = { success: true, persisted: true, storageMode, item: updated, revision, message: "Document updated." };
             storeIdempotentResponse(`${scope}:doc`, req, 200, body);
             return res.json(body);
           }
@@ -3885,8 +3904,9 @@ export function registerVaultRoutes(app: express.Application) {
 
         items.unshift(newDoc);
         const revision = saveItems(items, { type: "upsert", item: newDoc });
+        const storageMode: "persistent_local" | "ephemeral_tmp" = STORAGE_IS_FALLBACK ? "ephemeral_tmp" : "persistent_local";
         appendAuditLog(req, "doc_created", scope, "success", `Created ${auditName(newDoc.name)}.`);
-        const body = { success: true, item: newDoc, revision, message: "Document created." };
+        const body = { success: true, persisted: true, storageMode, item: newDoc, revision, message: "Document created." };
         storeIdempotentResponse(`${scope}:doc`, req, 200, body);
         return res.json(body);
       } catch {
@@ -4078,8 +4098,9 @@ export function registerVaultRoutes(app: express.Application) {
           if (oldStoredFileName && oldStoredFileName !== storedFileName) {
             removePhysicalFileSafe(scope, oldStoredFileName);
           }
+          const storageMode: "persistent_local" | "ephemeral_tmp" = STORAGE_IS_FALLBACK ? "ephemeral_tmp" : "persistent_local";
           appendAuditLog(req, "file_replaced", scope, "success", `Replaced ${auditName(replaced.name)} (AES-256 encrypted).`);
-          const respBody = { success: true, replaced: true, item: replaced, revision, message: "File replaced and encrypted." };
+          const respBody = { success: true, persisted: true, storageMode, replaced: true, item: replaced, revision, message: "File replaced and encrypted." };
           storeIdempotentResponse(`${scope}:upload`, req, 200, respBody);
           return { status: 200, body: respBody };
         }
@@ -4112,8 +4133,9 @@ export function registerVaultRoutes(app: express.Application) {
 
         items.unshift(newItem);
         const revision = saveItems(items, { type: "upsert", item: newItem });
+        const storageMode: "persistent_local" | "ephemeral_tmp" = STORAGE_IS_FALLBACK ? "ephemeral_tmp" : "persistent_local";
         appendAuditLog(req, "file_uploaded", scope, "success", `Uploaded ${auditName(newItem.name)} (encrypted at rest).`);
-        const respBody = { success: true, item: newItem, revision, message: "File encrypted and uploaded." };
+        const respBody = { success: true, persisted: true, storageMode, item: newItem, revision, message: "File encrypted and uploaded." };
         storeIdempotentResponse(`${scope}:upload`, req, 200, respBody);
         return { status: 200, body: respBody };
       } catch (saveErr) {

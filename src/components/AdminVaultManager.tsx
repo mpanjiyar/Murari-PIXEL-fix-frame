@@ -477,7 +477,13 @@ export const AdminVaultManager: React.FC<AdminVaultManagerProps> = ({ adminKey, 
       return;
     }
     if (res.ok && res.data) {
-      if (!res.data.unchanged) {
+      if (res.data.storageMode === 'ephemeral_tmp' || res.data.storageMode === 'persistent_local') {
+        setStorageMode(res.data.storageMode);
+      }
+      const incomingRev = typeof res.data.revision === 'number' ? res.data.revision : 0;
+      const currentRev = scope === 'secret' ? secretRevisionRef.current : mainRevisionRef.current;
+      const isFresh = incomingRev === 0 || incomingRev >= currentRev;
+      if (!res.data.unchanged && isFresh) {
         if (scope === 'secret') {
           if (Array.isArray(res.data.items)) setSecretItems(res.data.items);
           if (Array.isArray(res.data.folders)) setSecretFolders(res.data.folders);
@@ -486,17 +492,20 @@ export const AdminVaultManager: React.FC<AdminVaultManagerProps> = ({ adminKey, 
           if (Array.isArray(res.data.folders)) setMainFolders(res.data.folders);
         }
       }
-      if (typeof res.data.revision === 'number') {
-        if (scope === 'secret') secretRevisionRef.current = res.data.revision;
-        else mainRevisionRef.current = res.data.revision;
+      if (incomingRev > currentRev) {
+        if (scope === 'secret') secretRevisionRef.current = incomingRev;
+        else mainRevisionRef.current = incomingRev;
       }
       if (!passive && typeof res.data.expiresAt === 'number') {
+        const now = Date.now();
+        const serverNow = typeof res.data.serverTime === 'number' ? res.data.serverTime : now;
+        const localExp = res.data.expiresAt - (serverNow - now);
         if (scope === 'secret') {
-          setSecretExpiresAt(res.data.expiresAt);
-          secretExpiresAtRef.current = res.data.expiresAt;
+          setSecretExpiresAt(localExp);
+          secretExpiresAtRef.current = localExp;
         } else {
-          setExpiresAt(res.data.expiresAt);
-          expiresAtRef.current = res.data.expiresAt;
+          setExpiresAt(localExp);
+          expiresAtRef.current = localExp;
         }
       }
     }
@@ -1071,7 +1080,9 @@ export const AdminVaultManager: React.FC<AdminVaultManagerProps> = ({ adminKey, 
     if (res.status === 409 && res.data?.serverItem) {
       return { ok: false, error: res.errorMessage, conflictItem: res.data.serverItem };
     }
-    if (!res.ok || !res.data?.item) return { ok: false, error: res.errorMessage };
+    if (!res.ok || !res.data?.item || res.data?.persisted === false) {
+      return { ok: false, error: res.errorMessage || 'Backend did not confirm permanent persistence. Please retry.' };
+    }
     setItemsFor(scope, (prev) => upsertItemList(prev, res.data.item));
     setRevFor(scope, res.data.revision);
     setDashboardRefreshTick((t) => t + 1);
@@ -1095,7 +1106,9 @@ export const AdminVaultManager: React.FC<AdminVaultManagerProps> = ({ adminKey, 
       body: { name: payload.name, folder: payload.folder, description: payload.description },
       retry: false
     });
-    if (!res.ok || !res.data?.item) return { ok: false, error: res.errorMessage };
+    if (!res.ok || !res.data?.item || res.data?.persisted === false) {
+      return { ok: false, error: res.errorMessage || 'Backend did not confirm permanent persistence. Please retry.' };
+    }
     setItemsFor(scope, (prev) => upsertItemList(prev, res.data.item));
     setRevFor(scope, res.data.revision);
     setDashboardRefreshTick((t) => t + 1);

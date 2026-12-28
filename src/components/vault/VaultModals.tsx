@@ -842,7 +842,7 @@ export const FileUploadModal: React.FC<FileUploadModalProps> = ({
         setQueue((prev) => prev.map((q) => (q.id === entry.id ? { ...q, status: 'cancelled', message: 'Cancelled' } : q)));
         return;
       }
-      if (res.ok && res.data?.item) {
+      if (res.ok && res.data?.item && res.data?.persisted !== false) {
         if (res.data.skipped) {
           setQueue((prev) =>
             prev.map((q) => (q.id === entry.id ? { ...q, status: 'skipped', progress: 100, message: 'Skipped duplicate' } : q))

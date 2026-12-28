@@ -424,3 +424,42 @@ export function subscribeVaultBroadcast(
     return () => {};
   }
 }
+
+const VAULT_ACTIVITY_KEY_PREFIX = 'techvanta_vault_last_activity_v1:';
+
+export function publishVaultActivityTs(scope: 'main' | 'secret', timestamp: number): void {
+  if (typeof window === 'undefined' || !window.localStorage) return;
+  try {
+    if (!Number.isFinite(timestamp) || timestamp <= 0) return;
+    window.localStorage.setItem(`${VAULT_ACTIVITY_KEY_PREFIX}${scope}`, String(Math.floor(timestamp)));
+  } catch {
+    // Ignore storage quota / privacy mode errors
+  }
+}
+
+export function readVaultActivityTs(scope: 'main' | 'secret'): number {
+  if (typeof window === 'undefined' || !window.localStorage) return 0;
+  try {
+    const raw = window.localStorage.getItem(`${VAULT_ACTIVITY_KEY_PREFIX}${scope}`);
+    const parsed = raw ? Number(raw) : 0;
+    return Number.isFinite(parsed) && parsed > 0 ? parsed : 0;
+  } catch {
+    return 0;
+  }
+}
+
+export function subscribeVaultActivityTs(
+  scope: 'main' | 'secret',
+  handler: (timestamp: number) => void
+): () => void {
+  if (typeof window === 'undefined') return () => {};
+  const targetKey = `${VAULT_ACTIVITY_KEY_PREFIX}${scope}`;
+  const onStorage = (event: StorageEvent) => {
+    if (event.key !== targetKey || !event.newValue) return;
+    const parsed = Number(event.newValue);
+    if (Number.isFinite(parsed) && parsed > 0) handler(parsed);
+  };
+  window.addEventListener('storage', onStorage);
+  return () => window.removeEventListener('storage', onStorage);
+}
+
