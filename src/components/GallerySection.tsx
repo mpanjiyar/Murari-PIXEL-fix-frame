@@ -1,28 +1,10 @@
 import React, { useState, useEffect, useMemo, useRef, useDeferredValue } from 'react';
-import { Search, X, Plus } from 'lucide-react';
+import { Plus } from 'lucide-react';
 import { GalleryItem } from '../types';
 import { GalleryItemCard } from './GalleryItemCard';
 import { LOCAL_GALLERY_ASSETS, prewarmGalleryImages } from '../utils/galleryImageResolver';
 
 export type GalleryTagFilter = 'all' | 'Recent' | 'Featured' | 'Client Favorites';
-
-const GALLERY_CATEGORIES = [
-  { id: 'all', label: 'All Projects' },
-  { id: 'wedding', label: 'Wedding' },
-  { id: 'bridal_portraits', label: 'Bridal' },
-  { id: 'pre_wedding', label: 'Pre-Wedding' },
-  { id: 'haldi', label: 'Haldi' },
-  { id: 'mehendi', label: 'Mehendi' },
-  { id: 'reception', label: 'Reception' },
-  { id: 'engagement', label: 'Engagement' },
-  { id: 'groom_portraits', label: 'Groom' },
-  { id: 'couple_portraits', label: 'Couple' },
-  { id: 'candid_moments', label: 'Candid' },
-  { id: 'family_photos', label: 'Family' },
-  { id: 'corporate', label: 'Corporate' },
-  { id: 'party', label: 'Events' },
-  { id: 'custom', label: 'Outdoor' },
-] as const;
 
 const COLLECTION_FILTERS: ReadonlyArray<{ id: GalleryTagFilter; label: string }> = [
   { id: 'all', label: 'All' },
@@ -63,7 +45,6 @@ export const GallerySection: React.FC<GallerySectionProps> = React.memo(
     filteredItems,
     isGalleryLoading,
     galleryTagsMap,
-    galleryCategoryCounts,
     activeGalleryFilter,
     setActiveGalleryFilter,
     activeGalleryTagFilter,
@@ -126,18 +107,6 @@ export const GallerySection: React.FC<GallerySectionProps> = React.memo(
       [deferredItems, renderCount]
     );
 
-    const visibleCategories = useMemo(
-      () =>
-        GALLERY_CATEGORIES.filter(
-          (f) =>
-            f.id === 'all' ||
-            (galleryCategoryCounts[f.id] || 0) > 0 ||
-            activeGalleryFilter === f.id ||
-            isAuthorized
-        ),
-      [galleryCategoryCounts, activeGalleryFilter, isAuthorized]
-    );
-
     const hasActiveFilters =
       activeGalleryFilter !== 'all' ||
       activeGalleryTagFilter !== 'all' ||
@@ -184,43 +153,8 @@ export const GallerySection: React.FC<GallerySectionProps> = React.memo(
             </p>
           </div>
 
-          {/* Search + Live Count */}
+          {/* Live Count */}
           <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5 w-full lg:w-auto">
-            <div className="relative flex-1 sm:w-64">
-              <Search
-                size={15}
-                className={`pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 ${
-                  currentTheme === 'light' ? 'text-slate-400' : 'text-zinc-500'
-                }`}
-              />
-              <input
-                type="search"
-                value={gallerySearchQuery}
-                onChange={(e) => setGallerySearchQuery(e.target.value)}
-                placeholder="Search events, titles, lens..."
-                aria-label="Search gallery photos"
-                className={`w-full min-h-[42px] pl-10 pr-9 py-2 rounded-xl text-sm border outline-none transition-colors ${
-                  currentTheme === 'light'
-                    ? 'bg-white border-slate-200 text-slate-900 placeholder:text-slate-400 focus:border-brand'
-                    : 'bg-zinc-900/80 border-white/10 text-white placeholder:text-zinc-500 focus:border-brand'
-                }`}
-              />
-              {gallerySearchQuery && (
-                <button
-                  type="button"
-                  onClick={() => setGallerySearchQuery('')}
-                  aria-label="Clear search"
-                  className={`absolute right-2.5 top-1/2 -translate-y-1/2 p-1 rounded-md cursor-pointer ${
-                    currentTheme === 'light'
-                      ? 'text-slate-400 hover:text-slate-700'
-                      : 'text-zinc-400 hover:text-white'
-                  }`}
-                >
-                  <X size={14} />
-                </button>
-              )}
-            </div>
-
             <div
               className={`flex items-center justify-between sm:justify-center gap-2 px-3.5 min-h-[42px] rounded-xl border text-xs font-medium whitespace-nowrap tabular-nums ${
                 currentTheme === 'light'
@@ -239,49 +173,8 @@ export const GallerySection: React.FC<GallerySectionProps> = React.memo(
           </div>
         </div>
 
-        {/* Responsive Category Filter Ribbon */}
+        {/* Collection Segmented Control + Active Reset */}
         <div className="space-y-3">
-          <div
-            role="tablist"
-            aria-label="Filter gallery by category"
-            className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-1 sm:flex-wrap sm:overflow-visible -mx-1 px-1"
-          >
-            {visibleCategories.map((filter) => {
-              const count = galleryCategoryCounts[filter.id] || 0;
-              const isActive = activeGalleryFilter === filter.id;
-              return (
-                <button
-                  key={filter.id}
-                  type="button"
-                  role="tab"
-                  aria-selected={isActive}
-                  onClick={() => setActiveGalleryFilter(filter.id)}
-                  className={`min-h-[40px] px-3.5 py-2 rounded-xl text-xs font-semibold whitespace-nowrap shrink-0 flex items-center gap-1.5 border transition-colors duration-150 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand ${
-                    isActive
-                      ? 'bg-brand text-white border-brand shadow-sm'
-                      : currentTheme === 'light'
-                        ? 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50 hover:border-slate-300'
-                        : 'bg-zinc-900/60 text-slate-300 border-white/10 hover:bg-zinc-800 hover:text-white'
-                  }`}
-                >
-                  <span>{filter.label}</span>
-                  <span
-                    className={`text-[11px] tabular-nums ${
-                      isActive
-                        ? 'text-white/85'
-                        : currentTheme === 'light'
-                          ? 'text-slate-400'
-                          : 'text-zinc-500'
-                    }`}
-                  >
-                    {count}
-                  </span>
-                </button>
-              );
-            })}
-          </div>
-
-          {/* Collection Segmented Control + Active Reset */}
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar max-w-full">
               <span

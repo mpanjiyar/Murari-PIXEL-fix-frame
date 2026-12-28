@@ -354,6 +354,86 @@ export function formatMoney(n: number, currency = 'INR'): string {
   }
 }
 
+const ONES_WORDS = [
+  '', 'One', 'Two', 'Three', 'Four', 'Five', 'Six', 'Seven', 'Eight', 'Nine',
+  'Ten', 'Eleven', 'Twelve', 'Thirteen', 'Fourteen', 'Fifteen', 'Sixteen',
+  'Seventeen', 'Eighteen', 'Nineteen'
+];
+
+const TENS_WORDS = [
+  '', '', 'Twenty', 'Thirty', 'Forty', 'Fifty', 'Sixty', 'Seventy', 'Eighty', 'Ninety'
+];
+
+function twoDigitsToWords(n: number): string {
+  if (n < 20) return ONES_WORDS[n];
+  const tens = Math.floor(n / 10);
+  const ones = n % 10;
+  return ones ? `${TENS_WORDS[tens]} ${ONES_WORDS[ones]}` : TENS_WORDS[tens];
+}
+
+function integerToIndianWords(n: number): string {
+  if (n === 0) return 'Zero';
+  const parts: string[] = [];
+
+  const crore = Math.floor(n / 10_000_000);
+  if (crore > 0) {
+    parts.push(`${integerToIndianWords(crore)} Crore`);
+    n %= 10_000_000;
+  }
+
+  const lakh = Math.floor(n / 100_000);
+  if (lakh > 0) {
+    parts.push(`${twoDigitsToWords(lakh)} Lakh`);
+    n %= 100_000;
+  }
+
+  const thousand = Math.floor(n / 1000);
+  if (thousand > 0) {
+    parts.push(`${twoDigitsToWords(thousand)} Thousand`);
+    n %= 1000;
+  }
+
+  const hundred = Math.floor(n / 100);
+  if (hundred > 0) {
+    parts.push(`${ONES_WORDS[hundred]} Hundred`);
+    n %= 100;
+  }
+
+  if (n > 0) {
+    parts.push(twoDigitsToWords(n));
+  }
+
+  return parts.join(' ').trim();
+}
+
+export function numberToIndianWords(amount: number): string {
+  if (!Number.isFinite(amount)) return 'Zero Rupees Only';
+  const isNegative = amount < 0;
+  const rounded = round2(Math.abs(amount));
+  const totalPaise = Math.round(rounded * 100);
+  const rupees = Math.floor(totalPaise / 100);
+  const paise = totalPaise % 100;
+
+  if (rupees > 1e13) {
+    return 'Amount exceeds supported word range';
+  }
+
+  const prefix = isNegative ? 'Minus ' : '';
+  if (rupees === 0 && paise === 0) {
+    return 'Zero Rupees Only';
+  }
+
+  const rupeeText =
+    rupees > 0 ? `${integerToIndianWords(rupees)} ${rupees === 1 ? 'Rupee' : 'Rupees'}` : '';
+  const paiseText =
+    paise > 0 ? `${twoDigitsToWords(paise)} ${paise === 1 ? 'Paisa' : 'Paise'}` : '';
+
+  if (rupeeText && paiseText) {
+    return `${prefix}${rupeeText} and ${paiseText} Only`;
+  }
+  return `${prefix}${rupeeText || paiseText} Only`;
+}
+
 // ---------------------------------------------------------------------------
 // GST CALCULATOR (Explicit intra-state vs inter-state selection)
 // ---------------------------------------------------------------------------

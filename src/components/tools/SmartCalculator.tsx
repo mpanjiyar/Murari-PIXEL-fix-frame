@@ -3,7 +3,6 @@ import {
   Calculator,
   ArrowLeft,
   ArrowLeftRight,
-  Percent,
   ReceiptIndianRupee,
   Landmark,
   Coins,
@@ -21,13 +20,13 @@ import {
   AlertCircle
 } from 'lucide-react';
 import {
-  AngleMode,
   GstMode,
   GstTaxType,
   UnitCategory,
   UNIT_DEFS,
   evaluateMathExpression,
   formatCalcNumber,
+  numberToIndianWords,
   calculateGst,
   calculateEmi,
   calculateDateDiff,
@@ -47,7 +46,7 @@ export interface SmartCalculatorProps {
   onBack?: () => void;
 }
 
-export type CalcTab = 'standard' | 'scientific' | 'gst' | 'emi' | 'percentage' | 'currency' | 'extras' | 'history';
+export type CalcTab = 'standard' | 'gst' | 'emi' | 'currency' | 'extras' | 'history';
 
 interface CalcHistoryItem {
   id: string;
@@ -212,32 +211,30 @@ export const SmartCalculator: React.FC<SmartCalculatorProps> = ({
   }, [handleCopy]);
 
   // -------------------------------------------------------------------------
-  // 1 & 2. STANDARD + SCIENTIFIC CALCULATOR
+  // 1. STANDARD CALCULATOR
   // -------------------------------------------------------------------------
   const [expr, setExpr] = useState('');
   const [calcResult, setCalcResult] = useState<string>('0');
   const [calcError, setCalcError] = useState<string | null>(null);
-  const [angleMode, setAngleMode] = useState<AngleMode>('deg');
-  const [forceSci, setForceSci] = useState(false);
 
   const liveEval = useMemo(() => {
     if (!expr.trim()) return null;
-    return evaluateMathExpression(expr, angleMode);
-  }, [expr, angleMode]);
+    return evaluateMathExpression(expr, 'deg');
+  }, [expr]);
 
   const handleEval = useCallback(() => {
     if (!expr.trim()) return;
-    const res = evaluateMathExpression(expr, angleMode);
+    const res = evaluateMathExpression(expr, 'deg');
     if (res.ok === false) {
       setCalcError(res.error);
       return;
     }
-    const formatted = formatCalcNumber(res.value, forceSci);
+    const formatted = formatCalcNumber(res.value);
     setCalcResult(formatted);
     setCalcError(null);
-    pushHistory(tab === 'scientific' ? `Scientific (${angleMode.toUpperCase()})` : 'Standard', expr, formatted);
+    pushHistory('Standard', expr, formatted);
     setExpr(String(Number(res.value.toPrecision(12))));
-  }, [expr, angleMode, forceSci, pushHistory, tab]);
+  }, [expr, pushHistory]);
 
   const appendExpr = useCallback((tok: string) => {
     setCalcError(null);
@@ -255,9 +252,9 @@ export const SmartCalculator: React.FC<SmartCalculatorProps> = ({
     setCalcError(null);
   }, []);
 
-  // Physical keyboard support for Standard & Scientific tabs
+  // Physical keyboard support for Standard tab
   useEffect(() => {
-    if (tab !== 'standard' && tab !== 'scientific') return;
+    if (tab !== 'standard') return;
     const onKeyDown = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
       if (target && ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName)) return;
@@ -295,6 +292,10 @@ export const SmartCalculator: React.FC<SmartCalculatorProps> = ({
     [gstAmountInput, gstRate, gstMode, gstTaxType]
   );
 
+  const gstFinalAmount = gstMode === 'add' ? gstResult.totalAmount : gstResult.baseAmount;
+  const gstFinalWords = useMemo(() => numberToIndianWords(gstFinalAmount), [gstFinalAmount]);
+  const gstTaxWords = useMemo(() => numberToIndianWords(gstResult.gstAmount), [gstResult.gstAmount]);
+
   const gstSummaryText = useMemo(() => {
     const lines = [
       'TechVanta GST Calculation Summary',
@@ -303,7 +304,7 @@ export const SmartCalculator: React.FC<SmartCalculatorProps> = ({
       `Tax Type: ${gstResult.taxType === 'intra' ? 'Intra-State (CGST + SGST)' : 'Inter-State (IGST)'}`,
       `GST Rate: ${gstResult.rate}%`,
       `Base Taxable Amount: ₹${gstResult.baseAmount.toFixed(2)}`,
-      `Total GST Amount: ₹${gstResult.gstAmount.toFixed(2)}`
+      `Total GST Amount: ₹${gstResult.gstAmount.toFixed(2)} (${gstTaxWords})`
     ];
     if (gstResult.taxType === 'intra') {
       lines.push(`  • CGST (${gstResult.cgstRate}%): ₹${gstResult.cgstAmount.toFixed(2)}`);
@@ -312,8 +313,9 @@ export const SmartCalculator: React.FC<SmartCalculatorProps> = ({
       lines.push(`  • IGST (${gstResult.igstRate}%): ₹${gstResult.igstAmount.toFixed(2)}`);
     }
     lines.push(`Final Total Amount: ₹${gstResult.totalAmount.toFixed(2)}`);
+    lines.push(`Amount in Words: ${gstFinalWords}`);
     return lines.join('\n');
-  }, [gstResult]);
+  }, [gstResult, gstFinalWords, gstTaxWords]);
 
   // -------------------------------------------------------------------------
   // 4. EMI CALCULATOR
@@ -349,16 +351,6 @@ export const SmartCalculator: React.FC<SmartCalculatorProps> = ({
     downloadText(`techvanta-emi-schedule-${Date.now()}.csv`, [header, ...rows].join('\n'), 'text/csv;charset=utf-8');
     showNotice('EMI amortization CSV downloaded.');
   };
-
-  // -------------------------------------------------------------------------
-  // 5. PERCENTAGE CALCULATOR
-  // -------------------------------------------------------------------------
-  const [pctX, setPctX] = useState('15');
-  const [pctY, setPctY] = useState('2000');
-  const [pctFrom, setPctFrom] = useState('1000');
-  const [pctTo, setPctTo] = useState('1250');
-  const [discPrice, setDiscPrice] = useState('2499');
-  const [discPct, setDiscPct] = useState('20');
 
   // -------------------------------------------------------------------------
   // 6. CURRENCY CONVERTER
@@ -447,45 +439,43 @@ export const SmartCalculator: React.FC<SmartCalculatorProps> = ({
 
   const tabs: Array<{ id: CalcTab; label: string; icon: React.ComponentType<{ size?: number }> }> = [
     { id: 'standard', label: 'Standard', icon: Calculator },
-    { id: 'scientific', label: 'Scientific', icon: Calculator },
     { id: 'gst', label: 'GST', icon: ReceiptIndianRupee },
     { id: 'emi', label: 'EMI', icon: Landmark },
-    { id: 'percentage', label: 'Percent', icon: Percent },
     { id: 'currency', label: 'Currency', icon: Coins },
     { id: 'extras', label: 'Smart & Units', icon: Ruler },
     { id: 'history', label: `History (${history.length})`, icon: History }
   ];
 
   return (
-    <div className={`w-full rounded-3xl border p-4 sm:p-6 md:p-8 space-y-5 vault-fade-up ${t.shell}`}>
+    <div className={`smart-calculator-container w-full rounded-3xl border p-4 sm:p-6 lg:p-8 space-y-6 vault-fade-up ${t.shell}`}>
       {/* Header */}
-      <div className={`flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 border-b ${t.border}`}>
-        <div className="flex items-center gap-3 min-w-0">
+      <div className={`flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-5 border-b ${t.border}`}>
+        <div className="flex items-center gap-3.5 min-w-0">
           {onBack && (
             <button
               type="button"
               onClick={onBack}
               aria-label="Back to TechVanta"
-              className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 cursor-pointer transition-colors ${t.secondaryBtn}`}
+              className={`w-10 h-10 sm:w-11 sm:h-11 rounded-xl flex items-center justify-center shrink-0 cursor-pointer transition-colors ${t.secondaryBtn}`}
             >
-              <ArrowLeft size={16} />
+              <ArrowLeft size={18} />
             </button>
           )}
-          <div className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 border ${t.subCard}`}>
-            <Calculator size={20} className={t.accentText} />
+          <div className={`w-11 h-11 sm:w-12 sm:h-12 rounded-2xl flex items-center justify-center shrink-0 border ${t.subCard}`}>
+            <Calculator size={22} className={t.accentText} />
           </div>
           <div className="min-w-0">
-            <h1 className={`text-lg sm:text-xl font-bold leading-tight truncate ${t.heading}`}>
+            <h1 className={`text-xl sm:text-2xl lg:text-3xl font-black tracking-tight leading-tight ${t.heading}`}>
               Smart All-in-One Calculator
             </h1>
-            <p className={`text-xs truncate ${t.muted}`}>
-              Standard, Scientific, GST, EMI, Percentage, Units & Currency · Offline-first
+            <p className={`text-xs sm:text-sm mt-0.5 ${t.muted}`}>
+              Standard, GST, EMI, Currency, Units & History · Offline-first
             </p>
           </div>
         </div>
         {notice && (
-          <div className={`px-3 py-1.5 rounded-xl border text-xs font-medium inline-flex items-center gap-1.5 shrink-0 ${t.card}`}>
-            <CheckCircle2 size={13} className={t.accentText} />
+          <div className={`px-4 py-2 rounded-xl border text-xs sm:text-sm font-semibold inline-flex items-center gap-2 shrink-0 ${t.card}`}>
+            <CheckCircle2 size={15} className={t.accentText} />
             <span>{notice}</span>
           </div>
         )}
@@ -493,56 +483,37 @@ export const SmartCalculator: React.FC<SmartCalculatorProps> = ({
 
       {/* Category Tabs */}
       <div className="overflow-x-auto no-scrollbar pb-0.5">
-        <div className={`inline-flex items-center gap-1 p-1 rounded-xl border min-w-max ${t.subCard}`}>
+        <div className={`inline-flex items-center gap-1.5 p-1.5 rounded-2xl border min-w-max ${t.subCard}`}>
           {tabs.map(({ id, label, icon: Icon }) => (
             <button
               key={id}
               type="button"
               onClick={() => setTab(id)}
-              className={`h-9 px-3 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap ${
+              className={`min-h-[42px] px-4 rounded-xl text-xs sm:text-sm font-semibold inline-flex items-center gap-2 cursor-pointer transition-colors whitespace-nowrap ${
                 tab === id ? t.chipActive : t.muted
               }`}
             >
-              <Icon size={13} />
+              <Icon size={15} />
               <span>{label}</span>
             </button>
           ))}
         </div>
       </div>
 
-      {/* STANDARD & SCIENTIFIC */}
-      {(tab === 'standard' || tab === 'scientific') && (
-        <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
-          <div className={`lg:col-span-2 rounded-2xl border p-4 sm:p-5 space-y-4 ${t.card}`}>
+      {/* STANDARD */}
+      {tab === 'standard' && (
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 xl:gap-6">
+          <div className={`lg:col-span-8 rounded-2xl border p-5 sm:p-6 lg:p-7 space-y-5 ${t.card}`}>
             {/* Display */}
-            <div className={`rounded-2xl border p-4 text-right space-y-1.5 ${t.subCard}`}>
-              <div className="flex items-center justify-between gap-2 text-[11px]">
-                <div className="flex items-center gap-1.5">
-                  {tab === 'scientific' && (
-                    <>
-                      <button
-                        type="button"
-                        onClick={() => setAngleMode((m) => (m === 'deg' ? 'rad' : 'deg'))}
-                        className={`px-2 py-0.5 rounded font-bold uppercase cursor-pointer ${t.chipActive}`}
-                      >
-                        {angleMode}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setForceSci((v) => !v)}
-                        className={`px-2 py-0.5 rounded font-bold cursor-pointer ${forceSci ? t.chipActive : t.chipIdle}`}
-                      >
-                        SCI
-                      </button>
-                    </>
-                  )}
-                </div>
+            <div className={`rounded-2xl border p-5 sm:p-6 text-right space-y-2 ${t.subCard}`}>
+              <div className="flex items-center justify-end gap-2">
                 <button
                   type="button"
                   onClick={() => void handleCopy(calcResult, 'calc')}
-                  className={`inline-flex items-center gap-1 cursor-pointer ${t.muted} hover:opacity-80`}
+                  className={`min-h-[34px] px-2.5 rounded-lg inline-flex items-center gap-1.5 text-xs font-semibold cursor-pointer ${t.muted} hover:opacity-80`}
                 >
-                  {copiedId === 'calc' ? <Check size={12} /> : <Copy size={12} />} Copy
+                  {copiedId === 'calc' ? <Check size={14} /> : <Copy size={14} />}
+                  <span>{copiedId === 'calc' ? 'Copied' : 'Copy'}</span>
                 </button>
               </div>
               <input
@@ -552,41 +523,24 @@ export const SmartCalculator: React.FC<SmartCalculatorProps> = ({
                 onKeyDown={(e) => { if (e.key === 'Enter') handleEval(); }}
                 placeholder="Type expression e.g. (125+75)*18%"
                 aria-label="Calculator expression input"
-                className={`w-full bg-transparent text-right font-mono text-base sm:text-lg outline-none ${t.muted}`}
+                className={`w-full bg-transparent text-right font-mono text-lg sm:text-xl outline-none ${t.muted}`}
               />
-              <div className={`font-mono text-3xl sm:text-4xl font-extrabold tabular-nums truncate ${calcError ? 'text-rose-500 text-lg' : t.heading}`}>
-                {calcError || (liveEval && liveEval.ok ? formatCalcNumber(liveEval.value, forceSci) : calcResult)}
+              <div className={`font-mono font-black tracking-tight tabular-nums break-all sm:truncate overflow-hidden ${calcError ? 'text-rose-500 text-lg sm:text-xl font-bold' : `text-4xl sm:text-5xl ${t.heading}`}`}>
+                <span
+                  key={calcError || (liveEval && liveEval.ok ? formatCalcNumber(liveEval.value) : calcResult)}
+                  className="calc-display-value"
+                >
+                  {calcError || (liveEval && liveEval.ok ? formatCalcNumber(liveEval.value) : calcResult)}
+                </span>
               </div>
             </div>
 
-            {/* Scientific Extra Keys */}
-            {tab === 'scientific' && (
-              <div className="grid grid-cols-5 sm:grid-cols-6 gap-2">
-                {[
-                  { label: 'sin', ins: 'sin(' }, { label: 'cos', ins: 'cos(' }, { label: 'tan', ins: 'tan(' },
-                  { label: 'sin⁻¹', ins: 'asin(' }, { label: 'cos⁻¹', ins: 'acos(' }, { label: 'tan⁻¹', ins: 'atan(' },
-                  { label: 'log', ins: 'log(' }, { label: 'ln', ins: 'ln(' }, { label: '√', ins: 'sqrt(' },
-                  { label: 'x²', ins: '^2' }, { label: 'xʸ', ins: '^' }, { label: 'n!', ins: '!' },
-                  { label: 'π', ins: 'pi' }, { label: 'e', ins: 'e' }, { label: '10ˣ', ins: '10^(' }
-                ].map((k) => (
-                  <button
-                    key={k.label}
-                    type="button"
-                    onClick={() => appendExpr(k.ins)}
-                    className={`h-10 rounded-xl text-xs font-semibold font-mono cursor-pointer transition-transform ${t.keyOp}`}
-                  >
-                    {k.label}
-                  </button>
-                ))}
-              </div>
-            )}
-
             {/* Main Keypad */}
-            <div className="grid grid-cols-4 gap-2 sm:gap-2.5">
-              <button type="button" onClick={clearExpr} className="h-12 sm:h-13 rounded-xl text-sm font-bold bg-rose-500/15 text-rose-500 border border-rose-500/30 hover:bg-rose-500/25 cursor-pointer">AC</button>
-              <button type="button" onClick={() => appendExpr('(')} className={`h-12 sm:h-13 rounded-xl text-sm font-bold cursor-pointer ${t.keyOp}`}>(</button>
-              <button type="button" onClick={() => appendExpr(')')} className={`h-12 sm:h-13 rounded-xl text-sm font-bold cursor-pointer ${t.keyOp}`}>)</button>
-              <button type="button" onClick={backspaceExpr} aria-label="Backspace" className={`h-12 sm:h-13 rounded-xl flex items-center justify-center cursor-pointer ${t.keyOp}`}><Delete size={17} /></button>
+            <div className="grid grid-cols-4 gap-2.5 sm:gap-3">
+              <button type="button" onClick={clearExpr} className="h-14 sm:h-16 rounded-2xl text-base sm:text-lg font-extrabold bg-rose-500/15 text-rose-500 border border-rose-500/30 hover:bg-rose-500/25 cursor-pointer transition-colors">AC</button>
+              <button type="button" onClick={() => appendExpr('(')} className={`h-14 sm:h-16 rounded-2xl text-lg sm:text-xl font-bold cursor-pointer transition-transform ${t.keyOp}`}>(</button>
+              <button type="button" onClick={() => appendExpr(')')} className={`h-14 sm:h-16 rounded-2xl text-lg sm:text-xl font-bold cursor-pointer transition-transform ${t.keyOp}`}>)</button>
+              <button type="button" onClick={backspaceExpr} aria-label="Backspace" className={`h-14 sm:h-16 rounded-2xl flex items-center justify-center cursor-pointer transition-transform ${t.keyOp}`}><Delete size={20} /></button>
 
               {['7', '8', '9', '÷', '4', '5', '6', '×', '1', '2', '3', '−', '%', '0', '.'].map((k) => {
                 const isOp = ['÷', '×', '−', '%'].includes(k);
@@ -596,46 +550,46 @@ export const SmartCalculator: React.FC<SmartCalculatorProps> = ({
                     key={k}
                     type="button"
                     onClick={() => appendExpr(ins)}
-                    className={`h-12 sm:h-13 rounded-xl text-base font-bold font-mono cursor-pointer transition-transform ${isOp ? t.keyOp : t.keyNum}`}
+                    className={`h-14 sm:h-16 rounded-2xl text-lg sm:text-xl font-bold font-mono cursor-pointer transition-transform ${isOp ? t.keyOp : t.keyNum}`}
                   >
                     {k}
                   </button>
                 );
               })}
-              <button type="button" onClick={() => appendExpr('+')} className={`h-12 sm:h-13 rounded-xl text-base font-bold font-mono cursor-pointer ${t.keyOp}`}>+</button>
+              <button type="button" onClick={() => appendExpr('+')} className={`h-14 sm:h-16 rounded-2xl text-lg sm:text-xl font-bold font-mono cursor-pointer transition-transform ${t.keyOp}`}>+</button>
               <button
                 type="button"
                 onClick={handleEval}
-                className={`col-span-4 h-12 sm:h-13 rounded-xl text-base font-bold cursor-pointer transition-colors ${t.primaryBtn}`}
+                className={`col-span-4 h-14 sm:h-16 rounded-2xl text-base sm:text-lg font-extrabold cursor-pointer transition-colors ${t.primaryBtn}`}
               >
                 = Calculate
               </button>
             </div>
-            <p className={`text-[11px] ${t.subtle}`}>
+            <p className={`text-xs sm:text-sm ${t.subtle}`}>
               Safe math parser (no eval). Supports physical keyboard input, brackets, implicit multiply like 2(3+4), and Enter to solve.
             </p>
           </div>
 
           {/* Side Mini History */}
-          <div className={`rounded-2xl border p-4 flex flex-col gap-3 max-h-[500px] ${t.card}`}>
-            <div className="flex items-center justify-between">
-              <h2 className={`text-sm font-bold ${t.heading}`}>Recent Calculations</h2>
-              <button type="button" onClick={() => setTab('history')} className={`text-xs font-semibold cursor-pointer ${t.accentText}`}>View all</button>
+          <div className={`lg:col-span-4 rounded-2xl border p-5 sm:p-6 flex flex-col gap-4 max-h-[580px] ${t.card}`}>
+            <div className="flex items-center justify-between gap-2">
+              <h2 className={`text-base font-bold ${t.heading}`}>Recent Calculations</h2>
+              <button type="button" onClick={() => setTab('history')} className={`text-xs sm:text-sm font-semibold cursor-pointer ${t.accentText}`}>View all</button>
             </div>
-            <div className="overflow-y-auto space-y-2 flex-1">
+            <div className="overflow-y-auto space-y-2.5 flex-1 pr-0.5">
               {history.length === 0 ? (
-                <div className={`py-8 text-center text-xs ${t.subtle}`}>Calculations will appear here automatically.</div>
+                <div className={`py-12 text-center text-sm ${t.subtle}`}>Calculations will appear here automatically.</div>
               ) : (
                 history.slice(0, 12).map((h) => (
                   <button
                     key={h.id}
                     type="button"
                     onClick={() => setExpr(h.result.replace(/,/g, ''))}
-                    className={`w-full text-left rounded-xl border p-2.5 cursor-pointer hover:opacity-90 ${t.subCard}`}
+                    className={`w-full text-left rounded-xl border p-3.5 space-y-0.5 cursor-pointer hover:opacity-90 transition-opacity ${t.subCard}`}
                   >
-                    <div className={`text-[10px] font-semibold uppercase ${t.subtle}`}>{h.tool}</div>
-                    <div className={`text-xs font-mono truncate ${t.muted}`}>{h.expression}</div>
-                    <div className={`text-sm font-mono font-bold truncate ${t.heading}`}>= {h.result}</div>
+                    <div className={`text-xs font-semibold uppercase tracking-wide ${t.subtle}`}>{h.tool}</div>
+                    <div className={`text-xs sm:text-sm font-mono truncate ${t.muted}`}>{h.expression}</div>
+                    <div className={`text-base sm:text-lg font-mono font-bold tabular-nums truncate ${t.heading}`}>= {h.result}</div>
                   </button>
                 ))
               )}
@@ -646,30 +600,30 @@ export const SmartCalculator: React.FC<SmartCalculatorProps> = ({
 
       {/* DEDICATED GST CALCULATOR */}
       {tab === 'gst' && (
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
-          <div className={`rounded-2xl border p-5 space-y-5 ${t.card}`}>
-            <div className="flex items-center justify-between gap-2">
-              <h2 className={`text-base font-bold ${t.heading}`}>GST Calculator</h2>
-              <div className={`inline-flex p-0.5 rounded-lg border ${t.subCard}`}>
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 xl:gap-6">
+          <div className={`lg:col-span-6 rounded-2xl border p-5 sm:p-6 lg:p-7 space-y-6 ${t.card}`}>
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <h2 className={`text-lg sm:text-xl font-bold ${t.heading}`}>GST Calculator</h2>
+              <div className={`inline-flex p-1 rounded-xl border ${t.subCard}`}>
                 <button
                   type="button"
                   onClick={() => setGstMode('add')}
-                  className={`h-8 px-3 rounded-md text-xs font-semibold cursor-pointer ${gstMode === 'add' ? t.chipActive : t.muted}`}
+                  className={`min-h-[40px] px-4 rounded-lg text-xs sm:text-sm font-semibold cursor-pointer transition-colors ${gstMode === 'add' ? t.chipActive : t.muted}`}
                 >
                   Add GST
                 </button>
                 <button
                   type="button"
                   onClick={() => setGstMode('remove')}
-                  className={`h-8 px-3 rounded-md text-xs font-semibold cursor-pointer ${gstMode === 'remove' ? t.chipActive : t.muted}`}
+                  className={`min-h-[40px] px-4 rounded-lg text-xs sm:text-sm font-semibold cursor-pointer transition-colors ${gstMode === 'remove' ? t.chipActive : t.muted}`}
                 >
                   Remove GST
                 </button>
               </div>
             </div>
 
-            <div>
-              <label className={`block text-xs font-semibold mb-1.5 ${t.muted}`}>
+            <div className="space-y-2">
+              <label className={`block text-xs sm:text-sm font-semibold ${t.muted}`}>
                 {gstMode === 'add' ? 'Base Amount (Excluding GST) ₹' : 'Total Amount (Including GST) ₹'}
               </label>
               <input
@@ -678,26 +632,26 @@ export const SmartCalculator: React.FC<SmartCalculatorProps> = ({
                 step="any"
                 value={gstAmountInput}
                 onChange={(e) => setGstAmountInput(e.target.value)}
-                className={`w-full h-12 rounded-xl border px-4 text-lg font-mono font-bold outline-none ${t.input}`}
+                className={`w-full min-h-[52px] rounded-xl border px-4 text-xl sm:text-2xl font-mono font-bold tabular-nums outline-none ${t.input}`}
               />
             </div>
 
-            <div className="space-y-2">
-              <label className={`block text-xs font-semibold ${t.muted}`}>GST Rate (%)</label>
-              <div className="grid grid-cols-3 sm:grid-cols-6 gap-2">
+            <div className="space-y-2.5">
+              <label className={`block text-xs sm:text-sm font-semibold ${t.muted}`}>GST Rate (%)</label>
+              <div className="grid grid-cols-3 sm:grid-cols-6 gap-2.5">
                 {GST_PRESETS.map((r) => (
                   <button
                     key={r}
                     type="button"
                     onClick={() => { setGstRate(r); setGstCustomRate(String(r)); }}
-                    className={`h-10 rounded-xl text-xs font-bold cursor-pointer ${gstRate === r ? t.chipActive : t.chipIdle}`}
+                    className={`min-h-[44px] rounded-xl text-sm font-bold tabular-nums cursor-pointer transition-colors ${gstRate === r ? t.chipActive : t.chipIdle}`}
                   >
                     {r}%
                   </button>
                 ))}
               </div>
-              <div className="flex items-center gap-2 pt-1">
-                <span className={`text-xs ${t.muted}`}>Custom rate:</span>
+              <div className="flex items-center gap-2.5 pt-1">
+                <span className={`text-xs sm:text-sm font-medium ${t.muted}`}>Custom rate:</span>
                 <input
                   type="number"
                   min="0"
@@ -709,83 +663,107 @@ export const SmartCalculator: React.FC<SmartCalculatorProps> = ({
                     const val = Number(e.target.value);
                     if (Number.isFinite(val) && val >= 0 && val <= 100) setGstRate(val);
                   }}
-                  className={`w-24 h-9 rounded-lg border px-2.5 text-xs font-mono outline-none ${t.input}`}
+                  className={`w-28 min-h-[42px] rounded-xl border px-3 text-sm font-mono font-bold tabular-nums outline-none ${t.input}`}
                 />
-                <span className={`text-xs ${t.muted}`}>%</span>
+                <span className={`text-sm font-semibold ${t.muted}`}>%</span>
               </div>
             </div>
 
-            <div className="space-y-2">
-              <label className={`block text-xs font-semibold ${t.muted}`}>Transaction Tax Type (Select Explicitly)</label>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+            <div className="space-y-2.5">
+              <label className={`block text-xs sm:text-sm font-semibold ${t.muted}`}>Transaction Tax Type (Select Explicitly)</label>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <button
                   type="button"
                   onClick={() => setGstTaxType('intra')}
-                  className={`p-3 rounded-xl border text-left cursor-pointer ${gstTaxType === 'intra' ? t.chipActive : `${t.subCard} ${t.heading}`}`}
+                  className={`p-4 rounded-xl border text-left cursor-pointer transition-colors ${gstTaxType === 'intra' ? t.chipActive : `${t.subCard} ${t.heading}`}`}
                 >
-                  <div className="text-xs font-bold">Intra-State Supply</div>
-                  <div className="text-[11px] opacity-80">50/50 split: CGST + SGST</div>
+                  <div className="text-sm font-bold">Intra-State Supply</div>
+                  <div className="text-xs opacity-85 mt-0.5">50/50 split: CGST + SGST</div>
                 </button>
                 <button
                   type="button"
                   onClick={() => setGstTaxType('inter')}
-                  className={`p-3 rounded-xl border text-left cursor-pointer ${gstTaxType === 'inter' ? t.chipActive : `${t.subCard} ${t.heading}`}`}
+                  className={`p-4 rounded-xl border text-left cursor-pointer transition-colors ${gstTaxType === 'inter' ? t.chipActive : `${t.subCard} ${t.heading}`}`}
                 >
-                  <div className="text-xs font-bold">Inter-State Supply</div>
-                  <div className="text-[11px] opacity-80">Full tax as IGST</div>
+                  <div className="text-sm font-bold">Inter-State Supply</div>
+                  <div className="text-xs opacity-85 mt-0.5">Full tax as IGST</div>
                 </button>
               </div>
             </div>
           </div>
 
-          <div className={`rounded-2xl border p-5 flex flex-col justify-between gap-5 ${t.card}`}>
-            <div className="space-y-3">
-              <h3 className={`text-sm font-bold ${t.heading}`}>Full GST Breakdown</h3>
-              <div className={`rounded-xl border p-4 space-y-2.5 text-sm ${t.subCard}`}>
-                <div className="flex justify-between">
+          <div className={`lg:col-span-6 rounded-2xl border p-5 sm:p-6 lg:p-7 flex flex-col justify-between gap-6 ${t.card}`}>
+            <div className="space-y-4">
+              <h3 className={`text-lg sm:text-xl font-bold ${t.heading}`}>Full GST Breakdown</h3>
+              <div className={`rounded-2xl border p-5 space-y-3 text-sm sm:text-base ${t.subCard}`}>
+                <div className="flex justify-between items-center gap-3">
                   <span className={t.muted}>Original Taxable Amount</span>
                   <span className={`font-mono font-bold tabular-nums ${t.heading}`}>₹{gstResult.baseAmount.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
                 </div>
-                <div className="flex justify-between">
+                <div className="flex justify-between items-center gap-3">
                   <span className={t.muted}>Total GST ({gstResult.rate}%)</span>
                   <span className={`font-mono font-bold tabular-nums ${t.accentText}`}>₹{gstResult.gstAmount.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
                 </div>
                 {gstResult.taxType === 'intra' ? (
                   <>
-                    <div className="flex justify-between text-xs pl-3">
+                    <div className="flex justify-between items-center gap-3 text-xs sm:text-sm pl-4">
                       <span className={t.subtle}>CGST ({gstResult.cgstRate}%)</span>
                       <span className={`font-mono tabular-nums ${t.muted}`}>₹{gstResult.cgstAmount.toFixed(2)}</span>
                     </div>
-                    <div className="flex justify-between text-xs pl-3">
+                    <div className="flex justify-between items-center gap-3 text-xs sm:text-sm pl-4">
                       <span className={t.subtle}>SGST ({gstResult.sgstRate}%)</span>
                       <span className={`font-mono tabular-nums ${t.muted}`}>₹{gstResult.sgstAmount.toFixed(2)}</span>
                     </div>
                   </>
                 ) : (
-                  <div className="flex justify-between text-xs pl-3">
+                  <div className="flex justify-between items-center gap-3 text-xs sm:text-sm pl-4">
                     <span className={t.subtle}>IGST ({gstResult.igstRate}%)</span>
                     <span className={`font-mono tabular-nums ${t.muted}`}>₹{gstResult.igstAmount.toFixed(2)}</span>
                   </div>
                 )}
-                <div className={`pt-2.5 border-t flex justify-between text-base font-extrabold ${t.border}`}>
-                  <span className={t.heading}>{gstMode === 'add' ? 'Final Payable (Incl. GST)' : 'Taxable Value (Excl. GST)'}</span>
-                  <span className={`font-mono tabular-nums ${t.heading}`}>
-                    ₹{(gstMode === 'add' ? gstResult.totalAmount : gstResult.baseAmount).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                <div className={`pt-4 border-t flex flex-wrap justify-between items-baseline gap-2 ${t.border}`}>
+                  <span className={`text-sm sm:text-base font-extrabold ${t.heading}`}>
+                    {gstMode === 'add' ? 'Final Payable (Incl. GST)' : 'Taxable Value (Excl. GST)'}
+                  </span>
+                  <span className={`font-mono text-2xl sm:text-3xl font-black tabular-nums ${t.heading}`}>
+                    ₹{gstFinalAmount.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                   </span>
                 </div>
               </div>
+
+              <div className={`rounded-2xl border p-4 sm:p-5 space-y-2.5 ${t.subCard}`}>
+                <div className="flex items-center justify-between gap-2">
+                  <span className={`text-xs font-bold uppercase tracking-wider ${t.subtle}`}>
+                    Amount in Words
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => void handleCopy(gstFinalWords, 'gst-words')}
+                    className={`min-h-[34px] px-2.5 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer ${t.accentText} hover:opacity-80`}
+                  >
+                    {copiedId === 'gst-words' ? <Check size={14} /> : <Copy size={14} />}
+                    <span>{copiedId === 'gst-words' ? 'Copied' : 'Copy'}</span>
+                  </button>
+                </div>
+                <p className={`text-sm sm:text-base font-bold leading-relaxed ${t.heading}`}>
+                  {gstFinalWords}
+                </p>
+                <p className={`text-xs sm:text-sm leading-relaxed ${t.muted}`}>
+                  GST Tax: {gstTaxWords}
+                </p>
+              </div>
             </div>
 
-            <div className="flex flex-wrap gap-2">
+            <div className="flex flex-wrap gap-2.5">
               <button
                 type="button"
                 onClick={() => {
                   void handleCopy(gstSummaryText, 'gst');
                   pushHistory('GST Calculator', `${gstMode === 'add' ? '+' : '-'}${gstRate}% on ₹${gstAmountInput}`, `Total ₹${gstResult.totalAmount.toFixed(2)}`);
                 }}
-                className={`h-10 px-4 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer ${t.primaryBtn}`}
+                className={`min-h-[44px] px-5 rounded-xl text-xs sm:text-sm font-semibold inline-flex items-center gap-2 cursor-pointer ${t.primaryBtn}`}
               >
-                {copiedId === 'gst' ? <Check size={14} /> : <Copy size={14} />} Copy Results
+                {copiedId === 'gst' ? <Check size={15} /> : <Copy size={15} />} Copy Results
               </button>
               <button
                 type="button"
@@ -793,16 +771,16 @@ export const SmartCalculator: React.FC<SmartCalculatorProps> = ({
                   downloadText(`techvanta-gst-summary-${Date.now()}.txt`, gstSummaryText);
                   showNotice('GST summary downloaded.');
                 }}
-                className={`h-10 px-4 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer ${t.secondaryBtn}`}
+                className={`min-h-[44px] px-5 rounded-xl text-xs sm:text-sm font-semibold inline-flex items-center gap-2 cursor-pointer ${t.secondaryBtn}`}
               >
-                <Download size={14} /> Download
+                <Download size={15} /> Download
               </button>
               <button
                 type="button"
                 onClick={() => void handleShare('GST Summary', gstSummaryText)}
-                className={`h-10 px-4 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer ${t.secondaryBtn}`}
+                className={`min-h-[44px] px-5 rounded-xl text-xs sm:text-sm font-semibold inline-flex items-center gap-2 cursor-pointer ${t.secondaryBtn}`}
               >
-                <Share2 size={14} /> Share
+                <Share2 size={15} /> Share
               </button>
             </div>
           </div>
@@ -811,27 +789,27 @@ export const SmartCalculator: React.FC<SmartCalculatorProps> = ({
 
       {/* EMI CALCULATOR */}
       {tab === 'emi' && (
-        <div className="space-y-5">
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
-            <div className={`rounded-2xl border p-5 space-y-4 ${t.card}`}>
-              <h2 className={`text-base font-bold ${t.heading}`}>Loan EMI Calculator</h2>
-              <div>
-                <label className={`block text-xs font-semibold mb-1.5 ${t.muted}`}>Loan Principal Amount (₹)</label>
-                <input type="number" min="0" value={emiPrincipal} onChange={(e) => setEmiPrincipal(e.target.value)} className={`w-full h-11 rounded-xl border px-3.5 text-base font-mono font-bold outline-none ${t.input}`} />
+        <div className="space-y-6">
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 xl:gap-6">
+            <div className={`lg:col-span-5 rounded-2xl border p-5 sm:p-6 space-y-5 ${t.card}`}>
+              <h2 className={`text-lg sm:text-xl font-bold ${t.heading}`}>Loan EMI Calculator</h2>
+              <div className="space-y-2">
+                <label className={`block text-xs sm:text-sm font-semibold ${t.muted}`}>Loan Principal Amount (₹)</label>
+                <input type="number" min="0" value={emiPrincipal} onChange={(e) => setEmiPrincipal(e.target.value)} className={`w-full min-h-[48px] rounded-xl border px-4 text-base sm:text-lg font-mono font-bold tabular-nums outline-none ${t.input}`} />
               </div>
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className={`block text-xs font-semibold mb-1.5 ${t.muted}`}>Annual Interest (%)</label>
-                  <input type="number" min="0" max="60" step="0.05" value={emiRate} onChange={(e) => setEmiRate(e.target.value)} className={`w-full h-11 rounded-xl border px-3.5 text-base font-mono font-bold outline-none ${t.input}`} />
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div className="space-y-2">
+                  <label className={`block text-xs sm:text-sm font-semibold ${t.muted}`}>Annual Interest (%)</label>
+                  <input type="number" min="0" max="60" step="0.05" value={emiRate} onChange={(e) => setEmiRate(e.target.value)} className={`w-full min-h-[48px] rounded-xl border px-4 text-base sm:text-lg font-mono font-bold tabular-nums outline-none ${t.input}`} />
                 </div>
-                <div>
-                  <label className={`block text-xs font-semibold mb-1.5 ${t.muted}`}>Loan Tenure</label>
-                  <div className="flex gap-1.5">
-                    <input type="number" min="1" max="50" value={emiTenure} onChange={(e) => setEmiTenure(e.target.value)} className={`w-full h-11 rounded-xl border px-3 text-base font-mono font-bold outline-none ${t.input}`} />
+                <div className="space-y-2">
+                  <label className={`block text-xs sm:text-sm font-semibold ${t.muted}`}>Loan Tenure</label>
+                  <div className="flex gap-2">
+                    <input type="number" min="1" max="50" value={emiTenure} onChange={(e) => setEmiTenure(e.target.value)} className={`w-full min-h-[48px] rounded-xl border px-4 text-base sm:text-lg font-mono font-bold tabular-nums outline-none ${t.input}`} />
                     <button
                       type="button"
                       onClick={() => setEmiUnit((u) => (u === 'years' ? 'months' : 'years'))}
-                      className={`h-11 px-3 rounded-xl text-xs font-bold shrink-0 cursor-pointer ${t.secondaryBtn}`}
+                      className={`min-h-[48px] px-4 rounded-xl text-sm font-bold shrink-0 cursor-pointer ${t.secondaryBtn}`}
                     >
                       {emiUnit === 'years' ? 'Yr' : 'Mo'}
                     </button>
@@ -840,35 +818,35 @@ export const SmartCalculator: React.FC<SmartCalculatorProps> = ({
               </div>
             </div>
 
-            <div className={`rounded-2xl border p-5 space-y-4 ${t.card}`}>
-              <div className="grid grid-cols-3 gap-2.5 text-center">
-                <div className={`rounded-xl border p-3 ${t.subCard}`}>
-                  <div className={`text-[10px] font-semibold uppercase ${t.subtle}`}>Monthly EMI</div>
-                  <div className={`text-lg font-extrabold font-mono tabular-nums mt-1 ${t.accentText}`}>₹{emiResult.monthlyEmi.toLocaleString('en-IN')}</div>
+            <div className={`lg:col-span-7 rounded-2xl border p-5 sm:p-6 flex flex-col justify-between gap-5 ${t.card}`}>
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div className={`rounded-2xl border p-4 text-center ${t.subCard}`}>
+                  <div className={`text-xs font-bold uppercase tracking-wide ${t.subtle}`}>Monthly EMI</div>
+                  <div className={`text-xl sm:text-2xl font-black font-mono tabular-nums mt-1.5 ${t.accentText}`}>₹{emiResult.monthlyEmi.toLocaleString('en-IN')}</div>
                 </div>
-                <div className={`rounded-xl border p-3 ${t.subCard}`}>
-                  <div className={`text-[10px] font-semibold uppercase ${t.subtle}`}>Total Interest</div>
-                  <div className={`text-lg font-extrabold font-mono tabular-nums mt-1 ${t.heading}`}>₹{emiResult.totalInterest.toLocaleString('en-IN')}</div>
+                <div className={`rounded-2xl border p-4 text-center ${t.subCard}`}>
+                  <div className={`text-xs font-bold uppercase tracking-wide ${t.subtle}`}>Total Interest</div>
+                  <div className={`text-xl sm:text-2xl font-black font-mono tabular-nums mt-1.5 ${t.heading}`}>₹{emiResult.totalInterest.toLocaleString('en-IN')}</div>
                 </div>
-                <div className={`rounded-xl border p-3 ${t.subCard}`}>
-                  <div className={`text-[10px] font-semibold uppercase ${t.subtle}`}>Total Payable</div>
-                  <div className={`text-lg font-extrabold font-mono tabular-nums mt-1 ${t.heading}`}>₹{emiResult.totalPayment.toLocaleString('en-IN')}</div>
+                <div className={`rounded-2xl border p-4 text-center ${t.subCard}`}>
+                  <div className={`text-xs font-bold uppercase tracking-wide ${t.subtle}`}>Total Payable</div>
+                  <div className={`text-xl sm:text-2xl font-black font-mono tabular-nums mt-1.5 ${t.heading}`}>₹{emiResult.totalPayment.toLocaleString('en-IN')}</div>
                 </div>
               </div>
 
               {/* Principal vs Interest Bar */}
-              <div className="space-y-1.5">
-                <div className={`h-3 w-full rounded-full overflow-hidden flex ${t.subCard}`}>
+              <div className="space-y-2">
+                <div className={`h-3.5 w-full rounded-full overflow-hidden flex ${t.subCard}`}>
                   <div className={`h-full ${isMono ? 'bg-white' : isLight ? 'bg-brand' : 'bg-blue-500'}`} style={{ width: `${emiResult.principalPct}%` }} />
                   <div className={`h-full ${isMono ? 'bg-zinc-600' : 'bg-amber-500'}`} style={{ width: `${emiResult.interestPct}%` }} />
                 </div>
-                <div className={`flex justify-between text-xs ${t.muted}`}>
+                <div className={`flex justify-between text-xs sm:text-sm font-medium ${t.muted}`}>
                   <span>Principal: {emiResult.principalPct}%</span>
                   <span>Interest: {emiResult.interestPct}%</span>
                 </div>
               </div>
 
-              <div className="flex flex-wrap gap-2">
+              <div className="flex flex-wrap gap-2.5">
                 <button
                   type="button"
                   onClick={() => {
@@ -876,51 +854,51 @@ export const SmartCalculator: React.FC<SmartCalculatorProps> = ({
                     void handleCopy(msg, 'emi');
                     pushHistory('EMI Calculator', `₹${emiPrincipal} @ ${emiRate}%`, `₹${emiResult.monthlyEmi}/mo`);
                   }}
-                  className={`h-9 px-3.5 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer ${t.primaryBtn}`}
+                  className={`min-h-[44px] px-5 rounded-xl text-xs sm:text-sm font-semibold inline-flex items-center gap-2 cursor-pointer ${t.primaryBtn}`}
                 >
-                  <Copy size={13} /> Copy Summary
+                  <Copy size={15} /> Copy Summary
                 </button>
-                <button type="button" onClick={exportEmiCsv} className={`h-9 px-3.5 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer ${t.secondaryBtn}`}>
-                  <Download size={13} /> Export CSV
+                <button type="button" onClick={exportEmiCsv} className={`min-h-[44px] px-5 rounded-xl text-xs sm:text-sm font-semibold inline-flex items-center gap-2 cursor-pointer ${t.secondaryBtn}`}>
+                  <Download size={15} /> Export CSV
                 </button>
               </div>
             </div>
           </div>
 
           <div className={`rounded-2xl border overflow-hidden ${t.card}`}>
-            <div className={`px-5 py-3 border-b flex items-center justify-between gap-2 ${t.border}`}>
-              <h3 className={`text-sm font-bold ${t.heading}`}>Amortization Schedule ({emiResult.months} months)</h3>
-              <div className={`inline-flex p-0.5 rounded-lg border ${t.subCard}`}>
-                <button type="button" onClick={() => setScheduleView('yearly')} className={`h-7 px-2.5 rounded-md text-[11px] font-semibold cursor-pointer ${scheduleView === 'yearly' ? t.chipActive : t.muted}`}>Yearly</button>
-                <button type="button" onClick={() => setScheduleView('monthly')} className={`h-7 px-2.5 rounded-md text-[11px] font-semibold cursor-pointer ${scheduleView === 'monthly' ? t.chipActive : t.muted}`}>Monthly</button>
+            <div className={`px-5 sm:px-6 py-4 border-b flex flex-wrap items-center justify-between gap-3 ${t.border}`}>
+              <h3 className={`text-base font-bold ${t.heading}`}>Amortization Schedule ({emiResult.months} months)</h3>
+              <div className={`inline-flex p-1 rounded-xl border ${t.subCard}`}>
+                <button type="button" onClick={() => setScheduleView('yearly')} className={`min-h-[38px] px-4 rounded-lg text-xs sm:text-sm font-semibold cursor-pointer transition-colors ${scheduleView === 'yearly' ? t.chipActive : t.muted}`}>Yearly</button>
+                <button type="button" onClick={() => setScheduleView('monthly')} className={`min-h-[38px] px-4 rounded-lg text-xs sm:text-sm font-semibold cursor-pointer transition-colors ${scheduleView === 'monthly' ? t.chipActive : t.muted}`}>Monthly</button>
               </div>
             </div>
-            <div className="overflow-x-auto max-h-72">
-              <table className="w-full min-w-[480px] text-left text-xs table-fixed">
+            <div className="overflow-x-auto max-h-96">
+              <table className="w-full min-w-[540px] text-left text-xs sm:text-sm table-fixed">
                 <thead className={`sticky top-0 border-b ${t.border} ${t.subCard}`}>
                   <tr>
-                    <th className="w-[18%] py-2.5 px-4 font-semibold">{scheduleView === 'yearly' ? 'Year' : 'Month'}</th>
-                    <th className="w-[27%] py-2.5 px-3 font-semibold">Principal Paid</th>
-                    <th className="w-[27%] py-2.5 px-3 font-semibold">Interest Paid</th>
-                    <th className="w-[28%] py-2.5 px-4 font-semibold text-right">Balance</th>
+                    <th className="w-[18%] py-3 px-4 sm:px-5 font-semibold">{scheduleView === 'yearly' ? 'Year' : 'Month'}</th>
+                    <th className="w-[27%] py-3 px-4 font-semibold">Principal Paid</th>
+                    <th className="w-[27%] py-3 px-4 font-semibold">Interest Paid</th>
+                    <th className="w-[28%] py-3 px-4 sm:px-5 font-semibold text-right">Balance</th>
                   </tr>
                 </thead>
                 <tbody className={`divide-y ${t.border}`}>
                   {scheduleView === 'yearly'
                     ? yearlySchedule.map((row) => (
                         <tr key={`y-${row.year}`}>
-                          <td className={`py-2 px-4 font-semibold ${t.heading}`}>Year {row.year}</td>
-                          <td className={`py-2 px-3 font-mono tabular-nums ${t.muted}`}>₹{row.principal.toLocaleString('en-IN')}</td>
-                          <td className={`py-2 px-3 font-mono tabular-nums ${t.muted}`}>₹{row.interest.toLocaleString('en-IN')}</td>
-                          <td className={`py-2 px-4 text-right font-mono tabular-nums ${t.heading}`}>₹{row.balance.toLocaleString('en-IN')}</td>
+                          <td className={`py-3 px-4 sm:px-5 font-semibold ${t.heading}`}>Year {row.year}</td>
+                          <td className={`py-3 px-4 font-mono tabular-nums ${t.muted}`}>₹{row.principal.toLocaleString('en-IN')}</td>
+                          <td className={`py-3 px-4 font-mono tabular-nums ${t.muted}`}>₹{row.interest.toLocaleString('en-IN')}</td>
+                          <td className={`py-3 px-4 sm:px-5 text-right font-mono tabular-nums font-semibold ${t.heading}`}>₹{row.balance.toLocaleString('en-IN')}</td>
                         </tr>
                       ))
                     : emiResult.schedule.map((row) => (
                         <tr key={`m-${row.month}`}>
-                          <td className={`py-2 px-4 font-semibold ${t.heading}`}>Mo {row.month}</td>
-                          <td className={`py-2 px-3 font-mono tabular-nums ${t.muted}`}>₹{row.principal.toLocaleString('en-IN')}</td>
-                          <td className={`py-2 px-3 font-mono tabular-nums ${t.muted}`}>₹{row.interest.toLocaleString('en-IN')}</td>
-                          <td className={`py-2 px-4 text-right font-mono tabular-nums ${t.heading}`}>₹{row.balance.toLocaleString('en-IN')}</td>
+                          <td className={`py-3 px-4 sm:px-5 font-semibold ${t.heading}`}>Mo {row.month}</td>
+                          <td className={`py-3 px-4 font-mono tabular-nums ${t.muted}`}>₹{row.principal.toLocaleString('en-IN')}</td>
+                          <td className={`py-3 px-4 font-mono tabular-nums ${t.muted}`}>₹{row.interest.toLocaleString('en-IN')}</td>
+                          <td className={`py-3 px-4 sm:px-5 text-right font-mono tabular-nums font-semibold ${t.heading}`}>₹{row.balance.toLocaleString('en-IN')}</td>
                         </tr>
                       ))}
                 </tbody>
@@ -930,69 +908,13 @@ export const SmartCalculator: React.FC<SmartCalculatorProps> = ({
         </div>
       )}
 
-      {/* PERCENTAGE CALCULATOR */}
-      {tab === 'percentage' && (() => {
-        const x = Number(pctX) || 0;
-        const y = Number(pctY) || 0;
-        const from = Number(pctFrom) || 0;
-        const to = Number(pctTo) || 0;
-        const dp = Number(discPrice) || 0;
-        const dPct = Number(discPct) || 0;
-        const xOfY = round2((x / 100) * y);
-        const xIsPctOfY = y === 0 ? 0 : round2((x / y) * 100);
-        const pctChange = from === 0 ? 0 : round2(((to - from) / Math.abs(from)) * 100);
-        const pctDiff = (Math.abs(from) + Math.abs(to)) === 0 ? 0 : round2((Math.abs(from - to) / ((Math.abs(from) + Math.abs(to)) / 2)) * 100);
-        const discSave = round2((dp * dPct) / 100);
-        const discFinal = round2(dp - discSave);
-
-        return (
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-            <div className={`rounded-2xl border p-5 space-y-3 ${t.card}`}>
-              <h3 className={`text-sm font-bold ${t.heading}`}>X% of Y & Ratio</h3>
-              <div className="grid grid-cols-2 gap-2">
-                <input type="number" value={pctX} onChange={(e) => setPctX(e.target.value)} className={`h-10 rounded-xl border px-3 text-sm font-mono outline-none ${t.input}`} placeholder="X" />
-                <input type="number" value={pctY} onChange={(e) => setPctY(e.target.value)} className={`h-10 rounded-xl border px-3 text-sm font-mono outline-none ${t.input}`} placeholder="Y" />
-              </div>
-              <div className={`rounded-xl border p-3 text-xs space-y-1.5 ${t.subCard}`}>
-                <div className="flex justify-between"><span className={t.muted}>{x}% of {y}</span><strong className={`font-mono ${t.accentText}`}>{xOfY}</strong></div>
-                <div className="flex justify-between"><span className={t.muted}>{x} is what % of {y}?</span><strong className={`font-mono ${t.heading}`}>{xIsPctOfY}%</strong></div>
-              </div>
-            </div>
-
-            <div className={`rounded-2xl border p-5 space-y-3 ${t.card}`}>
-              <h3 className={`text-sm font-bold ${t.heading}`}>Increase / Decrease / Diff</h3>
-              <div className="grid grid-cols-2 gap-2">
-                <input type="number" value={pctFrom} onChange={(e) => setPctFrom(e.target.value)} className={`h-10 rounded-xl border px-3 text-sm font-mono outline-none ${t.input}`} placeholder="From" />
-                <input type="number" value={pctTo} onChange={(e) => setPctTo(e.target.value)} className={`h-10 rounded-xl border px-3 text-sm font-mono outline-none ${t.input}`} placeholder="To" />
-              </div>
-              <div className={`rounded-xl border p-3 text-xs space-y-1.5 ${t.subCard}`}>
-                <div className="flex justify-between"><span className={t.muted}>% Change ({pctChange >= 0 ? 'Increase' : 'Decrease'})</span><strong className={`font-mono ${t.accentText}`}>{pctChange >= 0 ? '+' : ''}{pctChange}%</strong></div>
-                <div className="flex justify-between"><span className={t.muted}>% Difference</span><strong className={`font-mono ${t.heading}`}>{pctDiff}%</strong></div>
-              </div>
-            </div>
-
-            <div className={`rounded-2xl border p-5 space-y-3 ${t.card}`}>
-              <h3 className={`text-sm font-bold ${t.heading}`}>Discount Calculator</h3>
-              <div className="grid grid-cols-2 gap-2">
-                <input type="number" value={discPrice} onChange={(e) => setDiscPrice(e.target.value)} className={`h-10 rounded-xl border px-3 text-sm font-mono outline-none ${t.input}`} placeholder="Price" />
-                <input type="number" value={discPct} onChange={(e) => setDiscPct(e.target.value)} className={`h-10 rounded-xl border px-3 text-sm font-mono outline-none ${t.input}`} placeholder="%" />
-              </div>
-              <div className={`rounded-xl border p-3 text-xs space-y-1.5 ${t.subCard}`}>
-                <div className="flex justify-between"><span className={t.muted}>You Save</span><strong className={`font-mono ${t.heading}`}>₹{discSave.toFixed(2)}</strong></div>
-                <div className="flex justify-between"><span className={t.muted}>Final Price</span><strong className={`font-mono ${t.accentText}`}>₹{discFinal.toFixed(2)}</strong></div>
-              </div>
-            </div>
-          </div>
-        );
-      })()}
-
       {/* CURRENCY CONVERTER */}
       {tab === 'currency' && (
-        <div className={`rounded-2xl border p-5 space-y-5 ${t.card}`}>
+        <div className={`rounded-2xl border p-5 sm:p-6 lg:p-8 space-y-6 ${t.card}`}>
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
-              <h2 className={`text-base font-bold ${t.heading}`}>Currency Converter</h2>
-              <p className={`text-xs mt-0.5 ${t.muted}`}>
+              <h2 className={`text-lg sm:text-xl font-bold ${t.heading}`}>Currency Converter</h2>
+              <p className={`text-xs sm:text-sm mt-1 ${t.muted}`}>
                 {ratesState.data
                   ? `${ratesState.status === 'live' ? 'Live' : 'Cached'} rates (${ratesState.data.provider}) · Updated ${new Date(ratesState.data.fetchedAt).toLocaleString()}`
                   : 'Internet required to fetch real exchange rates (never fabricated)'}
@@ -1002,50 +924,50 @@ export const SmartCalculator: React.FC<SmartCalculatorProps> = ({
               type="button"
               disabled={ratesState.loading}
               onClick={() => void loadRates(true)}
-              className={`h-9 px-3.5 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50 ${t.secondaryBtn}`}
+              className={`min-h-[42px] px-4 rounded-xl text-xs sm:text-sm font-semibold inline-flex items-center gap-2 cursor-pointer disabled:opacity-50 ${t.secondaryBtn}`}
             >
-              <RefreshCw size={13} className={ratesState.loading ? 'animate-spin' : ''} />
+              <RefreshCw size={15} className={ratesState.loading ? 'animate-spin' : ''} />
               <span>{ratesState.loading ? 'Updating...' : 'Refresh Rates'}</span>
             </button>
           </div>
 
           {ratesState.error && (
-            <div className={`rounded-xl border px-3.5 py-2.5 text-xs flex items-center gap-2 ${t.subCard} ${t.muted}`}>
-              {ratesState.status === 'unavailable' ? <WifiOff size={14} className="text-amber-500 shrink-0" /> : <AlertCircle size={14} className="text-amber-500 shrink-0" />}
+            <div className={`rounded-xl border px-4 py-3 text-xs sm:text-sm flex items-center gap-2.5 ${t.subCard} ${t.muted}`}>
+              {ratesState.status === 'unavailable' ? <WifiOff size={16} className="text-amber-500 shrink-0" /> : <AlertCircle size={16} className="text-amber-500 shrink-0" />}
               <span>{ratesState.error}</span>
             </div>
           )}
 
-          <div className="grid grid-cols-1 md:grid-cols-[1fr_auto_1fr] gap-4 items-end">
-            <div className="space-y-2">
-              <label className={`block text-xs font-semibold ${t.muted}`}>From</label>
-              <input type="text" value={curSearchFrom} onChange={(e) => setCurSearchFrom(e.target.value)} placeholder="Search currency..." className={`w-full h-9 rounded-lg border px-3 text-xs outline-none ${t.input}`} />
-              <select value={curFrom} onChange={(e) => setCurFrom(e.target.value)} className={`w-full h-11 rounded-xl border px-3 text-sm font-semibold outline-none ${t.input}`}>
+          <div className="grid grid-cols-1 md:grid-cols-[1fr_auto_1fr] gap-5 items-end">
+            <div className="space-y-2.5">
+              <label className={`block text-xs sm:text-sm font-semibold ${t.muted}`}>From</label>
+              <input type="text" value={curSearchFrom} onChange={(e) => setCurSearchFrom(e.target.value)} placeholder="Search currency..." className={`w-full min-h-[42px] rounded-xl border px-3.5 text-sm outline-none ${t.input}`} />
+              <select value={curFrom} onChange={(e) => setCurFrom(e.target.value)} className={`w-full min-h-[48px] rounded-xl border px-3.5 text-sm sm:text-base font-semibold outline-none ${t.input}`}>
                 {filterCurrencies(curSearchFrom).map((c) => (
                   <option key={c.code} value={c.code} className={t.selectOpt}>{c.code} — {c.name}</option>
                 ))}
               </select>
-              <input type="number" min="0" step="any" value={curAmount} onChange={(e) => setCurAmount(e.target.value)} className={`w-full h-12 rounded-xl border px-4 text-lg font-mono font-bold outline-none ${t.input}`} />
+              <input type="number" min="0" step="any" value={curAmount} onChange={(e) => setCurAmount(e.target.value)} className={`w-full min-h-[54px] rounded-xl border px-4 text-xl sm:text-2xl font-mono font-bold tabular-nums outline-none ${t.input}`} />
             </div>
 
             <button
               type="button"
               onClick={() => { setCurFrom(curTo); setCurTo(curFrom); }}
               aria-label="Swap currencies"
-              className={`h-11 w-11 rounded-xl flex items-center justify-center self-center md:self-end cursor-pointer ${t.secondaryBtn}`}
+              className={`h-12 w-12 rounded-xl flex items-center justify-center self-center md:self-end cursor-pointer ${t.secondaryBtn}`}
             >
-              <ArrowLeftRight size={16} />
+              <ArrowLeftRight size={18} />
             </button>
 
-            <div className="space-y-2">
-              <label className={`block text-xs font-semibold ${t.muted}`}>To</label>
-              <input type="text" value={curSearchTo} onChange={(e) => setCurSearchTo(e.target.value)} placeholder="Search currency..." className={`w-full h-9 rounded-lg border px-3 text-xs outline-none ${t.input}`} />
-              <select value={curTo} onChange={(e) => setCurTo(e.target.value)} className={`w-full h-11 rounded-xl border px-3 text-sm font-semibold outline-none ${t.input}`}>
+            <div className="space-y-2.5">
+              <label className={`block text-xs sm:text-sm font-semibold ${t.muted}`}>To</label>
+              <input type="text" value={curSearchTo} onChange={(e) => setCurSearchTo(e.target.value)} placeholder="Search currency..." className={`w-full min-h-[42px] rounded-xl border px-3.5 text-sm outline-none ${t.input}`} />
+              <select value={curTo} onChange={(e) => setCurTo(e.target.value)} className={`w-full min-h-[48px] rounded-xl border px-3.5 text-sm sm:text-base font-semibold outline-none ${t.input}`}>
                 {filterCurrencies(curSearchTo).map((c) => (
                   <option key={c.code} value={c.code} className={t.selectOpt}>{c.code} — {c.name}</option>
                 ))}
               </select>
-              <div className={`w-full h-12 rounded-xl border px-4 flex items-center justify-between font-mono text-lg font-extrabold ${t.subCard} ${t.heading}`}>
+              <div className={`w-full min-h-[54px] rounded-xl border px-4 flex items-center justify-between gap-2 font-mono text-xl sm:text-2xl font-extrabold tabular-nums ${t.subCard} ${t.heading}`}>
                 <span className="truncate">
                   {convertedAmount !== null
                     ? `${convertedAmount.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ${curTo}`
@@ -1055,9 +977,10 @@ export const SmartCalculator: React.FC<SmartCalculatorProps> = ({
                   <button
                     type="button"
                     onClick={() => void handleCopy(`${convertedAmount.toFixed(2)} ${curTo}`, 'cur')}
-                    className={`cursor-pointer ${t.muted}`}
+                    aria-label="Copy converted amount"
+                    className={`min-h-[36px] min-w-[36px] flex items-center justify-center rounded-lg cursor-pointer ${t.muted} hover:opacity-80`}
                   >
-                    <Copy size={14} />
+                    {copiedId === 'cur' ? <Check size={16} /> : <Copy size={16} />}
                   </button>
                 )}
               </div>
@@ -1065,8 +988,8 @@ export const SmartCalculator: React.FC<SmartCalculatorProps> = ({
           </div>
 
           {unitRate !== null && (
-            <div className={`text-xs ${t.muted}`}>
-              Exchange rate: <strong>1 {curFrom} = {unitRate.toFixed(4)} {curTo}</strong>
+            <div className={`text-sm ${t.muted}`}>
+              Exchange rate: <strong className={t.heading}>1 {curFrom} = {unitRate.toFixed(4)} {curTo}</strong>
               {ratesState.status === 'cached' && <span className="ml-2 font-semibold text-amber-500">(Cached rate)</span>}
             </div>
           )}
@@ -1075,8 +998,8 @@ export const SmartCalculator: React.FC<SmartCalculatorProps> = ({
 
       {/* SMART EXTRAS & UNIT CONVERTERS */}
       {tab === 'extras' && (
-        <div className="space-y-4">
-          <div className="flex flex-wrap gap-1.5">
+        <div className="space-y-5">
+          <div className="flex flex-wrap gap-2">
             {([
               { id: 'dates', label: 'Age & Date Difference' },
               { id: 'profit', label: 'Profit & Loss' },
@@ -1087,7 +1010,7 @@ export const SmartCalculator: React.FC<SmartCalculatorProps> = ({
                 key={sec.id}
                 type="button"
                 onClick={() => setExtraSection(sec.id)}
-                className={`h-8 px-3 rounded-lg text-xs font-semibold cursor-pointer ${extraSection === sec.id ? t.chipActive : t.chipIdle}`}
+                className={`min-h-[42px] px-4 rounded-xl text-xs sm:text-sm font-semibold cursor-pointer transition-colors ${extraSection === sec.id ? t.chipActive : t.chipIdle}`}
               >
                 {sec.label}
               </button>
@@ -1095,27 +1018,27 @@ export const SmartCalculator: React.FC<SmartCalculatorProps> = ({
           </div>
 
           {extraSection === 'dates' && (
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              <div className={`rounded-2xl border p-5 space-y-3 ${t.card}`}>
-                <h3 className={`text-sm font-bold ${t.heading}`}>Age Calculator</h3>
-                <input type="date" value={dob} onChange={(e) => setDob(e.target.value)} className={`w-full h-11 rounded-xl border px-3 text-sm outline-none ${t.input}`} />
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
+              <div className={`rounded-2xl border p-5 sm:p-6 space-y-4 ${t.card}`}>
+                <h3 className={`text-base sm:text-lg font-bold ${t.heading}`}>Age Calculator</h3>
+                <input type="date" value={dob} onChange={(e) => setDob(e.target.value)} className={`w-full min-h-[48px] rounded-xl border px-4 text-sm sm:text-base outline-none ${t.input}`} />
                 {ageDiff && (
-                  <div className={`rounded-xl border p-4 text-sm space-y-1 ${t.subCard}`}>
-                    <div className={`text-xl font-extrabold ${t.accentText}`}>{ageDiff.years} yrs, {ageDiff.months} mos, {ageDiff.days} days</div>
-                    <div className={`text-xs ${t.muted}`}>{ageDiff.totalDays.toLocaleString()} total days · {ageDiff.totalWeeks.toLocaleString()} weeks</div>
+                  <div className={`rounded-2xl border p-5 space-y-1.5 ${t.subCard}`}>
+                    <div className={`text-2xl sm:text-3xl font-black tabular-nums ${t.accentText}`}>{ageDiff.years} yrs, {ageDiff.months} mos, {ageDiff.days} days</div>
+                    <div className={`text-xs sm:text-sm ${t.muted}`}>{ageDiff.totalDays.toLocaleString()} total days · {ageDiff.totalWeeks.toLocaleString()} weeks</div>
                   </div>
                 )}
               </div>
-              <div className={`rounded-2xl border p-5 space-y-3 ${t.card}`}>
-                <h3 className={`text-sm font-bold ${t.heading}`}>Date Difference</h3>
-                <div className="grid grid-cols-2 gap-2">
-                  <input type="date" value={dateStart} onChange={(e) => setDateStart(e.target.value)} className={`h-11 rounded-xl border px-2.5 text-xs outline-none ${t.input}`} />
-                  <input type="date" value={dateEnd} onChange={(e) => setDateEnd(e.target.value)} className={`h-11 rounded-xl border px-2.5 text-xs outline-none ${t.input}`} />
+              <div className={`rounded-2xl border p-5 sm:p-6 space-y-4 ${t.card}`}>
+                <h3 className={`text-base sm:text-lg font-bold ${t.heading}`}>Date Difference</h3>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <input type="date" value={dateStart} onChange={(e) => setDateStart(e.target.value)} className={`w-full min-h-[48px] rounded-xl border px-3.5 text-sm sm:text-base outline-none ${t.input}`} />
+                  <input type="date" value={dateEnd} onChange={(e) => setDateEnd(e.target.value)} className={`w-full min-h-[48px] rounded-xl border px-3.5 text-sm sm:text-base outline-none ${t.input}`} />
                 </div>
                 {spanDiff && (
-                  <div className={`rounded-xl border p-4 text-sm space-y-1 ${t.subCard}`}>
-                    <div className={`text-xl font-extrabold ${t.heading}`}>{spanDiff.years}y {spanDiff.months}m {spanDiff.days}d</div>
-                    <div className={`text-xs ${t.muted}`}>{spanDiff.totalDays.toLocaleString()} days · {spanDiff.totalHours.toLocaleString()} hours</div>
+                  <div className={`rounded-2xl border p-5 space-y-1.5 ${t.subCard}`}>
+                    <div className={`text-2xl sm:text-3xl font-black tabular-nums ${t.heading}`}>{spanDiff.years}y {spanDiff.months}m {spanDiff.days}d</div>
+                    <div className={`text-xs sm:text-sm ${t.muted}`}>{spanDiff.totalDays.toLocaleString()} days · {spanDiff.totalHours.toLocaleString()} hours</div>
                   </div>
                 )}
               </div>
@@ -1128,26 +1051,28 @@ export const SmartCalculator: React.FC<SmartCalculatorProps> = ({
             const diff = round2(sp - cp);
             const pct = cp > 0 ? round2((diff / cp) * 100) : 0;
             return (
-              <div className={`rounded-2xl border p-5 max-w-xl space-y-4 ${t.card}`}>
-                <h3 className={`text-sm font-bold ${t.heading}`}>Profit & Loss Calculator</h3>
-                <div className="grid grid-cols-2 gap-3">
-                  <div>
-                    <label className={`block text-xs font-semibold mb-1 ${t.muted}`}>Cost Price (₹)</label>
-                    <input type="number" value={costPrice} onChange={(e) => setCostPrice(e.target.value)} className={`w-full h-11 rounded-xl border px-3 text-sm font-mono outline-none ${t.input}`} />
+              <div className={`rounded-2xl border p-5 sm:p-6 lg:p-7 space-y-5 ${t.card}`}>
+                <h3 className={`text-base sm:text-lg font-bold ${t.heading}`}>Profit & Loss Calculator</h3>
+                <div className="grid grid-cols-1 lg:grid-cols-2 gap-5 items-center">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                    <div className="space-y-2">
+                      <label className={`block text-xs sm:text-sm font-semibold ${t.muted}`}>Cost Price (₹)</label>
+                      <input type="number" value={costPrice} onChange={(e) => setCostPrice(e.target.value)} className={`w-full min-h-[48px] rounded-xl border px-4 text-base sm:text-lg font-mono font-bold tabular-nums outline-none ${t.input}`} />
+                    </div>
+                    <div className="space-y-2">
+                      <label className={`block text-xs sm:text-sm font-semibold ${t.muted}`}>Selling Price (₹)</label>
+                      <input type="number" value={sellPrice} onChange={(e) => setSellPrice(e.target.value)} className={`w-full min-h-[48px] rounded-xl border px-4 text-base sm:text-lg font-mono font-bold tabular-nums outline-none ${t.input}`} />
+                    </div>
                   </div>
-                  <div>
-                    <label className={`block text-xs font-semibold mb-1 ${t.muted}`}>Selling Price (₹)</label>
-                    <input type="number" value={sellPrice} onChange={(e) => setSellPrice(e.target.value)} className={`w-full h-11 rounded-xl border px-3 text-sm font-mono outline-none ${t.input}`} />
-                  </div>
-                </div>
-                <div className={`rounded-xl border p-4 space-y-1.5 text-sm ${t.subCard}`}>
-                  <div className="flex justify-between">
-                    <span className={t.muted}>{diff >= 0 ? 'Net Profit' : 'Net Loss'}</span>
-                    <strong className={`font-mono ${diff >= 0 ? 'text-emerald-500' : 'text-rose-500'}`}>₹{Math.abs(diff).toFixed(2)}</strong>
-                  </div>
-                  <div className="flex justify-between">
-                    <span className={t.muted}>Margin / Percentage</span>
-                    <strong className={`font-mono ${t.heading}`}>{pct >= 0 ? '+' : ''}{pct}%</strong>
+                  <div className={`rounded-2xl border p-5 space-y-3 text-sm sm:text-base ${t.subCard}`}>
+                    <div className="flex justify-between items-center gap-3">
+                      <span className={t.muted}>{diff >= 0 ? 'Net Profit' : 'Net Loss'}</span>
+                      <strong className={`font-mono text-xl sm:text-2xl font-black tabular-nums ${diff >= 0 ? 'text-emerald-500' : 'text-rose-500'}`}>₹{Math.abs(diff).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</strong>
+                    </div>
+                    <div className="flex justify-between items-center gap-3">
+                      <span className={t.muted}>Margin / Percentage</span>
+                      <strong className={`font-mono text-lg sm:text-xl font-extrabold tabular-nums ${t.heading}`}>{pct >= 0 ? '+' : ''}{pct}%</strong>
+                    </div>
                   </div>
                 </div>
               </div>
@@ -1162,14 +1087,14 @@ export const SmartCalculator: React.FC<SmartCalculatorProps> = ({
             const ciAmount = round2(P * Math.pow(1 + r / compFreq, compFreq * tm));
             const ci = round2(ciAmount - P);
             return (
-              <div className={`rounded-2xl border p-5 space-y-4 ${t.card}`}>
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-                  <div><label className={`block text-xs mb-1 ${t.muted}`}>Principal (₹)</label><input type="number" value={intP} onChange={(e) => setIntP(e.target.value)} className={`w-full h-10 rounded-xl border px-3 text-sm font-mono outline-none ${t.input}`} /></div>
-                  <div><label className={`block text-xs mb-1 ${t.muted}`}>Rate (%/yr)</label><input type="number" step="0.1" value={intR} onChange={(e) => setIntR(e.target.value)} className={`w-full h-10 rounded-xl border px-3 text-sm font-mono outline-none ${t.input}`} /></div>
-                  <div><label className={`block text-xs mb-1 ${t.muted}`}>Time (Years)</label><input type="number" step="0.5" value={intT} onChange={(e) => setIntT(e.target.value)} className={`w-full h-10 rounded-xl border px-3 text-sm font-mono outline-none ${t.input}`} /></div>
-                  <div>
-                    <label className={`block text-xs mb-1 ${t.muted}`}>Compounding</label>
-                    <select value={compFreq} onChange={(e) => setCompFreq(Number(e.target.value))} className={`w-full h-10 rounded-xl border px-2.5 text-xs outline-none ${t.input}`}>
+              <div className={`rounded-2xl border p-5 sm:p-6 space-y-5 ${t.card}`}>
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+                  <div className="space-y-2"><label className={`block text-xs sm:text-sm font-semibold ${t.muted}`}>Principal (₹)</label><input type="number" value={intP} onChange={(e) => setIntP(e.target.value)} className={`w-full min-h-[48px] rounded-xl border px-4 text-base font-mono font-bold tabular-nums outline-none ${t.input}`} /></div>
+                  <div className="space-y-2"><label className={`block text-xs sm:text-sm font-semibold ${t.muted}`}>Rate (%/yr)</label><input type="number" step="0.1" value={intR} onChange={(e) => setIntR(e.target.value)} className={`w-full min-h-[48px] rounded-xl border px-4 text-base font-mono font-bold tabular-nums outline-none ${t.input}`} /></div>
+                  <div className="space-y-2"><label className={`block text-xs sm:text-sm font-semibold ${t.muted}`}>Time (Years)</label><input type="number" step="0.5" value={intT} onChange={(e) => setIntT(e.target.value)} className={`w-full min-h-[48px] rounded-xl border px-4 text-base font-mono font-bold tabular-nums outline-none ${t.input}`} /></div>
+                  <div className="space-y-2">
+                    <label className={`block text-xs sm:text-sm font-semibold ${t.muted}`}>Compounding</label>
+                    <select value={compFreq} onChange={(e) => setCompFreq(Number(e.target.value))} className={`w-full min-h-[48px] rounded-xl border px-3.5 text-sm sm:text-base outline-none ${t.input}`}>
                       <option value={1} className={t.selectOpt}>Yearly</option>
                       <option value={2} className={t.selectOpt}>Half-Yearly</option>
                       <option value={4} className={t.selectOpt}>Quarterly</option>
@@ -1177,16 +1102,16 @@ export const SmartCalculator: React.FC<SmartCalculatorProps> = ({
                     </select>
                   </div>
                 </div>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  <div className={`rounded-xl border p-4 ${t.subCard}`}>
-                    <div className={`text-xs font-semibold ${t.muted}`}>Simple Interest</div>
-                    <div className={`text-xl font-extrabold font-mono mt-1 ${t.heading}`}>₹{si.toLocaleString('en-IN')}</div>
-                    <div className={`text-xs mt-0.5 ${t.subtle}`}>Total: ₹{(P + si).toLocaleString('en-IN')}</div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <div className={`rounded-2xl border p-5 space-y-1 ${t.subCard}`}>
+                    <div className={`text-xs sm:text-sm font-semibold ${t.muted}`}>Simple Interest</div>
+                    <div className={`text-2xl sm:text-3xl font-black font-mono tabular-nums ${t.heading}`}>₹{si.toLocaleString('en-IN')}</div>
+                    <div className={`text-xs sm:text-sm ${t.subtle}`}>Total: ₹{(P + si).toLocaleString('en-IN')}</div>
                   </div>
-                  <div className={`rounded-xl border p-4 ${t.subCard}`}>
-                    <div className={`text-xs font-semibold ${t.muted}`}>Compound Interest</div>
-                    <div className={`text-xl font-extrabold font-mono mt-1 ${t.accentText}`}>₹{ci.toLocaleString('en-IN')}</div>
-                    <div className={`text-xs mt-0.5 ${t.subtle}`}>Total: ₹{ciAmount.toLocaleString('en-IN')}</div>
+                  <div className={`rounded-2xl border p-5 space-y-1 ${t.subCard}`}>
+                    <div className={`text-xs sm:text-sm font-semibold ${t.muted}`}>Compound Interest</div>
+                    <div className={`text-2xl sm:text-3xl font-black font-mono tabular-nums ${t.accentText}`}>₹{ci.toLocaleString('en-IN')}</div>
+                    <div className={`text-xs sm:text-sm ${t.subtle}`}>Total: ₹{ciAmount.toLocaleString('en-IN')}</div>
                   </div>
                 </div>
               </div>
@@ -1197,29 +1122,29 @@ export const SmartCalculator: React.FC<SmartCalculatorProps> = ({
             const list = UNIT_DEFS[unitCat];
             const out = convertUnit(unitCat, Number(unitVal) || 0, unitFrom, unitTo);
             return (
-              <div className={`rounded-2xl border p-5 space-y-4 ${t.card}`}>
-                <div className="flex flex-wrap gap-1.5">
+              <div className={`rounded-2xl border p-5 sm:p-6 space-y-5 ${t.card}`}>
+                <div className="flex flex-wrap gap-2">
                   {(['length', 'weight', 'temperature', 'storage', 'time'] as UnitCategory[]).map((cat) => (
-                    <button key={cat} type="button" onClick={() => switchUnitCat(cat)} className={`h-8 px-3 rounded-lg text-xs font-semibold capitalize cursor-pointer ${unitCat === cat ? t.chipActive : t.chipIdle}`}>
+                    <button key={cat} type="button" onClick={() => switchUnitCat(cat)} className={`min-h-[40px] px-4 rounded-xl text-xs sm:text-sm font-semibold capitalize cursor-pointer transition-colors ${unitCat === cat ? t.chipActive : t.chipIdle}`}>
                       {cat === 'storage' ? 'Data Storage' : cat}
                     </button>
                   ))}
                 </div>
-                <div className="grid grid-cols-1 md:grid-cols-[1fr_auto_1fr] gap-3 items-end">
-                  <div className="space-y-2">
-                    <select value={unitFrom} onChange={(e) => setUnitFrom(e.target.value)} className={`w-full h-10 rounded-xl border px-3 text-xs outline-none ${t.input}`}>
+                <div className="grid grid-cols-1 md:grid-cols-[1fr_auto_1fr] gap-4 items-end">
+                  <div className="space-y-2.5">
+                    <select value={unitFrom} onChange={(e) => setUnitFrom(e.target.value)} className={`w-full min-h-[46px] rounded-xl border px-3.5 text-sm font-medium outline-none ${t.input}`}>
                       {list.map((u) => <option key={u.id} value={u.id} className={t.selectOpt}>{u.label}</option>)}
                     </select>
-                    <input type="number" step="any" value={unitVal} onChange={(e) => setUnitVal(e.target.value)} className={`w-full h-12 rounded-xl border px-3 text-lg font-mono font-bold outline-none ${t.input}`} />
+                    <input type="number" step="any" value={unitVal} onChange={(e) => setUnitVal(e.target.value)} className={`w-full min-h-[54px] rounded-xl border px-4 text-xl sm:text-2xl font-mono font-bold tabular-nums outline-none ${t.input}`} />
                   </div>
-                  <button type="button" onClick={() => { setUnitFrom(unitTo); setUnitTo(unitFrom); }} className={`h-11 w-11 rounded-xl flex items-center justify-center self-center md:self-end cursor-pointer ${t.secondaryBtn}`} aria-label="Swap units">
-                    <ArrowLeftRight size={16} />
+                  <button type="button" onClick={() => { setUnitFrom(unitTo); setUnitTo(unitFrom); }} className={`h-12 w-12 rounded-xl flex items-center justify-center self-center md:self-end cursor-pointer ${t.secondaryBtn}`} aria-label="Swap units">
+                    <ArrowLeftRight size={18} />
                   </button>
-                  <div className="space-y-2">
-                    <select value={unitTo} onChange={(e) => setUnitTo(e.target.value)} className={`w-full h-10 rounded-xl border px-3 text-xs outline-none ${t.input}`}>
+                  <div className="space-y-2.5">
+                    <select value={unitTo} onChange={(e) => setUnitTo(e.target.value)} className={`w-full min-h-[46px] rounded-xl border px-3.5 text-sm font-medium outline-none ${t.input}`}>
                       {list.map((u) => <option key={u.id} value={u.id} className={t.selectOpt}>{u.label}</option>)}
                     </select>
-                    <div className={`w-full h-12 rounded-xl border px-4 flex items-center font-mono text-lg font-extrabold truncate ${t.subCard} ${t.accentText}`}>
+                    <div className={`w-full min-h-[54px] rounded-xl border px-4 flex items-center font-mono text-xl sm:text-2xl font-extrabold tabular-nums truncate ${t.subCard} ${t.accentText}`}>
                       {formatCalcNumber(out)}
                     </div>
                   </div>
@@ -1233,13 +1158,13 @@ export const SmartCalculator: React.FC<SmartCalculatorProps> = ({
       {/* HISTORY & EXPORT */}
       {tab === 'history' && (
         <div className={`rounded-2xl border overflow-hidden ${t.card}`}>
-          <div className={`p-4 border-b flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${t.border}`}>
+          <div className={`p-4 sm:p-5 border-b flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${t.border}`}>
             <input
               type="search"
               value={historyQuery}
               onChange={(e) => setHistoryQuery(e.target.value)}
               placeholder="Search calculation history..."
-              className={`h-9 rounded-lg border px-3 text-xs outline-none flex-1 max-w-xs ${t.input}`}
+              className={`min-h-[44px] rounded-xl border px-4 text-sm outline-none flex-1 max-w-md ${t.input}`}
             />
             <div className="flex flex-wrap items-center gap-2">
               {history.length > 0 && (
@@ -1251,13 +1176,13 @@ export const SmartCalculator: React.FC<SmartCalculatorProps> = ({
                       downloadText(`techvanta-calculator-history-${Date.now()}.txt`, text);
                       showNotice('History exported.');
                     }}
-                    className={`h-9 px-3 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer ${t.secondaryBtn}`}
+                    className={`min-h-[42px] px-4 rounded-xl text-xs sm:text-sm font-semibold inline-flex items-center gap-2 cursor-pointer ${t.secondaryBtn}`}
                   >
-                    <Download size={13} /> Export
+                    <Download size={15} /> Export
                   </button>
                   {clearHistConfirm ? (
                     <>
-                      <button type="button" onClick={() => setClearHistConfirm(false)} className={`h-9 px-3 rounded-lg text-xs cursor-pointer ${t.secondaryBtn}`}>Cancel</button>
+                      <button type="button" onClick={() => setClearHistConfirm(false)} className={`min-h-[42px] px-4 rounded-xl text-xs sm:text-sm cursor-pointer ${t.secondaryBtn}`}>Cancel</button>
                       <button
                         type="button"
                         onClick={() => {
@@ -1266,39 +1191,39 @@ export const SmartCalculator: React.FC<SmartCalculatorProps> = ({
                           setClearHistConfirm(false);
                           showNotice('History cleared.');
                         }}
-                        className="h-9 px-3 rounded-lg text-xs font-semibold bg-rose-600 text-white cursor-pointer"
+                        className="min-h-[42px] px-4 rounded-xl text-xs sm:text-sm font-semibold bg-rose-600 text-white cursor-pointer"
                       >
                         Confirm Clear
                       </button>
                     </>
                   ) : (
-                    <button type="button" onClick={() => setClearHistConfirm(true)} className={`h-9 px-3 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer ${t.secondaryBtn}`}>
-                      <Trash2 size={13} /> Clear History
+                    <button type="button" onClick={() => setClearHistConfirm(true)} className={`min-h-[42px] px-4 rounded-xl text-xs sm:text-sm font-semibold inline-flex items-center gap-2 cursor-pointer ${t.secondaryBtn}`}>
+                      <Trash2 size={15} /> Clear History
                     </button>
                   )}
                 </>
               )}
             </div>
           </div>
-          <div className={`divide-y max-h-96 overflow-y-auto ${t.border}`}>
+          <div className={`divide-y max-h-[520px] overflow-y-auto ${t.border}`}>
             {filteredHistory.length === 0 ? (
-              <div className={`p-10 text-center text-xs ${t.subtle}`}>No calculation history matches.</div>
+              <div className={`p-12 text-center text-sm ${t.subtle}`}>No calculation history matches.</div>
             ) : (
               filteredHistory.map((item) => (
-                <div key={item.id} className="px-5 py-3 flex items-center justify-between gap-3">
-                  <div className="min-w-0">
-                    <div className={`text-[10px] font-semibold uppercase ${t.subtle}`}>
+                <div key={item.id} className="px-5 sm:px-6 py-4 flex items-center justify-between gap-4">
+                  <div className="min-w-0 space-y-0.5">
+                    <div className={`text-xs font-semibold uppercase tracking-wide ${t.subtle}`}>
                       {item.tool} · {new Date(item.timestamp).toLocaleString()}
                     </div>
-                    <div className={`text-xs font-mono truncate ${t.muted}`}>{item.expression}</div>
-                    <div className={`text-sm font-mono font-bold truncate ${t.heading}`}>= {item.result}</div>
+                    <div className={`text-xs sm:text-sm font-mono truncate ${t.muted}`}>{item.expression}</div>
+                    <div className={`text-base sm:text-lg font-mono font-bold tabular-nums truncate ${t.heading}`}>= {item.result}</div>
                   </div>
                   <button
                     type="button"
                     onClick={() => void handleCopy(item.result, item.id)}
-                    className={`h-8 px-2.5 rounded-lg text-xs font-medium inline-flex items-center gap-1 shrink-0 cursor-pointer ${t.secondaryBtn}`}
+                    className={`min-h-[40px] px-3.5 rounded-xl text-xs sm:text-sm font-medium inline-flex items-center gap-1.5 shrink-0 cursor-pointer ${t.secondaryBtn}`}
                   >
-                    {copiedId === item.id ? <Check size={12} /> : <Copy size={12} />} Copy
+                    {copiedId === item.id ? <Check size={14} /> : <Copy size={14} />} Copy
                   </button>
                 </div>
               ))

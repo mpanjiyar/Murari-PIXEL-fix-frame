@@ -4763,41 +4763,33 @@ export default function App() {
       result = result.filter(item => item.severity.toLowerCase() === selectedBeepSeverity.toLowerCase());
     }
 
-    // Filter by general search query (Exact matching only)
+    // Filter by general search query across pattern, brand, component, devices, LED codes, models, notes, and fixes
     if (beepSearchQuery.trim()) {
-      const q = beepSearchQuery.toLowerCase().trim();
-      
+      const tokens = beepSearchQuery
+        .toLowerCase()
+        .trim()
+        .split(/\s+/)
+        .filter(Boolean);
+
       result = result.filter(item => {
-        const patternLower = item.pattern.toLowerCase();
-        const brandLower = item.biosBrand.toLowerCase();
-        const componentLower = item.affectedComponent.toLowerCase();
-        const causeLower = item.possibleCause.toLowerCase();
-        
-        // Match 1: Search query matches pattern title directly (e.g., "1 short", "3 short beeps", "4 long")
-        if (patternLower.includes(q) || item.patternDescription.includes(q)) {
-          return true;
-        }
+        const haystack = [
+          item.pattern,
+          item.patternDescription,
+          item.biosBrand,
+          item.affectedComponent,
+          item.possibleCause,
+          item.severity,
+          ...(item.deviceTypes || []),
+          item.ledOrIndicator || '',
+          item.models || '',
+          item.technicalNote || '',
+          item.recoveryShortcut || '',
+          ...item.troubleshooting
+        ]
+          .join(' ')
+          .toLowerCase();
 
-        // Match 2: Exact brand filter matching via text
-        if (brandLower === q || (brandLower.includes(q) && q.length >= 3)) {
-          return true;
-        }
-
-        // Match 3: Exact component filter matching via text
-        if (componentLower === q || (componentLower.includes(q) && q.length >= 3)) {
-          return true;
-        }
-
-        // Match 4: Specific primary technical keywords (e.g. CMOS, RAM, CPU, GPU, Fan, BIOS, Battery)
-        // If they enter a short specific technical term, we only match items belonging directly to that component/system
-        const specificKeywords = ["cmos", "rtc", "battery", "cpu", "ram", "gpu", "video", "fan", "overheating", "thermal", "keyboard", "display"];
-        if (specificKeywords.includes(q)) {
-          if (componentLower.includes(q) || patternLower.includes(q) || (causeLower.includes(q) && item.affectedComponent.toLowerCase().includes(q))) {
-            return true;
-          }
-        }
-
-        return false;
+        return tokens.every(tok => haystack.includes(tok));
       });
     }
 
@@ -4836,24 +4828,25 @@ export default function App() {
     return results;
   }, [shortcutsDatabase, shortcutsSearchQuery]);
 
-  const playBeepPattern = (itemId: string, beats: ('S' | 'L' | 'P')[]) => {
+  const playBeepPattern = (itemId: string, beats: ('S' | 'L' | 'P')[], freqHz = 850) => {
     try {
       const AudioContextClass = window.AudioContext || (window as any).webkitAudioContext;
       if (!AudioContextClass) return;
       
       setActivePlayingId(itemId);
       const ctx = new AudioContextClass();
-      let currentTime = ctx.currentTime;
-      let totalDuration = 0;
+      const startTime = ctx.currentTime;
+      let currentTime = startTime;
+      let totalDuration = startTime;
 
       beats.forEach((beat) => {
         if (beat === 'S') {
           const osc = ctx.createOscillator();
           const gain = ctx.createGain();
-          osc.type = 'sine';
-          osc.frequency.value = 850;
+          osc.type = 'triangle';
+          osc.frequency.value = freqHz;
           
-          gain.gain.setValueAtTime(0.12, currentTime);
+          gain.gain.setValueAtTime(0.14, currentTime);
           gain.gain.exponentialRampToValueAtTime(0.001, currentTime + 0.12);
           
           osc.connect(gain);
@@ -4866,10 +4859,10 @@ export default function App() {
         } else if (beat === 'L') {
           const osc = ctx.createOscillator();
           const gain = ctx.createGain();
-          osc.type = 'sine';
-          osc.frequency.value = 850;
+          osc.type = 'triangle';
+          osc.frequency.value = freqHz;
           
-          gain.gain.setValueAtTime(0.12, currentTime);
+          gain.gain.setValueAtTime(0.14, currentTime);
           gain.gain.exponentialRampToValueAtTime(0.001, currentTime + 0.45);
           
           osc.connect(gain);
@@ -4885,12 +4878,13 @@ export default function App() {
         }
       });
 
+      const elapsedMs = Math.max(250, (totalDuration - startTime) * 1000 + 90);
       setTimeout(() => {
         setActivePlayingId(null);
         if (typeof ctx.close === 'function' && ctx.state !== 'closed') {
           ctx.close().catch(() => {});
         }
-      }, totalDuration * 1000 + 80);
+      }, elapsedMs);
 
     } catch (err) {
       console.error("Audio synthesis failed:", err);
@@ -5608,7 +5602,13 @@ export default function App() {
       )}
 
       {/* CORE FRAME ROUTING VIEWS */}
-      <main className="max-w-7xl mx-auto px-4 lg:px-8 py-8">
+      <main
+        className={
+          ['bios', 'beep', 'smps', 'typing', 'calculator'].includes(activeTab)
+            ? 'max-w-[1440px] mx-auto px-3 sm:px-6 lg:px-8 py-6 sm:py-8'
+            : 'max-w-7xl mx-auto px-4 lg:px-8 py-8'
+        }
+      >
         <AnimatePresence mode="wait">
           {/* HOMEPAGE VIEW WITH NESTED DYNAMIC PRICING WIDGET */}
           {activeTab === 'home' && (
@@ -9241,615 +9241,613 @@ export default function App() {
 
         {/* BIOS & BOOT MENU KEY FINDER SEPARATE PAGE */}
         {activeTab === 'bios' && (
-          <div className="relative min-h-[600px] w-full px-1 py-2">
+          <div className="relative min-h-[600px] w-full">
             <BiosKeysBackground currentTheme={currentTheme} />
             <motion.div
               key="bios"
-              initial={{ opacity: 0, y: 15 }}
+              initial={{ opacity: 0, y: 12 }}
               animate={{ opacity: 1, y: 0 }}
-              exit={{ opacity: 0, y: -15 }}
+              exit={{ opacity: 0, y: -12 }}
               transition={{ duration: 0.14, ease: "easeOut" }}
-              className="relative z-10 space-y-8 text-left max-w-4xl mx-auto"
+              className="relative z-10 space-y-8 text-left w-full"
             >
-            {/* Navigation back and header */}
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-4 border-b border-dashed border-slate-200 dark:border-white/10">
-              <div className="space-y-1">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setActiveTab('pixelfix');
-                    window.scrollTo({ top: 0, behavior: 'smooth' });
-                  }}
-                  className="text-xs font-bold text-brand hover:underline flex items-center gap-1 cursor-pointer mb-2"
-                >
-                  ← Back to IT Services
-                </button>
-                <span className="inline-block bg-brand/10 text-brand text-[10px] font-bold uppercase tracking-widest px-2.5 py-0.5 rounded-full border border-brand/20 font-mono">
-                  Diagnostics Database
-                </span>
-                <h1 className={`text-2xl md:text-3xl font-black uppercase tracking-tight ${
-                  currentTheme === 'light' ? 'text-slate-900' : 'text-white'
-                }`}>
-                  Motherboard Startup Hotkeys
-                </h1>
-                <p className={`text-xs ${currentTheme === 'light' ? 'text-slate-600' : 'text-slate-400'}`}>
-                  Dynamic BIOS and Boot Menu key maps for all major computer manufacturers.
-                </p>
-              </div>
-
-              <div className="flex flex-col items-end gap-1 shrink-0">
-                <span className={`text-[10px] font-mono uppercase font-bold tracking-wider px-3 py-1 rounded-full border ${s.badge}`}>
-                  {biosDatabase.length > 0 ? `${biosDatabase.length} Manufacturers Cached` : 'Loading database...'}
-                </span>
-                <span className="text-[10px] text-emerald-500 font-bold flex items-center gap-1">
-                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" /> Offline Access Ready
-                </span>
-              </div>
-            </div>
-
-            {/* BIOS/UEFI & Boot Menu Key Finder Tool Content */}
-            <div className={`p-5 md:p-6 rounded-2xl border ${s.card} shadow-md`} id="bios-key-finder-section">
-              <div className="space-y-4">
-                {/* Filters container */}
-                <div className="flex flex-col md:flex-row gap-2 max-w-4xl mx-auto">
-                  {/* Search Input Box */}
-                  <div className="flex-1 relative">
-                    <Search size={13} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
-                    <LagFreeInput
-                      id="bios-search-input"
-                      type="text"
-                      value={biosSearchQuery}
-                      onChange={(e) => {
-                        setBiosSearchQuery(e.target.value);
-                        if (selectedBiosBrand !== 'all') {
-                          setSelectedBiosBrand('all'); // Reset specific brand select to let search match anything
-                        }
-                      }}
-                      placeholder="Search motherboard keys (e.g. Zebronics, Enter, HP, Dell, F12)..."
-                      className={`w-full pl-9 pr-14 py-2 rounded-lg text-xs outline-none transition-all duration-200 border ${s.input}`}
-                    />
-                    {biosSearchQuery && (
-                      <button
-                        onClick={() => setBiosSearchQuery('')}
-                        className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-brand text-[10px] font-black uppercase tracking-wider animate-fade-in"
-                      >
-                        Clear
-                      </button>
-                    )}
+              {/* Navigation back and header */}
+              <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 pb-5 border-b border-dashed border-slate-200 dark:border-white/10">
+                <div className="space-y-1.5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setActiveTab('pixelfix');
+                      window.scrollTo({ top: 0, behavior: 'smooth' });
+                    }}
+                    className="text-sm font-bold text-brand hover:underline inline-flex items-center gap-1.5 cursor-pointer mb-1 min-h-[40px]"
+                  >
+                    ← Back to IT Services
+                  </button>
+                  <div className="text-xs font-semibold uppercase tracking-[0.14em] text-brand font-mono">
+                    Diagnostics Database
                   </div>
-
-                  {/* Device Form Factor selector (Compact) */}
-                  <div className="w-full md:w-48">
-                    <select
-                      value={selectedBiosType}
-                      onChange={(e: any) => setSelectedBiosType(e.target.value)}
-                      className={`w-full px-2 py-2 rounded-lg text-xs outline-none transition-all duration-200 border cursor-pointer ${s.input}`}
-                    >
-                      <option value="all">All Form Factors</option>
-                      <option value="laptop">Laptops Only</option>
-                      <option value="desktop">Desktops Only</option>
-                      <option value="motherboard">DIY Motherboards</option>
-                    </select>
-                  </div>
+                  <h1 className={`text-2xl sm:text-3xl lg:text-4xl font-black tracking-tight ${
+                    currentTheme === 'light' ? 'text-slate-900' : 'text-white'
+                  }`}>
+                    Motherboard Startup Hotkeys
+                  </h1>
+                  <p className={`text-sm sm:text-base max-w-2xl ${currentTheme === 'light' ? 'text-slate-600' : 'text-slate-300'}`}>
+                    Instant BIOS Setup and Boot Menu key maps for laptops, desktops, and custom motherboards.
+                  </p>
                 </div>
 
-                {/* Popular Brand Fast-Pills */}
-                <div className="flex flex-wrap items-center justify-center gap-1.5 py-1">
-                  {['HP', 'Dell', 'ASUS', 'Lenovo', 'Acer', 'MSI', 'Zebronics', 'Enter', 'Apple'].map(bName => {
-                    const isActive = selectedBiosBrand.toLowerCase() === bName.toLowerCase();
-                    return (
-                      <button
-                        key={bName}
-                        type="button"
-                        onClick={() => {
-                          setSelectedBiosBrand(isActive ? 'all' : bName);
-                          setBiosSearchQuery('');
-                        }}
-                        className={`px-2.5 py-1 rounded-md text-[10px] uppercase tracking-wider font-extrabold transition-all duration-200 cursor-pointer ${
-                          isActive
-                            ? 'bg-brand text-white shadow-sm shadow-brand/25'
-                            : currentTheme === 'light'
-                              ? 'bg-slate-100 hover:bg-slate-200 text-slate-700'
-                              : 'bg-white/5 hover:bg-white/10 text-slate-300'
-                        }`}
-                      >
-                        {bName}
-                      </button>
-                    );
-                  })}
+                <div className="flex flex-wrap sm:flex-col items-start sm:items-end gap-1.5 shrink-0">
+                  <span className={`text-xs font-mono font-semibold tracking-wide px-3 py-1.5 rounded-lg border tabular-nums ${s.badge}`}>
+                    {biosDatabase.length > 0 ? `${biosDatabase.length} Manufacturers Cached` : 'Loading database...'}
+                  </span>
+                  <span className={`text-xs font-medium ${currentTheme === 'light' ? 'text-emerald-700' : 'text-emerald-400'}`}>
+                    Offline Access Ready
+                  </span>
                 </div>
+              </div>
 
-                {/* Compact Interactive Brand Grid or Results with Smooth Animation */}
-                <AnimatePresence mode="wait">
-                  {!biosSearchQuery.trim() && selectedBiosBrand === 'all' ? (
-                    <motion.div
-                      key="all-brands"
-                      initial={{ opacity: 0, y: 12 }}
-                      animate={{ opacity: 1, y: 0 }}
-                      exit={{ opacity: 0, y: -12 }}
-                      transition={{ duration: 0.25, ease: "easeOut" }}
-                      className="space-y-3 pt-1 border-t border-dashed border-slate-200 dark:border-white/10"
-                    >
-                      <p className={`text-[10px] font-mono uppercase tracking-wider font-bold text-center ${
-                        currentTheme === 'light' ? 'text-slate-400' : 'text-slate-500'
-                      }`}>
-                        — OR TAP A BRAND BELOW TO DISCOVER KEYS —
-                      </p>
-                      <div className="grid grid-cols-2 sm:grid-cols-4 md:grid-cols-6 gap-2 max-w-4xl mx-auto">
-                        {Array.from(new Set(biosDatabase.map(item => item.brand)))
-                          .sort()
-                          .map(bName => (
-                            <button
-                              key={bName}
-                              type="button"
-                              onClick={() => {
-                                setSelectedBiosBrand(bName);
-                                setBiosSearchQuery('');
-                              }}
-                              className={`px-3 py-2 rounded-xl border text-xs font-extrabold text-center transition-all duration-200 cursor-pointer ${
-                                currentTheme === 'light'
-                                  ? 'bg-slate-50 hover:bg-slate-100/70 border-slate-200/80 text-slate-700 hover:border-brand/30'
-                                  : 'bg-white/[0.02] hover:bg-white/[0.06] border-white/5 text-slate-300 hover:border-brand/30'
-                              }`}
-                            >
-                              {bName}
-                            </button>
-                          ))
-                        }
-                      </div>
-                    </motion.div>
-                  ) : (
-                    <motion.div
-                      key={`filtered-${selectedBiosBrand}-${biosSearchQuery}-${selectedBiosType}`}
-                      initial={{ opacity: 0, y: 12 }}
-                      animate={{ opacity: 1, y: 0 }}
-                      exit={{ opacity: 0, y: -12 }}
-                      transition={{ duration: 0.25, ease: "easeOut" }}
-                      className="space-y-3 pt-2 border-t border-dashed border-slate-200 dark:border-white/10"
-                    >
-                      {/* Active filter label & Reset button */}
-                      <div className="flex items-center justify-between text-[11px] uppercase font-bold tracking-wider">
-                        <span className="text-slate-400">
-                          Showing: <span className="text-brand font-black">{biosSearchQuery.trim() || selectedBiosBrand}</span>
-                        </span>
-                        <button
-                          onClick={() => {
-                            setBiosSearchQuery('');
+              {/* BIOS/UEFI & Boot Menu Key Finder Tool Content */}
+              <div className={`p-5 sm:p-6 lg:p-8 rounded-2xl border ${s.card}`} id="bios-key-finder-section">
+                <div className="space-y-6">
+                  {/* Filters container */}
+                  <div className="flex flex-col md:flex-row gap-3 w-full">
+                    {/* Search Input Box */}
+                    <div className="flex-1 relative">
+                      <Search size={18} className="absolute left-4 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none" />
+                      <LagFreeInput
+                        id="bios-search-input"
+                        type="text"
+                        value={biosSearchQuery}
+                        onChange={(e) => {
+                          setBiosSearchQuery(e.target.value);
+                          if (selectedBiosBrand !== 'all') {
                             setSelectedBiosBrand('all');
-                            setSelectedBiosType('all');
-                          }}
-                          className="text-brand hover:underline flex items-center gap-1 cursor-pointer"
+                          }
+                        }}
+                        placeholder="Search brand, model, or key (e.g. HP, Dell, ASUS, Zebronics, F12)..."
+                        className={`w-full min-h-[48px] pl-12 pr-20 py-3 rounded-xl text-sm sm:text-base outline-none transition-colors border ${s.input}`}
+                      />
+                      {biosSearchQuery && (
+                        <button
+                          type="button"
+                          onClick={() => setBiosSearchQuery('')}
+                          className="absolute right-3 top-1/2 -translate-y-1/2 px-2.5 py-1.5 rounded-md text-xs font-bold uppercase tracking-wider text-slate-400 hover:text-brand cursor-pointer"
                         >
-                          ← Show All Brands
+                          Clear
                         </button>
-                      </div>
+                      )}
+                    </div>
 
-                      {/* Compact Filtered Grid */}
-                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 max-w-4xl mx-auto">
-                        {filteredBiosKeys.length === 0 ? (
-                          <div className={`col-span-full py-8 text-center border border-dashed rounded-xl ${
-                            currentTheme === 'light' ? 'border-slate-200' : 'border-white/5'
-                          }`}>
-                            <HelpCircle size={28} className="mx-auto text-slate-400 mb-2 animate-bounce" />
-                            <h4 className="text-xs font-black uppercase text-brand">No matches found for "{biosSearchQuery || selectedBiosBrand}"</h4>
-                            <p className={`text-[10px] mt-1 max-w-xs mx-auto ${currentTheme === 'light' ? 'text-slate-500' : 'text-slate-400'}`}>
-                              Need help? Tap below to send a quick WhatsApp support ticket.
-                            </p>
-                            <button
-                              type="button"
-                              onClick={() => triggerQuickBooking('it_fix', `Hi Murari, I am looking for BIOS/Boot key assistance for my computer.`)}
-                              className="mt-3 bg-brand hover:bg-orange-600 text-white text-[9px] uppercase font-black px-3 py-1.5 rounded-lg cursor-pointer transition-all duration-250"
-                            >
-                              Request Doorstep Support
-                            </button>
-                          </div>
-                        ) : (
-                          filteredBiosKeys.map((item) => (
-                            <div
-                              key={item.id}
-                              className={`p-3.5 rounded-xl border transition-all duration-300 hover:border-brand/30 ${
-                                currentTheme === 'light'
-                                  ? 'bg-slate-50/50 border-slate-200/80 shadow-xs'
-                                  : 'bg-zinc-950/50 border-white/5'
-                              }`}
-                            >
-                              <div className="flex items-start justify-between gap-2 mb-2">
-                                <div>
-                                  <h3 className="text-xs font-black uppercase tracking-tight text-brand">
-                                    {item.brand}
-                                  </h3>
-                                  <p className={`text-[10px] font-medium leading-tight ${currentTheme === 'light' ? 'text-slate-600' : 'text-slate-400'}`}>
-                                    {item.name}
-                                  </p>
-                                </div>
-                                <span className={`text-[8px] font-mono font-extrabold uppercase tracking-widest px-1.5 py-0.5 rounded border ${s.badge}`}>
-                                  {item.type === 'all' ? 'All Formats' : item.type}
-                                </span>
-                              </div>
-
-                              {/* Keys Cap Section */}
-                              <div className="grid grid-cols-2 gap-2 py-2 border-t border-b border-dashed border-slate-200 dark:border-white/10">
-                                {/* BIOS SETUP KEY */}
-                                <div className="flex flex-col justify-center items-center p-1.5 rounded-lg bg-black/5 dark:bg-white/[0.02]">
-                                  <span className="text-[8px] text-slate-400 uppercase font-bold tracking-wider mb-1">BIOS Setup</span>
-                                  <div className="flex gap-1 flex-wrap justify-center">
-                                    {item.biosKeyNew.split(' or ').map((keyCap, kIdx) => (
-                                      <kbd
-                                        key={kIdx}
-                                        className={`px-1.5 py-0.5 text-[9px] font-mono font-bold rounded border ${
-                                          currentTheme === 'light'
-                                            ? 'bg-white border-slate-300 text-slate-800'
-                                            : 'bg-zinc-900 border-white/10 text-white'
-                                        } shadow-xs`}
-                                      >
-                                        {keyCap}
-                                      </kbd>
-                                    ))}
-                                  </div>
-                                  {item.biosKeyOld && item.biosKeyOld !== item.biosKeyNew && (
-                                    <span className="text-[8px] text-slate-500 block mt-0.5">Old: {item.biosKeyOld}</span>
-                                  )}
-                                </div>
-
-                                {/* BOOT MENU KEY */}
-                                <div className="flex flex-col justify-center items-center p-1.5 rounded-lg bg-brand/5 border border-brand/10">
-                                  <span className="text-[8px] text-brand/70 uppercase font-bold tracking-wider mb-1">Boot Menu</span>
-                                  <div className="flex gap-1 flex-wrap justify-center">
-                                    {item.bootMenuNew.split(' or ').map((keyCap, kIdx) => (
-                                      <kbd
-                                        key={kIdx}
-                                        className="px-1.5 py-0.5 text-[9px] font-mono font-bold rounded border bg-brand/10 border-brand/30 text-brand shadow-xs"
-                                      >
-                                        {keyCap}
-                                      </kbd>
-                                    ))}
-                                  </div>
-                                  {item.bootMenuOld && item.bootMenuOld !== item.bootMenuNew && (
-                                    <span className="text-[8px] text-slate-500 block mt-0.5">Old: {item.bootMenuOld}</span>
-                                  )}
-                                </div>
-                              </div>
-
-                              {/* Popular models tags */}
-                              {item.popularModels && item.popularModels.length > 0 && (
-                                <div className="mt-2 flex flex-wrap gap-1">
-                                  {item.popularModels.slice(0, 4).map((modelName, mIdx) => (
-                                    <span
-                                      key={mIdx}
-                                      className={`text-[8px] font-semibold px-1.5 py-0.5 rounded ${
-                                        currentTheme === 'light'
-                                          ? 'bg-slate-200/50 text-slate-700'
-                                          : 'bg-white/5 text-slate-400'
-                                      }`}
-                                    >
-                                      {modelName}
-                                    </span>
-                                  ))}
-                                </div>
-                              )}
-
-                              {/* Pro Tip notes */}
-                              <div className="mt-2 text-[9px] leading-normal flex items-start gap-1">
-                                <Sparkles size={10} className="text-brand shrink-0 mt-0.5" />
-                                <p className={currentTheme === 'light' ? 'text-slate-500' : 'text-slate-400'}>
-                                  {item.notes}
-                                </p>
-                              </div>
-                            </div>
-                          ))
-                        )}
-                      </div>
-                    </motion.div>
-                  )}
-                </AnimatePresence>
-              </div>
-            </div>
-
-            {/* PRODUCTIVITY KEYBOARD SHORTCUTS LIBRARY */}
-            <div className={`p-5 md:p-6 rounded-2xl border ${s.card} shadow-md`} id="shortcut-keys-section">
-              <div className="space-y-5">
-                {/* Header */}
-                <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 pb-4 border-b border-dashed border-slate-200 dark:border-white/10">
-                  <div className="space-y-1 text-left">
-                    <span className="inline-block bg-brand/10 text-brand text-[10px] font-bold uppercase tracking-widest px-2.5 py-0.5 rounded-full border border-brand/20 font-mono">
-                      Productivity Suite
-                    </span>
-                    <h2 className={`text-lg md:text-xl font-black uppercase tracking-tight flex items-center gap-2 ${
-                      currentTheme === 'light' ? 'text-slate-900' : 'text-white'
-                    }`}>
-                      <Keyboard className="text-brand" size={18} />
-                      Keyboard Shortcut Library
-                    </h2>
-                    <p className={`text-xs ${currentTheme === 'light' ? 'text-slate-600' : 'text-slate-400'}`}>
-                      Supercharge your workspace flow. Instant lookup for essential OS and professional creative/technical software shortcuts.
-                    </p>
-                  </div>
-
-                  {/* Search Bar for Shortcuts */}
-                  <div className="w-full md:w-72 shrink-0 relative">
-                    <Search size={13} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
-                    <LagFreeInput
-                      id="shortcuts-search-input"
-                      type="text"
-                      value={shortcutsSearchQuery}
-                      onChange={(e) => setShortcutsSearchQuery(e.target.value)}
-                      placeholder="Search shortcuts (e.g. copy, screen, edit)..."
-                      className={`w-full pl-9 pr-14 py-2 rounded-lg text-xs outline-none transition-all duration-200 border ${s.input}`}
-                    />
-                    {shortcutsSearchQuery && (
-                      <button
-                        onClick={() => setShortcutsSearchQuery('')}
-                        className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-brand text-[10px] font-black uppercase tracking-wider animate-fade-in"
+                    {/* Device Form Factor selector */}
+                    <div className="w-full md:w-60 shrink-0">
+                      <select
+                        value={selectedBiosType}
+                        onChange={(e: any) => setSelectedBiosType(e.target.value)}
+                        className={`w-full min-h-[48px] px-4 py-3 rounded-xl text-sm sm:text-base outline-none transition-colors border cursor-pointer ${s.input}`}
                       >
-                        Clear
-                      </button>
-                    )}
+                        <option value="all">All Form Factors</option>
+                        <option value="laptop">Laptops Only</option>
+                        <option value="desktop">Desktops Only</option>
+                        <option value="motherboard">DIY Motherboards</option>
+                      </select>
+                    </div>
                   </div>
-                </div>
 
-                {/* Categories Grid (Only shown when not searching) */}
-                <AnimatePresence mode="wait">
-                  {!shortcutsSearchQuery.trim() ? (
-                    <motion.div
-                      key="categories-board"
-                      initial={{ opacity: 0, y: 10 }}
-                      animate={{ opacity: 1, y: 0 }}
-                      exit={{ opacity: 0, y: -10 }}
-                      className="space-y-5"
-                    >
-                      {/* Uniform Width and Height Category Cards */}
-                      <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-3 max-w-4xl mx-auto">
-                        {shortcutsDatabase.map((category) => {
-                          const isActive = selectedShortcutCategory === category.id;
-                          
-                          // Accent mapping for premium styling and vibrant dynamic interactive states
-                          const accentColorMap: Record<string, { bg: string, text: string, bgHover: string, borderHover: string, textHover: string }> = {
-                            windows: { bg: 'bg-blue-500/10', text: 'text-blue-500', bgHover: 'group-hover:bg-blue-500/15', borderHover: 'group-hover:border-blue-500/40', textHover: 'group-hover:text-blue-600 dark:group-hover:text-blue-400' },
-                            pc_general: { bg: 'bg-zinc-500/10', text: 'text-zinc-500 dark:text-zinc-400', bgHover: 'group-hover:bg-zinc-500/15', borderHover: 'group-hover:border-zinc-500/40', textHover: 'group-hover:text-zinc-600 dark:group-hover:text-zinc-300' },
-                            ms_word: { bg: 'bg-blue-600/10', text: 'text-blue-600', bgHover: 'group-hover:bg-blue-600/15', borderHover: 'group-hover:border-blue-600/40', textHover: 'group-hover:text-blue-700 dark:group-hover:text-blue-400' },
-                            ms_excel: { bg: 'bg-emerald-500/10', text: 'text-emerald-500', bgHover: 'group-hover:bg-emerald-500/15', borderHover: 'group-hover:border-emerald-500/40', textHover: 'group-hover:text-emerald-600 dark:group-hover:text-emerald-400' },
-                            ms_powerpoint: { bg: 'bg-orange-500/10', text: 'text-orange-500', bgHover: 'group-hover:bg-orange-500/15', borderHover: 'group-hover:border-orange-500/40', textHover: 'group-hover:text-orange-600 dark:group-hover:text-orange-400' },
-                            adobe_photoshop: { bg: 'bg-cyan-500/10', text: 'text-cyan-500', bgHover: 'group-hover:bg-cyan-500/15', borderHover: 'group-hover:border-cyan-500/40', textHover: 'group-hover:text-cyan-600 dark:group-hover:text-cyan-400' },
-                            adobe_premiere: { bg: 'bg-violet-500/10', text: 'text-violet-500', bgHover: 'group-hover:bg-violet-500/15', borderHover: 'group-hover:border-violet-500/40', textHover: 'group-hover:text-violet-600 dark:group-hover:text-violet-400' },
-                            adobe_after_effects: { bg: 'bg-purple-500/10', text: 'text-purple-500', bgHover: 'group-hover:bg-purple-500/15', borderHover: 'group-hover:border-purple-500/40', textHover: 'group-hover:text-purple-600 dark:group-hover:text-purple-400' },
-                            vscode: { bg: 'bg-sky-500/10', text: 'text-sky-500', bgHover: 'group-hover:bg-sky-500/15', borderHover: 'group-hover:border-sky-500/40', textHover: 'group-hover:text-sky-600 dark:group-hover:text-sky-400' },
-                            web_browsers: { bg: 'bg-amber-500/10', text: 'text-amber-500', bgHover: 'group-hover:bg-amber-500/15', borderHover: 'group-hover:border-amber-500/40', textHover: 'group-hover:text-amber-600 dark:group-hover:text-amber-400' },
-                            file_explorer: { bg: 'bg-amber-600/10', text: 'text-amber-600', bgHover: 'group-hover:bg-amber-600/15', borderHover: 'group-hover:border-amber-600/40', textHover: 'group-hover:text-amber-700 dark:group-hover:text-amber-400' },
-                            tally: { bg: 'bg-rose-500/10', text: 'text-rose-500', bgHover: 'group-hover:bg-rose-500/15', borderHover: 'group-hover:border-rose-500/40', textHover: 'group-hover:text-rose-600 dark:group-hover:text-rose-400' },
-                            macos_general: { bg: 'bg-neutral-500/10', text: 'text-neutral-500 dark:text-neutral-300', bgHover: 'group-hover:bg-neutral-500/15', borderHover: 'group-hover:border-neutral-500/40', textHover: 'group-hover:text-neutral-600 dark:group-hover:text-neutral-200' },
-                          };
+                  {/* Popular Brand Fast-Buttons */}
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className={`text-xs font-semibold uppercase tracking-wider mr-1 ${
+                      currentTheme === 'light' ? 'text-slate-500' : 'text-slate-400'
+                    }`}>
+                      Popular:
+                    </span>
+                    {['HP', 'Dell', 'ASUS', 'Lenovo', 'Acer', 'MSI', 'Zebronics', 'Enter', 'Apple'].map(bName => {
+                      const isActive = selectedBiosBrand.toLowerCase() === bName.toLowerCase();
+                      return (
+                        <button
+                          key={bName}
+                          type="button"
+                          onClick={() => {
+                            setSelectedBiosBrand(isActive ? 'all' : bName);
+                            setBiosSearchQuery('');
+                          }}
+                          className={`min-h-[40px] px-4 py-2 rounded-lg text-xs sm:text-sm font-bold transition-colors cursor-pointer border ${
+                            isActive
+                              ? 'bg-brand border-brand text-white'
+                              : currentTheme === 'light'
+                                ? 'bg-slate-50 hover:bg-slate-100 border-slate-200 text-slate-800'
+                                : 'bg-white/[0.04] hover:bg-white/[0.08] border-white/10 text-slate-200'
+                          }`}
+                        >
+                          {bName}
+                        </button>
+                      );
+                    })}
+                  </div>
 
-                          const accent = accentColorMap[category.id] || accentColorMap.windows;
+                  {/* Interactive Brand Grid or Results */}
+                  <AnimatePresence mode="wait">
+                    {!biosSearchQuery.trim() && selectedBiosBrand === 'all' ? (
+                      <motion.div
+                        key="all-brands"
+                        initial={{ opacity: 0, y: 10 }}
+                        animate={{ opacity: 1, y: 0 }}
+                        exit={{ opacity: 0, y: -10 }}
+                        transition={{ duration: 0.2, ease: "easeOut" }}
+                        className="space-y-4 pt-4 border-t border-dashed border-slate-200 dark:border-white/10"
+                      >
+                        <p className={`text-xs font-mono uppercase tracking-wider font-semibold ${
+                          currentTheme === 'light' ? 'text-slate-500' : 'text-slate-400'
+                        }`}>
+                          Select a Manufacturer to View BIOS &amp; Boot Keys
+                        </p>
+                        <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 gap-3 w-full">
+                          {Array.from(new Set(biosDatabase.map(item => item.brand)))
+                            .sort()
+                            .map(bName => (
+                              <button
+                                key={bName}
+                                type="button"
+                                onClick={() => {
+                                  setSelectedBiosBrand(bName);
+                                  setBiosSearchQuery('');
+                                }}
+                                className={`min-h-[48px] px-4 py-3 rounded-xl border text-sm font-bold text-center transition-colors cursor-pointer ${
+                                  currentTheme === 'light'
+                                    ? 'bg-slate-50 hover:bg-brand/5 border-slate-200 text-slate-800 hover:border-brand/40 hover:text-brand'
+                                    : 'bg-white/[0.03] hover:bg-white/[0.07] border-white/10 text-slate-200 hover:border-brand/40 hover:text-white'
+                                }`}
+                              >
+                                {bName}
+                              </button>
+                            ))
+                          }
+                        </div>
+                      </motion.div>
+                    ) : (
+                      <motion.div
+                        key={`filtered-${selectedBiosBrand}-${biosSearchQuery}-${selectedBiosType}`}
+                        initial={{ opacity: 0, y: 10 }}
+                        animate={{ opacity: 1, y: 0 }}
+                        exit={{ opacity: 0, y: -10 }}
+                        transition={{ duration: 0.2, ease: "easeOut" }}
+                        className="space-y-4 pt-4 border-t border-dashed border-slate-200 dark:border-white/10"
+                      >
+                        {/* Active filter label & Reset button */}
+                        <div className="flex flex-wrap items-center justify-between gap-2 text-sm font-semibold">
+                          <span className={currentTheme === 'light' ? 'text-slate-600' : 'text-slate-300'}>
+                            Showing <span className="font-mono tabular-nums">{filteredBiosKeys.length}</span> result{filteredBiosKeys.length === 1 ? '' : 's'} for:{' '}
+                            <span className="text-brand font-bold">{biosSearchQuery.trim() || selectedBiosBrand}</span>
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setBiosSearchQuery('');
+                              setSelectedBiosBrand('all');
+                              setSelectedBiosType('all');
+                            }}
+                            className="min-h-[40px] px-3 text-sm font-bold text-brand hover:underline inline-flex items-center gap-1 cursor-pointer"
+                          >
+                            ← Show All Brands
+                          </button>
+                        </div>
 
-                          return (
-                            <button
-                              key={category.id}
-                              type="button"
-                              onClick={() => setSelectedShortcutCategory(isActive ? '' : category.id)}
-                              className={`flex flex-col justify-between h-[115px] w-full p-4 rounded-2xl border text-left transition-all duration-300 cursor-pointer group relative overflow-hidden ${
-                                isActive
-                                  ? `bg-gradient-to-br ${category.color} border-brand/50 shadow-md ring-1 ring-brand/20 scale-[1.02]`
-                                  : currentTheme === 'light'
-                                    ? `bg-white hover:bg-slate-50 border-slate-200/80 shadow-[0_1px_2px_rgba(0,0,0,0.02)] ${accent.borderHover}`
-                                    : `bg-zinc-900/30 hover:bg-zinc-900/60 border-white/5 ${accent.borderHover}`
-                              }`}
-                            >
-                              {/* Top row: Category Icon & Count badge */}
-                              <div className="flex items-center justify-between w-full">
-                                <span className={`p-2 rounded-xl transition-all duration-300 ${
-                                  isActive 
-                                    ? 'bg-white/20 dark:bg-white/5 text-brand scale-110' 
-                                    : `bg-slate-100 dark:bg-white/5 ${accent.text} ${accent.bgHover}`
-                                }`}>
-                                  {renderShortcutIcon(category.iconName, 15)}
-                                </span>
-                                
-                                {isActive ? (
-                                  <span className="flex h-2 w-2 relative">
-                                    <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-brand opacity-75"></span>
-                                    <span className="relative inline-flex rounded-full h-2 w-2 bg-brand"></span>
-                                  </span>
-                                ) : (
-                                  <span className={`text-[9px] font-mono font-black px-2 py-0.5 rounded-lg border transition-all duration-300 ${
-                                    currentTheme === 'light'
-                                      ? 'bg-slate-50 border-slate-200/60 text-slate-400 group-hover:bg-brand/5 group-hover:text-brand group-hover:border-brand/20'
-                                      : 'bg-white/[0.02] border-white/5 text-slate-500 group-hover:bg-white/10 group-hover:text-brand'
-                                  }`}>
-                                    {category.shortcuts.length} keys
-                                  </span>
-                                )}
-                              </div>
-
-                              {/* Bottom row: Product Name */}
-                              <div className="space-y-0.5 mt-2">
-                                <span className={`text-xs font-black uppercase tracking-wider block transition-colors duration-300 ${
-                                  isActive 
-                                    ? 'text-brand' 
-                                    : currentTheme === 'light' 
-                                      ? 'text-slate-800 group-hover:text-brand' 
-                                      : 'text-slate-200 group-hover:text-white'
-                                }`}>
-                                  {category.name}
-                                </span>
-                                <span className={`text-[8px] font-mono uppercase tracking-widest block leading-none transition-colors duration-300 ${
-                                  isActive 
-                                    ? 'text-brand/70' 
-                                    : 'text-slate-400 dark:text-zinc-500'
-                                }`}>
-                                  {category.id.replace('_', ' ')}
-                                </span>
-                              </div>
-                            </button>
-                          );
-                        })}
-                      </div>
-
-                      {/* Active Category Shortcuts List - Smooth Height Expand/Collapse */}
-                      <AnimatePresence initial={false}>
-                        {(() => {
-                          const activeCat = shortcutsDatabase.find(c => c.id === selectedShortcutCategory);
-                          if (!activeCat) return null;
-                          return (
-                            <motion.div
-                              key={`active-category-details-${activeCat.id}`}
-                              initial={{ opacity: 0, height: 0, marginTop: 0 }}
-                              animate={{ opacity: 1, height: 'auto', marginTop: 24 }}
-                              exit={{ opacity: 0, height: 0, marginTop: 0 }}
-                              transition={{ duration: 0.35, ease: [0.16, 1, 0.3, 1] }}
-                              className="overflow-hidden space-y-5 text-left"
-                            >
-                              {/* Sub Header Card */}
-                              <div className={`p-4 rounded-2xl border flex items-start gap-3 bg-black/[0.01] dark:bg-white/[0.01] border-dashed ${
-                                currentTheme === 'light' ? 'border-slate-200' : 'border-white/5'
-                              }`}>
-                                <div className="p-2 bg-brand/5 text-brand rounded-xl shrink-0">
-                                  {renderShortcutIcon(activeCat.iconName, 18)}
-                                </div>
-                                <div className="space-y-0.5">
-                                  <h3 className={`text-xs font-black uppercase tracking-wider ${
-                                    currentTheme === 'light' ? 'text-slate-855 font-bold' : 'text-white'
-                                  }`}>
-                                    {activeCat.name} Shortcut Set
-                                  </h3>
-                                  <p className={`text-[11px] leading-relaxed ${
+                        {/* Responsive Filtered Grid */}
+                        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4 sm:gap-5 w-full">
+                          {filteredBiosKeys.length === 0 ? (
+                            <div className={`col-span-full py-12 px-6 text-center border border-dashed rounded-2xl ${
+                              currentTheme === 'light' ? 'border-slate-300 bg-slate-50/50' : 'border-white/10 bg-white/[0.02]'
+                            }`}>
+                              <HelpCircle size={32} className="mx-auto text-slate-400 mb-3" />
+                              <h4 className="text-base font-bold text-brand">No matches found for &ldquo;{biosSearchQuery || selectedBiosBrand}&rdquo;</h4>
+                              <p className={`text-sm mt-1.5 max-w-md mx-auto ${currentTheme === 'light' ? 'text-slate-600' : 'text-slate-400'}`}>
+                                Try a broader brand name or request quick assistance via WhatsApp support.
+                              </p>
+                              <button
+                                type="button"
+                                onClick={() => triggerQuickBooking('it_fix', `Hi Murari, I am looking for BIOS/Boot key assistance for my computer.`)}
+                                className="mt-4 min-h-[44px] bg-brand hover:bg-orange-600 text-white text-sm font-bold px-5 py-2.5 rounded-xl cursor-pointer transition-colors"
+                              >
+                                Request Doorstep Support
+                              </button>
+                            </div>
+                          ) : (
+                            filteredBiosKeys.map((item) => (
+                              <div
+                                key={item.id}
+                                className={`p-5 rounded-2xl border flex flex-col justify-between gap-4 transition-colors hover:border-brand/40 ${
+                                  currentTheme === 'light'
+                                    ? 'bg-slate-50/60 border-slate-200'
+                                    : 'bg-zinc-950/60 border-white/10'
+                                }`}
+                              >
+                                <div className="flex items-start justify-between gap-3">
+                                  <div className="min-w-0">
+                                    <h3 className="text-base font-black uppercase tracking-tight text-brand">
+                                      {item.brand}
+                                    </h3>
+                                    <p className={`text-sm font-medium leading-snug mt-0.5 ${currentTheme === 'light' ? 'text-slate-700' : 'text-slate-200'}`}>
+                                      {item.name}
+                                    </p>
+                                  </div>
+                                  <span className={`text-xs font-mono font-semibold uppercase tracking-wide shrink-0 ${
                                     currentTheme === 'light' ? 'text-slate-500' : 'text-slate-400'
                                   }`}>
-                                    {activeCat.description} All keys are structured for standard QWERTY layouts (Mac/Win system translations apply).
+                                    {item.type === 'all' ? 'All' : item.type}
+                                  </span>
+                                </div>
+
+                                {/* Keycap Section */}
+                                <div className="grid grid-cols-2 gap-3 py-3 border-t border-b border-dashed border-slate-200 dark:border-white/10">
+                                  {/* BIOS SETUP KEY */}
+                                  <div className={`flex flex-col justify-center items-center p-3 rounded-xl ${
+                                    currentTheme === 'light' ? 'bg-white border border-slate-200/80' : 'bg-white/[0.04] border border-white/10'
+                                  }`}>
+                                    <span className={`text-xs uppercase font-bold tracking-wider mb-2 ${
+                                      currentTheme === 'light' ? 'text-slate-500' : 'text-slate-400'
+                                    }`}>
+                                      BIOS Setup
+                                    </span>
+                                    <div className="flex gap-1.5 flex-wrap justify-center">
+                                      {item.biosKeyNew.split(' or ').map((keyCap, kIdx) => (
+                                        <kbd
+                                          key={kIdx}
+                                          className={`px-3 py-1.5 text-sm font-mono font-bold rounded-lg border-b-2 ${
+                                            currentTheme === 'light'
+                                              ? 'bg-slate-100 border-slate-300 text-slate-900'
+                                              : 'bg-zinc-900 border-zinc-700 text-white'
+                                          }`}
+                                        >
+                                          {keyCap}
+                                        </kbd>
+                                      ))}
+                                    </div>
+                                    {item.biosKeyOld && item.biosKeyOld !== item.biosKeyNew && (
+                                      <span className={`text-xs mt-1.5 ${currentTheme === 'light' ? 'text-slate-500' : 'text-slate-400'}`}>
+                                        Older: {item.biosKeyOld}
+                                      </span>
+                                    )}
+                                  </div>
+
+                                  {/* BOOT MENU KEY */}
+                                  <div className="flex flex-col justify-center items-center p-3 rounded-xl bg-brand/5 border border-brand/20">
+                                    <span className="text-xs text-brand uppercase font-bold tracking-wider mb-2">
+                                      Boot Menu
+                                    </span>
+                                    <div className="flex gap-1.5 flex-wrap justify-center">
+                                      {item.bootMenuNew.split(' or ').map((keyCap, kIdx) => (
+                                        <kbd
+                                          key={kIdx}
+                                          className="px-3 py-1.5 text-sm font-mono font-bold rounded-lg border border-brand/30 border-b-2 bg-brand/10 text-brand"
+                                        >
+                                          {keyCap}
+                                        </kbd>
+                                      ))}
+                                    </div>
+                                    {item.bootMenuOld && item.bootMenuOld !== item.bootMenuNew && (
+                                      <span className={`text-xs mt-1.5 ${currentTheme === 'light' ? 'text-slate-500' : 'text-slate-400'}`}>
+                                        Older: {item.bootMenuOld}
+                                      </span>
+                                    )}
+                                  </div>
+                                </div>
+
+                                {/* Popular models */}
+                                {item.popularModels && item.popularModels.length > 0 && (
+                                  <div className="flex flex-wrap gap-1.5">
+                                    {item.popularModels.slice(0, 4).map((modelName, mIdx) => (
+                                      <span
+                                        key={mIdx}
+                                        className={`text-xs font-medium px-2 py-0.5 rounded-md ${
+                                          currentTheme === 'light'
+                                            ? 'bg-slate-200/60 text-slate-700'
+                                            : 'bg-white/[0.06] text-slate-300'
+                                        }`}
+                                      >
+                                        {modelName}
+                                      </span>
+                                    ))}
+                                  </div>
+                                )}
+
+                                {/* Pro Tip notes */}
+                                <div className="text-xs sm:text-sm leading-relaxed flex items-start gap-2">
+                                  <Sparkles size={15} className="text-brand shrink-0 mt-0.5" />
+                                  <p className={currentTheme === 'light' ? 'text-slate-600' : 'text-slate-300'}>
+                                    {item.notes}
                                   </p>
                                 </div>
                               </div>
+                            ))
+                          )}
+                        </div>
+                      </motion.div>
+                    )}
+                  </AnimatePresence>
+                </div>
+              </div>
 
-                              {/* Shortcuts Grid - Displays instantly and cleanly with premium layouts */}
-                              <div className="grid grid-cols-1 md:grid-cols-2 gap-3 max-w-4xl mx-auto">
-                                {activeCat.shortcuts.map((sh, idx) => (
-                                  <div
-                                    key={idx}
-                                    className={`p-3.5 rounded-2xl border flex items-center justify-between gap-4 transition-all duration-300 shadow-[0_1px_2px_rgba(0,0,0,0.01)] hover:shadow-md hover:border-brand/30 hover:scale-[1.01] ${
-                                      currentTheme === 'light'
-                                        ? 'bg-white border-slate-200/85 hover:bg-slate-50/50'
-                                        : 'bg-zinc-900/30 border-white/5 hover:bg-zinc-900/50 hover:border-white/10'
-                                    }`}
-                                  >
-                                    <div className="flex items-center gap-2.5 min-w-0">
-                                      <div className="w-1.5 h-1.5 rounded-full bg-brand/60 shrink-0" />
-                                      <span className={`text-xs font-semibold leading-snug ${
-                                        currentTheme === 'light' ? 'text-slate-700 font-medium' : 'text-slate-200 font-medium'
+              {/* PRODUCTIVITY KEYBOARD SHORTCUTS LIBRARY */}
+              <div className={`p-5 sm:p-6 lg:p-8 rounded-2xl border ${s.card}`} id="shortcut-keys-section">
+                <div className="space-y-6">
+                  {/* Header */}
+                  <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-4 pb-5 border-b border-dashed border-slate-200 dark:border-white/10">
+                    <div className="space-y-1.5 text-left">
+                      <div className="text-xs font-semibold uppercase tracking-[0.14em] text-brand font-mono">
+                        Productivity Suite
+                      </div>
+                      <h2 className={`text-xl sm:text-2xl font-black tracking-tight flex items-center gap-2.5 ${
+                        currentTheme === 'light' ? 'text-slate-900' : 'text-white'
+                      }`}>
+                        <Keyboard className="text-brand" size={22} />
+                        Keyboard Shortcut Library
+                      </h2>
+                      <p className={`text-sm sm:text-base max-w-2xl ${currentTheme === 'light' ? 'text-slate-600' : 'text-slate-300'}`}>
+                        Instant reference for essential operating system, office, browser, and creative shortcuts.
+                      </p>
+                    </div>
+
+                    {/* Search Bar for Shortcuts */}
+                    <div className="w-full lg:w-96 shrink-0 relative">
+                      <Search size={18} className="absolute left-4 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none" />
+                      <LagFreeInput
+                        id="shortcuts-search-input"
+                        type="text"
+                        value={shortcutsSearchQuery}
+                        onChange={(e) => setShortcutsSearchQuery(e.target.value)}
+                        placeholder="Search shortcuts (e.g. copy, screenshot, tab)..."
+                        className={`w-full min-h-[48px] pl-12 pr-20 py-3 rounded-xl text-sm sm:text-base outline-none transition-colors border ${s.input}`}
+                      />
+                      {shortcutsSearchQuery && (
+                        <button
+                          type="button"
+                          onClick={() => setShortcutsSearchQuery('')}
+                          className="absolute right-3 top-1/2 -translate-y-1/2 px-2.5 py-1.5 rounded-md text-xs font-bold uppercase tracking-wider text-slate-400 hover:text-brand cursor-pointer"
+                        >
+                          Clear
+                        </button>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* Categories Grid (Only shown when not searching) */}
+                  <AnimatePresence mode="wait">
+                    {!shortcutsSearchQuery.trim() ? (
+                      <motion.div
+                        key="categories-board"
+                        initial={{ opacity: 0, y: 10 }}
+                        animate={{ opacity: 1, y: 0 }}
+                        exit={{ opacity: 0, y: -10 }}
+                        className="space-y-6"
+                      >
+                        <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-3.5 w-full">
+                          {shortcutsDatabase.map((category) => {
+                            const isActive = selectedShortcutCategory === category.id;
+
+                            const accentColorMap: Record<string, { text: string; bgHover: string; borderHover: string }> = {
+                              windows: { text: 'text-blue-500', bgHover: 'group-hover:bg-blue-500/15', borderHover: 'group-hover:border-blue-500/40' },
+                              pc_general: { text: 'text-zinc-500 dark:text-zinc-400', bgHover: 'group-hover:bg-zinc-500/15', borderHover: 'group-hover:border-zinc-500/40' },
+                              ms_word: { text: 'text-blue-600', bgHover: 'group-hover:bg-blue-600/15', borderHover: 'group-hover:border-blue-600/40' },
+                              ms_excel: { text: 'text-emerald-500', bgHover: 'group-hover:bg-emerald-500/15', borderHover: 'group-hover:border-emerald-500/40' },
+                              ms_powerpoint: { text: 'text-orange-500', bgHover: 'group-hover:bg-orange-500/15', borderHover: 'group-hover:border-orange-500/40' },
+                              adobe_photoshop: { text: 'text-cyan-500', bgHover: 'group-hover:bg-cyan-500/15', borderHover: 'group-hover:border-cyan-500/40' },
+                              adobe_premiere: { text: 'text-violet-500', bgHover: 'group-hover:bg-violet-500/15', borderHover: 'group-hover:border-violet-500/40' },
+                              adobe_after_effects: { text: 'text-purple-500', bgHover: 'group-hover:bg-purple-500/15', borderHover: 'group-hover:border-purple-500/40' },
+                              vscode: { text: 'text-sky-500', bgHover: 'group-hover:bg-sky-500/15', borderHover: 'group-hover:border-sky-500/40' },
+                              web_browsers: { text: 'text-amber-500', bgHover: 'group-hover:bg-amber-500/15', borderHover: 'group-hover:border-amber-500/40' },
+                              file_explorer: { text: 'text-amber-600', bgHover: 'group-hover:bg-amber-600/15', borderHover: 'group-hover:border-amber-600/40' },
+                              tally: { text: 'text-rose-500', bgHover: 'group-hover:bg-rose-500/15', borderHover: 'group-hover:border-rose-500/40' },
+                              macos_general: { text: 'text-neutral-500 dark:text-neutral-300', bgHover: 'group-hover:bg-neutral-500/15', borderHover: 'group-hover:border-neutral-500/40' },
+                            };
+
+                            const accent = accentColorMap[category.id] || accentColorMap.windows;
+
+                            return (
+                              <button
+                                key={category.id}
+                                type="button"
+                                onClick={() => setSelectedShortcutCategory(isActive ? '' : category.id)}
+                                className={`flex flex-col justify-between min-h-[120px] w-full p-4 rounded-2xl border text-left transition-colors cursor-pointer group ${
+                                  isActive
+                                    ? `bg-gradient-to-br ${category.color} border-brand ring-1 ring-brand/30`
+                                    : currentTheme === 'light'
+                                      ? `bg-white hover:bg-slate-50 border-slate-200 ${accent.borderHover}`
+                                      : `bg-zinc-900/40 hover:bg-zinc-900/70 border-white/10 ${accent.borderHover}`
+                                }`}
+                              >
+                                <div className="flex items-center justify-between w-full gap-2">
+                                  <span className={`p-2 rounded-xl transition-colors ${
+                                    isActive
+                                      ? 'bg-white/20 dark:bg-white/10 text-brand'
+                                      : `bg-slate-100 dark:bg-white/5 ${accent.text} ${accent.bgHover}`
+                                  }`}>
+                                    {renderShortcutIcon(category.iconName, 18)}
+                                  </span>
+                                  <span className={`text-xs font-mono font-semibold tabular-nums ${
+                                    isActive
+                                      ? 'text-brand'
+                                      : currentTheme === 'light'
+                                        ? 'text-slate-500'
+                                        : 'text-slate-400'
+                                  }`}>
+                                    {category.shortcuts.length}
+                                  </span>
+                                </div>
+
+                                <div className="mt-3">
+                                  <span className={`text-sm font-bold leading-snug block transition-colors ${
+                                    isActive
+                                      ? 'text-brand'
+                                      : currentTheme === 'light'
+                                        ? 'text-slate-900 group-hover:text-brand'
+                                        : 'text-slate-100 group-hover:text-white'
+                                  }`}>
+                                    {category.name}
+                                  </span>
+                                </div>
+                              </button>
+                            );
+                          })}
+                        </div>
+
+                        {/* Active Category Shortcuts List */}
+                        <AnimatePresence initial={false}>
+                          {(() => {
+                            const activeCat = shortcutsDatabase.find(c => c.id === selectedShortcutCategory);
+                            if (!activeCat) return null;
+                            return (
+                              <motion.div
+                                key={`active-category-details-${activeCat.id}`}
+                                initial={{ opacity: 0, height: 0, marginTop: 0 }}
+                                animate={{ opacity: 1, height: 'auto', marginTop: 24 }}
+                                exit={{ opacity: 0, height: 0, marginTop: 0 }}
+                                transition={{ duration: 0.3, ease: [0.16, 1, 0.3, 1] }}
+                                className="overflow-hidden space-y-4 text-left"
+                              >
+                                <div className={`p-4 sm:p-5 rounded-2xl border flex items-start gap-3.5 border-dashed ${
+                                  currentTheme === 'light' ? 'border-slate-300 bg-slate-50/70' : 'border-white/10 bg-white/[0.02]'
+                                }`}>
+                                  <div className="p-2.5 bg-brand/10 text-brand rounded-xl shrink-0">
+                                    {renderShortcutIcon(activeCat.iconName, 20)}
+                                  </div>
+                                  <div className="space-y-1">
+                                    <h3 className={`text-base font-bold ${
+                                      currentTheme === 'light' ? 'text-slate-900' : 'text-white'
+                                    }`}>
+                                      {activeCat.name} Shortcut Set ({activeCat.shortcuts.length})
+                                    </h3>
+                                    <p className={`text-sm leading-relaxed ${
+                                      currentTheme === 'light' ? 'text-slate-600' : 'text-slate-300'
+                                    }`}>
+                                      {activeCat.description} Structured for standard QWERTY layouts (Mac/Windows equivalents apply).
+                                    </p>
+                                  </div>
+                                </div>
+
+                                <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3.5 w-full">
+                                  {activeCat.shortcuts.map((sh, idx) => (
+                                    <div
+                                      key={idx}
+                                      className={`p-4 rounded-xl border flex flex-wrap sm:flex-nowrap items-center justify-between gap-3 transition-colors hover:border-brand/40 ${
+                                        currentTheme === 'light'
+                                          ? 'bg-white border-slate-200 hover:bg-slate-50/60'
+                                          : 'bg-zinc-900/40 border-white/10 hover:bg-zinc-900/70'
+                                      }`}
+                                    >
+                                      <span className={`text-sm font-medium leading-snug min-w-0 ${
+                                        currentTheme === 'light' ? 'text-slate-800' : 'text-slate-100'
                                       }`}>
                                         {sh.description}
                                       </span>
+
+                                      <div className="flex items-center shrink-0 flex-wrap gap-1">
+                                        {sh.keys.map((keyCap, kIdx) => (
+                                          <React.Fragment key={kIdx}>
+                                            {kIdx > 0 && (
+                                              <span className="text-slate-400 dark:text-zinc-500 text-xs font-bold mx-0.5 select-none">
+                                                +
+                                              </span>
+                                            )}
+                                            <kbd className={`px-2.5 py-1.5 text-xs sm:text-sm font-mono font-bold rounded-lg border-b-2 select-none shrink-0 ${
+                                              currentTheme === 'light'
+                                                ? 'bg-slate-100 border-slate-300 text-slate-900'
+                                                : 'bg-zinc-800 border-zinc-600 text-slate-100'
+                                            }`}>
+                                              {keyCap}
+                                            </kbd>
+                                          </React.Fragment>
+                                        ))}
+                                      </div>
                                     </div>
+                                  ))}
+                                </div>
+                              </motion.div>
+                            );
+                          })()}
+                        </AnimatePresence>
+                      </motion.div>
+                    ) : (
+                      <motion.div
+                        key="shortcuts-search-results"
+                        initial={{ opacity: 0, y: 10 }}
+                        animate={{ opacity: 1, y: 0 }}
+                        exit={{ opacity: 0, y: -10 }}
+                        className="space-y-4"
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-2 text-sm font-semibold">
+                          <span className={currentTheme === 'light' ? 'text-slate-600' : 'text-slate-300'}>
+                            Search results for: <span className="text-brand font-bold">{shortcutsSearchQuery}</span>
+                          </span>
 
-                                    {/* Keycaps */}
-                                    <div className="flex items-center shrink-0 flex-wrap gap-1 animate-fade-in">
-                                      {sh.keys.map((keyCap, kIdx) => (
-                                        <React.Fragment key={kIdx}>
-                                          {kIdx > 0 && (
-                                            <span className="text-slate-300 dark:text-zinc-600 text-[10px] font-black mx-0.5 select-none">
-                                              +
-                                            </span>
-                                          )}
-                                          <kbd className={`px-2 py-1 text-[10px] font-mono font-bold rounded-lg border-b-2 shadow-xs select-none transition-all duration-200 shrink-0 ${
-                                            currentTheme === 'light'
-                                              ? 'bg-slate-50 border-slate-300 text-slate-800 shadow-[inset_0_1px_0_rgba(255,255,255,0.4)]'
-                                              : 'bg-zinc-800 border-zinc-700 text-slate-100 shadow-[inset_0_1px_0_rgba(255,255,255,0.1)]'
-                                          }`}>
-                                            {keyCap}
-                                          </kbd>
-                                        </React.Fragment>
-                                      ))}
-                                    </div>
-                                  </div>
-                                ))}
-                              </div>
-                            </motion.div>
-                          );
-                        })()}
-                      </AnimatePresence>
-                    </motion.div>
-                  ) : (
-                    // Search results view (Direct and clean, no accordion)
-                    <motion.div
-                      key="shortcuts-search-results"
-                      initial={{ opacity: 0, y: 10 }}
-                      animate={{ opacity: 1, y: 0 }}
-                      exit={{ opacity: 0, y: -10 }}
-                      className="space-y-4"
-                    >
-                      {/* Search matches header */}
-                      <div className="flex items-center justify-between text-[11px] uppercase font-bold tracking-wider">
-                        <span className="text-slate-400 text-left">
-                          Search results for: <span className="text-brand font-black">{shortcutsSearchQuery}</span>
-                        </span>
-                        
-                        <button
-                          onClick={() => setShortcutsSearchQuery('')}
-                          className="text-brand hover:underline flex items-center gap-1 cursor-pointer"
-                        >
-                          ← Show All Categories
-                        </button>
-                      </div>
-
-                      {filteredShortcuts && filteredShortcuts.length === 0 ? (
-                        <div className={`py-12 text-center border border-dashed rounded-xl ${
-                          currentTheme === 'light' ? 'border-slate-200' : 'border-white/5'
-                        }`}>
-                          <HelpCircle size={28} className="mx-auto text-slate-400 mb-2 animate-bounce" />
-                          <h4 className="text-xs font-black uppercase text-brand">No shortcuts found</h4>
-                          <p className={`text-[10px] mt-1 max-w-xs mx-auto ${currentTheme === 'light' ? 'text-slate-500' : 'text-slate-400'}`}>
-                            We couldn't find any matches for "{shortcutsSearchQuery}". Try looking up general actions like "copy", "paste", "save", or "open".
-                          </p>
+                          <button
+                            type="button"
+                            onClick={() => setShortcutsSearchQuery('')}
+                            className="min-h-[40px] px-3 text-sm font-bold text-brand hover:underline inline-flex items-center gap-1 cursor-pointer"
+                          >
+                            ← Show All Categories
+                          </button>
                         </div>
-                      ) : (
-                        <div className="grid grid-cols-1 md:grid-cols-2 gap-3 max-w-4xl mx-auto">
-                          {filteredShortcuts?.map((result, idx) => (
-                            <div
-                              key={idx}
-                              className={`p-3.5 rounded-2xl border flex items-center justify-between gap-4 transition-all duration-300 shadow-[0_1px_2px_rgba(0,0,0,0.01)] hover:shadow-md hover:border-brand/30 hover:scale-[1.01] ${
-                                currentTheme === 'light'
-                                  ? 'bg-white border-slate-200/85 hover:bg-slate-50/50'
-                                  : 'bg-zinc-900/30 border-white/5 hover:bg-zinc-900/50 hover:border-white/10'
-                              }`}
-                            >
-                              <div className="flex flex-col items-start gap-1 text-left min-w-0">
-                                <span className="text-[8px] font-mono font-black uppercase tracking-wider text-brand mb-0.5 block">
-                                  {result.categoryName}
-                                </span>
-                                <span className={`text-xs font-semibold leading-snug truncate ${
-                                  currentTheme === 'light' ? 'text-slate-700 font-medium' : 'text-slate-200 font-medium'
-                                }`}>
-                                  {result.shortcut.description}
-                                </span>
-                              </div>
 
-                              {/* Keycaps */}
-                              <div className="flex items-center shrink-0 flex-wrap gap-1">
-                                {result.shortcut.keys.map((keyCap, kIdx) => (
-                                  <React.Fragment key={kIdx}>
-                                    {kIdx > 0 && (
-                                      <span className="text-slate-355 dark:text-zinc-655 text-[10px] font-black mx-0.5 select-none">
-                                        +
-                                      </span>
-                                    )}
-                                    <kbd className={`px-2 py-1 text-[10px] font-mono font-bold rounded-lg border-b-2 shadow-xs select-none transition-all duration-200 shrink-0 ${
-                                      currentTheme === 'light'
-                                        ? 'bg-slate-50 border-slate-300 text-slate-800 shadow-[inset_0_1px_0_rgba(255,255,255,0.4)]'
-                                        : 'bg-zinc-800 border-zinc-700 text-slate-100 shadow-[inset_0_1px_0_rgba(255,255,255,0.1)]'
-                                    }`}>
-                                      {keyCap}
-                                    </kbd>
-                                  </React.Fragment>
-                                ))}
+                        {filteredShortcuts && filteredShortcuts.length === 0 ? (
+                          <div className={`py-12 px-6 text-center border border-dashed rounded-2xl ${
+                            currentTheme === 'light' ? 'border-slate-300 bg-slate-50/50' : 'border-white/10 bg-white/[0.02]'
+                          }`}>
+                            <HelpCircle size={32} className="mx-auto text-slate-400 mb-3" />
+                            <h4 className="text-base font-bold text-brand">No shortcuts found</h4>
+                            <p className={`text-sm mt-1.5 max-w-md mx-auto ${currentTheme === 'light' ? 'text-slate-600' : 'text-slate-400'}`}>
+                              No matches for &ldquo;{shortcutsSearchQuery}&rdquo;. Try searching for actions like &ldquo;copy&rdquo;, &ldquo;paste&rdquo;, &ldquo;save&rdquo;, or &ldquo;tab&rdquo;.
+                            </p>
+                          </div>
+                        ) : (
+                          <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3.5 w-full">
+                            {filteredShortcuts?.map((result, idx) => (
+                              <div
+                                key={idx}
+                                className={`p-4 rounded-xl border flex flex-wrap sm:flex-nowrap items-center justify-between gap-3 transition-colors hover:border-brand/40 ${
+                                  currentTheme === 'light'
+                                    ? 'bg-white border-slate-200 hover:bg-slate-50/60'
+                                    : 'bg-zinc-900/40 border-white/10 hover:bg-zinc-900/70'
+                                }`}
+                              >
+                                <div className="flex flex-col items-start gap-1 text-left min-w-0">
+                                  <span className="text-xs font-mono font-bold uppercase tracking-wider text-brand">
+                                    {result.categoryName}
+                                  </span>
+                                  <span className={`text-sm font-medium leading-snug ${
+                                    currentTheme === 'light' ? 'text-slate-800' : 'text-slate-100'
+                                  }`}>
+                                    {result.shortcut.description}
+                                  </span>
+                                </div>
+
+                                <div className="flex items-center shrink-0 flex-wrap gap-1">
+                                  {result.shortcut.keys.map((keyCap, kIdx) => (
+                                    <React.Fragment key={kIdx}>
+                                      {kIdx > 0 && (
+                                        <span className="text-slate-400 dark:text-zinc-500 text-xs font-bold mx-0.5 select-none">
+                                          +
+                                        </span>
+                                      )}
+                                      <kbd className={`px-2.5 py-1.5 text-xs sm:text-sm font-mono font-bold rounded-lg border-b-2 select-none shrink-0 ${
+                                        currentTheme === 'light'
+                                          ? 'bg-slate-100 border-slate-300 text-slate-900'
+                                          : 'bg-zinc-800 border-zinc-600 text-slate-100'
+                                      }`}>
+                                        {keyCap}
+                                      </kbd>
+                                    </React.Fragment>
+                                  ))}
+                                </div>
                               </div>
-                            </div>
-                          ))}
-                        </div>
-                      )}
-                    </motion.div>
-                  )}
-                </AnimatePresence>
+                            ))}
+                          </div>
+                        )}
+                      </motion.div>
+                    )}
+                  </AnimatePresence>
+                </div>
               </div>
-            </div>
-          </motion.div>
+            </motion.div>
           </div>
         )}
 
@@ -9903,43 +9901,41 @@ export default function App() {
         {activeTab === 'smps' && (
           <motion.div
             key="smps"
-            initial={{ opacity: 0, y: 15 }}
+            initial={{ opacity: 0, y: 12 }}
             animate={{ opacity: 1, y: 0 }}
-            exit={{ opacity: 0, y: -15 }}
+            exit={{ opacity: 0, y: -12 }}
             transition={{ duration: 0.14, ease: "easeOut" }}
-            className="space-y-8 text-left max-w-5xl mx-auto"
+            className="space-y-6 text-left w-full"
           >
             {/* Header Area */}
-            <div className="flex flex-col md:flex-row md:items-center justify-between gap-6 pb-6 border-b border-dashed border-slate-200 dark:border-white/10">
-              <div className="space-y-1">
+            <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 pb-5 border-b border-dashed border-slate-200 dark:border-white/10">
+              <div className="space-y-1.5">
                 <button
                   type="button"
                   onClick={() => {
                     setActiveTab('pixelfix');
                     window.scrollTo({ top: 0, behavior: 'smooth' });
                   }}
-                  className="group flex items-center gap-1.5 text-xs font-black uppercase text-brand hover:text-orange-600 cursor-pointer transition-colors duration-200 mb-2"
+                  className="group inline-flex items-center gap-1.5 text-sm font-bold text-brand hover:underline cursor-pointer transition-colors min-h-[40px]"
                 >
-                  <ArrowRight size={12} className="rotate-180 transition-transform duration-200 group-hover:-translate-x-0.5" />
+                  <ArrowRight size={15} className="rotate-180 transition-transform duration-200 group-hover:-translate-x-0.5" />
                   <span>Back to IT Services</span>
                 </button>
-                <h1 className={`text-2xl md:text-3xl font-black uppercase tracking-tight ${currentTheme === 'light' ? 'text-slate-900' : 'text-white'}`}>
+                <h1 className={`text-2xl sm:text-3xl lg:text-4xl font-black tracking-tight ${currentTheme === 'light' ? 'text-slate-900' : 'text-white'}`}>
                   Precision SMPS PSU Calculator
                 </h1>
-                <p className={`text-xs ${currentTheme === 'light' ? 'text-slate-600' : 'text-slate-400'}`}>
-                  Select your CPU, GPU, memory, and components to dynamically estimate peak wattage draw and verify precise power supply recommendations (100% offline-capable database).
+                <p className={`text-sm sm:text-base max-w-3xl ${currentTheme === 'light' ? 'text-slate-600' : 'text-slate-300'}`}>
+                  Select your CPU, GPU, motherboard, memory, storage, and cooling setup to calculate peak wattage draw and recommended power supply headroom.
                 </p>
               </div>
             </div>
 
-            {/* SmpsCalculator component wrapper */}
-            <div className={`p-1 sm:p-2 md:p-4 rounded-3xl border ${s.card} shadow-lg relative overflow-visible`}>
-              <SectionErrorBoundary sectionName="SMPS PSU Calculator" currentTheme={currentTheme} minHeight="min-h-[480px]">
-                <React.Suspense fallback={<ComponentLoader minHeight="min-h-[480px]" />}>
-                  <SmpsCalculator currentTheme={currentTheme} />
-                </React.Suspense>
-              </SectionErrorBoundary>
-            </div>
+            {/* Single-elevation SmpsCalculator surface */}
+            <SectionErrorBoundary sectionName="SMPS PSU Calculator" currentTheme={currentTheme} minHeight="min-h-[520px]">
+              <React.Suspense fallback={<ComponentLoader minHeight="min-h-[520px]" />}>
+                <SmpsCalculator currentTheme={currentTheme} />
+              </React.Suspense>
+            </SectionErrorBoundary>
           </motion.div>
         )}
 

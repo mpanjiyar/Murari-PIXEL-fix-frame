@@ -928,5 +928,96 @@ html, body {
   }
 }
 
+/* Smart Calculator display value update transition */
+@keyframes calcValueUpdate {
+  0% {
+    opacity: 0.42;
+    transform: translate3d(0, 3px, 0) scale(0.965);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+.smart-calculator-container .calc-display-value {
+  display: inline-block;
+  transform-origin: right center;
+  animation: calcValueUpdate 210ms cubic-bezier(0.16, 1, 0.3, 1) both;
+  will-change: opacity, transform;
+}
+
+/* BIOS Beep Diagnostician oscilloscope waveform effects */
+@keyframes beepScopePulse {
+  0%, 100% {
+    transform: scaleY(0.32);
+    opacity: 0.55;
+  }
+  50% {
+    transform: scaleY(1);
+    opacity: 1;
+  }
+}
+
+.beep-scope-bar-active {
+  transform-origin: bottom center;
+  animation: beepScopePulse 440ms ease-in-out infinite;
+}
+
+@keyframes beepTraceFlow {
+  0% {
+    stroke-dashoffset: 32;
+  }
+  100% {
+    stroke-dashoffset: 0;
+  }
+}
+
+.beep-trace-flow {
+  stroke-dasharray: 8 8;
+  animation: beepTraceFlow 900ms linear infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .smart-calculator-container .calc-display-value,
+  .beep-scope-bar-active,
+  .beep-trace-flow,
+  .beep-scan-sweep {
+    animation: none !important;
+  }
+}
+
+/* Sci-Fi BIOS Beep Diagnostician CRT Glass & Playhead Sweep */
+.beep-crt-scanlines {
+  background-image: repeating-linear-gradient(
+    0deg,
+    rgba(255, 255, 255, 0.025) 0px,
+    rgba(255, 255, 255, 0.025) 1px,
+    transparent 1px,
+    transparent 3px
+  );
+}
+
+@keyframes beepScanSweep {
+  0% {
+    transform: translate3d(-10%, 0, 0);
+    opacity: 0;
+  }
+  12% {
+    opacity: 1;
+  }
+  88% {
+    opacity: 1;
+  }
+  100% {
+    transform: translate3d(105%, 0, 0);
+    opacity: 0;
+  }
+}
+
+.beep-scan-sweep {
+  animation: beepScanSweep 1.8s linear infinite;
+}
+
 
 

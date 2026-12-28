@@ -392,275 +392,104 @@ Please advise on matching cabinetry cable routing, custom cooling loop, and door
 
   // Aesthetic constants based on theme
   const containerStyle = isMono
-    ? 'bg-black border border-white text-white p-4 sm:p-6 md:p-8 rounded-3xl font-mono'
+    ? 'bg-black border border-white/80 text-white p-4 sm:p-6 lg:p-8 rounded-3xl font-mono'
     : isDark
-      ? 'bg-zinc-950/90 border border-zinc-900/80 shadow-2xl backdrop-blur-xl p-4 sm:p-6 md:p-8 rounded-3xl text-zinc-100'
-      : 'bg-white border border-slate-200/90 shadow-2xl shadow-slate-100/50 p-4 sm:p-6 md:p-8 rounded-3xl text-slate-900';
+      ? 'bg-zinc-950 border border-zinc-800/90 p-4 sm:p-6 lg:p-8 rounded-3xl text-zinc-100'
+      : 'bg-white border border-slate-200 p-4 sm:p-6 lg:p-8 rounded-3xl text-slate-900 shadow-sm';
 
   const cardStyle = isMono
-    ? 'border border-white/20 bg-neutral-950 p-4 rounded-2xl relative overflow-hidden text-left'
+    ? 'border border-white/25 bg-neutral-950 p-5 sm:p-6 rounded-2xl relative overflow-hidden text-left'
     : isDark
-      ? 'border border-zinc-900/60 bg-zinc-900/20 p-4 rounded-2xl relative overflow-hidden text-left'
-      : 'border border-slate-150 bg-slate-50/50 p-4 rounded-2xl relative overflow-hidden text-left';
+      ? 'border border-zinc-800/80 bg-zinc-900/50 p-5 sm:p-6 rounded-2xl relative overflow-hidden text-left'
+      : 'border border-slate-200 bg-slate-50/70 p-5 sm:p-6 rounded-2xl relative overflow-hidden text-left';
 
   const inputStyle = isMono
-    ? 'bg-black border border-white/40 text-white rounded-lg p-2 text-xs focus:border-white font-mono outline-none'
+    ? 'bg-black border border-white/40 text-white rounded-xl px-3.5 py-2.5 min-h-[46px] text-sm focus:border-white font-mono outline-none'
     : isDark
-      ? 'bg-zinc-950 border border-zinc-800 text-zinc-200 rounded-lg p-2.5 text-xs focus:border-brand focus:ring-1 focus:ring-brand outline-none transition-colors'
-      : 'bg-white border border-slate-200 text-slate-800 rounded-lg p-2.5 text-xs focus:border-brand focus:ring-1 focus:ring-brand outline-none transition-colors shadow-sm';
+      ? 'bg-zinc-950 border border-zinc-700 text-zinc-100 rounded-xl px-3.5 py-2.5 min-h-[46px] text-sm focus:border-brand focus:ring-1 focus:ring-brand outline-none transition-colors'
+      : 'bg-white border border-slate-300 text-slate-900 rounded-xl px-3.5 py-2.5 min-h-[46px] text-sm focus:border-brand focus:ring-1 focus:ring-brand outline-none transition-colors';
 
   const counterBtnStyle = isMono
-    ? 'p-1 rounded border border-white/40 text-white hover:border-white'
+    ? 'w-9 h-9 rounded-lg border border-white/40 text-white hover:border-white flex items-center justify-center cursor-pointer transition-colors shrink-0'
     : isDark
-      ? 'p-1 rounded bg-zinc-800 hover:bg-zinc-700 text-zinc-300'
-      : 'p-1 rounded bg-slate-100 hover:bg-slate-200 text-slate-600';
+      ? 'w-9 h-9 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-100 flex items-center justify-center cursor-pointer transition-colors shrink-0'
+      : 'w-9 h-9 rounded-lg bg-slate-200/80 hover:bg-slate-300/80 text-slate-800 flex items-center justify-center cursor-pointer transition-colors shrink-0';
 
-  // Dynamic color variables for technical background
-  const strokeColorPrimary = isMono ? 'rgba(255,255,255,0.15)' : isDark ? 'rgba(255,85,0,0.15)' : 'rgba(255,85,0,0.06)';
-  const strokeColorSecondary = isMono ? 'rgba(255,255,255,0.1)' : isDark ? 'rgba(99,102,241,0.15)' : 'rgba(99,102,241,0.06)';
-  const strokeColorGrid = isMono ? 'rgba(255,255,255,0.02)' : isDark ? 'rgba(255,255,255,0.02)' : 'rgba(0,0,0,0.02)';
-  const textColorAccent = isMono ? 'text-white/20' : isDark ? 'text-brand/20' : 'text-brand/15';
-  const textSecondaryAccent = isMono ? 'text-white/10' : isDark ? 'text-indigo-500/20' : 'text-indigo-500/15';
+  const subtleText = isMono ? 'text-zinc-400' : isDark ? 'text-zinc-400' : 'text-slate-600';
+  const dividerClass = isMono ? 'border-white/15' : isDark ? 'border-zinc-800' : 'border-slate-200';
+  const subRowBorder = isMono ? 'border-white/20 bg-black' : isDark ? 'border-zinc-800 bg-zinc-950/60' : 'border-slate-200 bg-white';
+
+  // Dynamic color variables for subtle technical background grid
+  const strokeColorGrid = isMono ? 'rgba(255,255,255,0.03)' : isDark ? 'rgba(255,255,255,0.025)' : 'rgba(15,23,42,0.03)';
 
   return (
     <div className={`${containerStyle} w-full transition-colors duration-200 relative`} id="smps-calculator-root">
-      
-      {/* Modern, Tech-Inspired PSU background layer */}
-      <div className="absolute inset-0 overflow-hidden pointer-events-none rounded-3xl z-0 select-none">
-        <style dangerouslySetInnerHTML={{ __html: `
-          @keyframes electric-flow-fast {
-            0% { stroke-dashoffset: 120; }
-            100% { stroke-dashoffset: 0; }
-          }
-          @keyframes electric-flow-slow {
-            0% { stroke-dashoffset: 240; }
-            100% { stroke-dashoffset: 0; }
-          }
-          @keyframes pulse-glow-bg {
-            0%, 100% { opacity: 0.15; }
-            50% { opacity: 0.45; }
-          }
-          @keyframes lightning-flash {
-            0%, 90%, 100% { opacity: 0.05; }
-            92% { opacity: 0.25; }
-            93% { opacity: 0.1; }
-            94% { opacity: 0.35; }
-            95% { opacity: 0.05; }
-          }
-          @keyframes particle-float-1 {
-            0% { transform: translate(10%, 90%) scale(1); opacity: 0; }
-            10% { opacity: 0.3; }
-            90% { opacity: 0.3; }
-            100% { transform: translate(15%, 20%) scale(1.5); opacity: 0; }
-          }
-          @keyframes particle-float-2 {
-            0% { transform: translate(80%, 80%) scale(1.2); opacity: 0; }
-            15% { opacity: 0.25; }
-            85% { opacity: 0.25; }
-            100% { transform: translate(75%, 15%) scale(0.8); opacity: 0; }
-          }
-          @keyframes particle-float-3 {
-            0% { transform: translate(45%, 95%) scale(0.8); opacity: 0; }
-            20% { opacity: 0.35; }
-            80% { opacity: 0.35; }
-            100% { transform: translate(50%, 10%) scale(1.4); opacity: 0; }
-          }
-          @keyframes particle-float-4 {
-            0% { transform: translate(25%, 85%) scale(1.5); opacity: 0; }
-            10% { opacity: 0.2; }
-            90% { opacity: 0.2; }
-            100% { transform: translate(30%, 30%) scale(1); opacity: 0; }
-          }
-          .anim-flow-fast {
-            stroke-dasharray: 10, 20;
-            animation: electric-flow-fast 4s linear infinite;
-          }
-          .anim-flow-slow {
-            stroke-dasharray: 15, 35;
-            animation: electric-flow-slow 8s linear infinite;
-          }
-          .anim-pulse-glow {
-            animation: pulse-glow-bg 4s ease-in-out infinite;
-          }
-          .anim-lightning {
-            animation: lightning-flash 7s ease-in-out infinite;
-          }
-          .anim-particle-1 { animation: particle-float-1 14s linear infinite; }
-          .anim-particle-2 { animation: particle-float-2 18s linear infinite; }
-          .anim-particle-3 { animation: particle-float-3 15s linear infinite; }
-          .anim-particle-4 { animation: particle-float-4 22s linear infinite; }
-        ` }} />
 
-        {/* 1. Grid pattern for blueprint/circuit feeling */}
-        <svg className="absolute inset-0 w-full h-full opacity-65" xmlns="http://www.w3.org/2000/svg">
+      {/* Lightweight static blueprint grid background */}
+      <div className="absolute inset-0 overflow-hidden pointer-events-none rounded-3xl z-0 select-none" aria-hidden="true">
+        <svg className="absolute inset-0 w-full h-full opacity-80" xmlns="http://www.w3.org/2000/svg">
           <defs>
-            <pattern id="psu-grid" width="40" height="40" patternUnits="userSpaceOnUse">
-              <path d="M 40 0 L 0 0 0 40" fill="none" stroke={strokeColorGrid} strokeWidth="1" />
-              <circle cx="0" cy="0" r="1.5" fill={strokeColorGrid} opacity="0.5" />
+            <pattern id="psu-grid" width="44" height="44" patternUnits="userSpaceOnUse">
+              <path d="M 44 0 L 0 0 0 44" fill="none" stroke={strokeColorGrid} strokeWidth="1" />
             </pattern>
           </defs>
           <rect width="100%" height="100%" fill="url(#psu-grid)" />
         </svg>
-
-        {/* 2. Circuit Board traces & Electric flow lines */}
-        <svg className="absolute inset-0 w-full h-full" xmlns="http://www.w3.org/2000/svg">
-          {/* Top side traces */}
-          <path d="M -50 80 L 120 80 L 180 140 L 350 140 L 410 80 L 600 80" fill="none" stroke={strokeColorPrimary} strokeWidth="1.5" className="opacity-40" />
-          <path d="M -50 80 L 120 80 L 180 140 L 350 140 L 410 80 L 600 80" fill="none" stroke={isMono ? '#fff' : '#FF5500'} strokeWidth="1.5" className="anim-flow-fast opacity-50" />
-          
-          <path d="M 150 0 L 150 60 L 210 120 L 210 240" fill="none" stroke={strokeColorSecondary} strokeWidth="1" className="opacity-30" />
-          <path d="M 150 0 L 150 60 L 210 120 L 210 240" fill="none" stroke={isMono ? '#fff' : '#6366f1'} strokeWidth="1" className="anim-flow-slow opacity-40" />
-
-          {/* Left/Middle traces */}
-          <path d="M 40 450 L 140 450 L 200 510 L 200 680 L 300 780" fill="none" stroke={strokeColorPrimary} strokeWidth="1" className="opacity-30" />
-          <path d="M 40 450 L 140 450 L 200 510 L 200 680 L 300 780" fill="none" stroke={isMono ? '#fff' : '#FF5500'} strokeWidth="1" className="anim-flow-slow opacity-40" />
-
-          {/* Right side traces */}
-          <path d="M 1100 200 L 980 200 L 920 260 L 920 400 L 980 460 L 1150 460" fill="none" stroke={strokeColorSecondary} strokeWidth="1.5" className="opacity-40" />
-          <path d="M 1100 200 L 980 200 L 920 260 L 920 400 L 980 460 L 1150 460" fill="none" stroke={isMono ? '#fff' : '#6366f1'} strokeWidth="1.5" className="anim-flow-fast opacity-50" />
-
-          {/* Bottom side traces */}
-          <path d="M 200 1300 L 450 1300 L 510 1240 L 800 1240 M 800 1240 L 860 1300 L 1050 1300" fill="none" stroke={strokeColorPrimary} strokeWidth="1.2" className="opacity-30" />
-          <path d="M 200 1300 L 450 1300 L 510 1240 L 800 1240 M 800 1240 L 860 1300 L 1050 1300" fill="none" stroke={isMono ? '#fff' : '#FF5500'} strokeWidth="1.2" className="anim-flow-slow opacity-40" />
-
-          {/* Glowing junction points (PCB solder pads) */}
-          <circle cx="120" cy="80" r="3.5" fill={isMono ? '#fff' : '#FF5500'} className="anim-pulse-glow" />
-          <circle cx="180" cy="140" r="3" fill={isMono ? '#fff' : '#6366f1'} />
-          <circle cx="350" cy="140" r="3" fill={isMono ? '#fff' : '#FF5500'} />
-          <circle cx="410" cy="80" r="3.5" fill={isMono ? '#fff' : '#6366f1'} className="anim-pulse-glow" />
-          <circle cx="980" cy="200" r="3.5" fill={isMono ? '#fff' : '#6366f1'} />
-          <circle cx="920" cy="260" r="3" fill={isMono ? '#fff' : '#FF5500'} />
-          <circle cx="920" cy="400" r="3" fill={isMono ? '#fff' : '#6366f1'} />
-          <circle cx="980" cy="460" r="3.5" fill={isMono ? '#fff' : '#FF5500'} className="anim-pulse-glow" />
-        </svg>
-
-        {/* 3. Subtle electric wave patterns (flowing sine waves representing alternate current AC to DC) */}
-        <div className="absolute top-[25%] left-0 right-0 h-48 opacity-20 pointer-events-none">
-          <svg className="w-full h-full" viewBox="0 0 1440 200" preserveAspectRatio="none" xmlns="http://www.w3.org/2000/svg">
-            <path 
-              d="M0,100 C150,150 300,50 450,100 C600,150 750,50 900,100 C1050,150 1200,50 1350,100 C1400,116 1420,116 1440,100" 
-              fill="none" 
-              stroke={isMono ? '#fff' : '#FF5500'} 
-              strokeWidth="2.5" 
-              strokeDasharray="8, 16"
-              className="anim-flow-fast"
-            />
-            <path 
-              d="M0,120 C180,60 360,180 540,120 C720,60 900,180 1080,120 C1260,60 1380,150 1440,120" 
-              fill="none" 
-              stroke={isMono ? '#fff' : '#6366f1'} 
-              strokeWidth="1.5" 
-              strokeDasharray="12, 24"
-              className="anim-flow-slow"
-            />
-          </svg>
-        </div>
-
-        {/* 4. Moving/Floating Energy Particles */}
-        <div className="absolute inset-0">
-          <div className={`absolute w-1.5 h-1.5 rounded-full ${isMono ? 'bg-white' : 'bg-brand'} blur-[1px] anim-particle-1`} />
-          <div className={`absolute w-2.5 h-2.5 rounded-full ${isMono ? 'bg-white/80' : 'bg-indigo-500'} blur-[1px] anim-particle-2`} />
-          <div className={`absolute w-1 h-1 rounded-full ${isMono ? 'bg-white/60' : 'bg-amber-400'} blur-[0.5px] anim-particle-3`} />
-          <div className={`absolute w-2 h-2 rounded-full ${isMono ? 'bg-white/70' : 'bg-indigo-400'} blur-[1.5px] anim-particle-4`} />
-        </div>
-
-        {/* 5. Electricity icons, PSU watt symbols, voltage graphics, lightning accents */}
-        {/* Top Right background graphics */}
-        <div className={`absolute top-10 right-10 ${textSecondaryAccent} font-mono text-[9px] select-none tracking-widest leading-normal space-y-1 text-right md:block hidden`}>
-          <div>INPUT: AC 100-240V ~ 50-60Hz</div>
-          <div>DC OUTPUT: +12V | +5V | +3.3V</div>
-          <div className="flex items-center justify-end gap-1 font-bold text-[10px]">
-            <Zap className="w-3 h-3 text-brand anim-pulse-glow" />
-            <span>80 PLUS GOLD SIMULATION</span>
-          </div>
-        </div>
-
-        {/* Middle Left graphics */}
-        <div className={`absolute top-[40%] left-6 ${textColorAccent} font-mono text-[8px] select-none tracking-wider space-y-1 md:block hidden`}>
-          <div className="font-black text-[10px] tracking-widest">SMPS ATX 3.1 COMPLIANT</div>
-          <div>TRANSIENT PEAK LOAD CAP: 200%</div>
-          <div>12V-2x6 HIGH POWER CONNECTOR</div>
-        </div>
-
-        {/* Subtle Lightning symbol in background */}
-        <div className="absolute bottom-16 right-16 opacity-5 pointer-events-none">
-          <svg width="200" height="200" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="0.5" className="anim-lightning">
-            <path d="M13 2L3 14H12L11 22L21 10H12L13 2Z" fill="currentColor" />
-          </svg>
-        </div>
-
-        {/* Subtle PSU Fan structure in bottom-left */}
-        <div className="absolute bottom-6 left-6 opacity-5 pointer-events-none">
-          <svg width="150" height="150" viewBox="0 0 100 100" fill="none" stroke="currentColor" strokeWidth="0.75" className="animate-spin" style={{ animationDuration: '40s' }}>
-            <circle cx="50" cy="50" r="45" />
-            <circle cx="50" cy="50" r="20" />
-            <circle cx="50" cy="50" r="5" />
-            {Array.from({ length: 9 }).map((_, i) => {
-              const angle = (i * 360) / 9;
-              return (
-                <path 
-                  key={i} 
-                  d={`M 50 50 L ${50 + 45 * Math.cos((angle * Math.PI) / 180)} ${50 + 45 * Math.sin((angle * Math.PI) / 180)}`} 
-                  strokeDasharray="4 2"
-                />
-              );
-            })}
-          </svg>
-        </div>
       </div>
 
       {/* Title Header */}
-      <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4 border-b border-zinc-500/10 pb-6 mb-6 relative z-10">
+      <div className={`flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 border-b ${dividerClass} pb-5 mb-6 relative z-10`}>
         <div className="text-left space-y-1">
-          <div className="flex items-center gap-2">
-            <Activity className="w-5 h-5 text-brand animate-pulse" />
-            <h1 className={`text-xl md:text-2xl font-black uppercase tracking-tight ${isMono ? 'font-mono' : 'font-sans'}`}>
+          <div className="flex items-center gap-2.5">
+            <Activity className="w-5 h-5 text-brand shrink-0" />
+            <h2 className={`text-xl sm:text-2xl font-black tracking-tight ${isMono ? 'font-mono' : 'font-sans'}`}>
               SMPS PSU Power Calculator
-            </h1>
+            </h2>
           </div>
-          <p className={`text-xs ${isDark ? 'text-zinc-500' : 'text-slate-400'}`}>
-            Professional diagnostic builder simulating transient load thresholds, safety overhead constraints, and chipset socket dependencies.
+          <p className={`text-sm ${subtleText}`}>
+            Configure your build below to calculate real-time peak wattage, transient spike headroom, and recommended power supply rating.
           </p>
         </div>
-        
+
         <button
+          type="button"
           onClick={handleReset}
-          className={`flex items-center gap-1.5 py-1.5 px-3 rounded-lg text-xs font-bold transition-all border ${
-            isMono 
-              ? 'border-white text-white hover:bg-white hover:text-black font-mono' 
-              : 'border-brand/20 bg-brand/5 text-brand hover:bg-brand/10 active:scale-95'
+          className={`min-h-[42px] flex items-center gap-2 py-2 px-4 rounded-xl text-sm font-bold transition-colors border whitespace-nowrap shrink-0 cursor-pointer ${
+            isMono
+              ? 'border-white text-white hover:bg-white hover:text-black font-mono'
+              : 'border-brand/30 bg-brand/10 text-brand hover:bg-brand/15'
           }`}
         >
-          <RotateCcw className="w-3.5 h-3.5" />
+          <RotateCcw className="w-4 h-4" />
           <span>Reset Configuration</span>
         </button>
       </div>
 
-      {/* Main Grid Wrapper */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 relative z-10">
-        
-        {/* Input Configuration Deck (Left: 7cols) */}
-        <div className="lg:col-span-7 space-y-5">
-          
+      {/* Main Responsive Grid Wrapper */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 xl:gap-8 items-start relative z-10">
+
+        {/* Input Configuration Deck (Left: 7 cols on lg, 8 cols on xl) */}
+        <div className="lg:col-span-7 xl:col-span-8 space-y-5 sm:space-y-6">
+
           {/* Card 1: Silicon Processing Units (CPU & GPU) */}
-          <div 
-            className={`${cardStyle.replace('overflow-hidden', 'overflow-visible')} ${isCpuOpen || isGpuOpen ? 'z-40' : 'z-10'}`} 
+          <div
+            className={`${cardStyle.replace('overflow-hidden', 'overflow-visible')} ${isCpuOpen || isGpuOpen ? 'z-40' : 'z-10'}`}
             id="silicon-core-engines-section"
           >
-            <div className="flex items-center gap-2 border-b border-zinc-500/5 pb-2.5 mb-4">
-              <Cpu className="w-4 h-4 text-brand" />
-              <h3 className={`text-xs font-extrabold uppercase tracking-widest ${isMono ? 'font-mono' : 'font-sans'}`}>
-                1. Silicon Core Engines
+            <div className={`flex items-center gap-2.5 border-b ${dividerClass} pb-3.5 mb-5`}>
+              <Cpu className="w-5 h-5 text-brand shrink-0" />
+              <h3 className={`text-sm sm:text-base font-bold tracking-tight ${isMono ? 'font-mono' : 'font-sans'}`}>
+                1. Processor &amp; Graphics Card
               </h3>
             </div>
 
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
+
               {/* CPU Selector Search */}
-              <div ref={cpuRef} className={`space-y-1.5 text-left relative ${isCpuOpen ? 'z-50' : 'z-20'}`}>
-                <label className="text-[10px] font-extrabold uppercase tracking-wide flex justify-between">
+              <div ref={cpuRef} className={`space-y-2 text-left relative ${isCpuOpen ? 'z-50' : 'z-20'}`}>
+                <label className="text-xs sm:text-sm font-bold flex justify-between items-center gap-2">
                   <span>Processor (CPU)</span>
-                  {selectedCpu && <span className="text-[9px] text-brand font-mono">{selectedCpu.socket}</span>}
+                  {selectedCpu && <span className="text-xs text-brand font-mono font-semibold">{selectedCpu.socket}</span>}
                 </label>
 
                 <div className="relative">
@@ -676,29 +505,28 @@ Please advise on matching cabinetry cable routing, custom cooling loop, and door
                       setCpuSearch(e.target.value);
                       setIsCpuOpen(true);
                     }}
-                    placeholder="Search Processor..."
-                    className={`w-full p-3 pl-11 pr-24 rounded-xl text-xs transition-all ${
-                      isMono 
-                        ? 'bg-black border border-white/40 text-white font-mono focus:border-white outline-none' 
-                        : isDark 
-                          ? 'bg-zinc-950 border border-zinc-800 text-zinc-200 focus:border-brand focus:ring-1 focus:ring-brand outline-none' 
-                          : 'bg-white border border-slate-200 text-slate-800 focus:border-brand focus:ring-1 focus:ring-brand outline-none shadow-sm'
-                    } text-left font-bold relative z-40 cursor-text hover:border-brand/50`}
+                    placeholder="Search CPU (e.g. Ryzen 7, i7-14700K)..."
+                    className={`w-full min-h-[48px] py-3 pl-11 pr-28 rounded-xl text-sm transition-colors ${
+                      isMono
+                        ? 'bg-black border border-white/40 text-white font-mono focus:border-white outline-none'
+                        : isDark
+                          ? 'bg-zinc-950 border border-zinc-700 text-zinc-100 focus:border-brand focus:ring-1 focus:ring-brand outline-none'
+                          : 'bg-white border border-slate-300 text-slate-900 focus:border-brand focus:ring-1 focus:ring-brand outline-none'
+                    } text-left font-semibold relative z-40 cursor-text hover:border-brand/60`}
                   />
-                  {/* Cpu icon inside the input on the left */}
-                  <div className="absolute left-3.5 top-1/2 -translate-y-1/2 text-zinc-500 pointer-events-none z-40">
+                  <div className="absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none z-40">
                     <Cpu className="w-4 h-4 text-brand" />
                   </div>
-                  {/* Search / Chevron / Clear icon on the right */}
-                  <div className="absolute right-3.5 top-1/2 -translate-y-1/2 flex items-center gap-1.5 z-40">
+                  <div className="absolute right-2.5 top-1/2 -translate-y-1/2 flex items-center gap-1 z-40">
                     {selectedCpu && !isCpuOpen && (
-                      <span className="text-[9px] bg-brand/10 border border-brand/20 text-brand px-1.5 py-0.5 rounded font-mono font-bold select-none">
+                      <span className="text-xs bg-brand/10 border border-brand/25 text-brand px-2 py-0.5 rounded-md font-mono font-bold select-none hidden sm:inline-block">
                         {selectedCpu.socket}
                       </span>
                     )}
                     {(isCpuOpen ? cpuSearch : selectedCpu) ? (
                       <button
                         type="button"
+                        aria-label="Clear CPU selection"
                         onClick={(e) => {
                           e.stopPropagation();
                           if (isCpuOpen) {
@@ -708,36 +536,34 @@ Please advise on matching cabinetry cable routing, custom cooling loop, and door
                             setCpuSearch('');
                           }
                         }}
-                        className="p-1 rounded-full hover:bg-zinc-500/10 text-zinc-400 cursor-pointer"
+                        className="p-1.5 rounded-full hover:bg-zinc-500/15 text-zinc-400 cursor-pointer"
                       >
-                        <X className="w-3.5 h-3.5 text-zinc-500 hover:text-brand" />
+                        <X className="w-4 h-4 hover:text-brand" />
                       </button>
                     ) : (
-                      <Search className="w-3.5 h-3.5 text-zinc-500" />
+                      <Search className="w-4 h-4 text-zinc-400 mr-1" />
                     )}
                   </div>
-
-                  {/* Closed on click outside via useEffect ref */}
 
                   {/* Inline Dropdown for CPU */}
                   <AnimatePresence>
                     {isCpuOpen && (
                       <motion.div
-                        initial={{ opacity: 0, y: 10, scale: 0.98 }}
+                        initial={{ opacity: 0, y: 8, scale: 0.99 }}
                         animate={{ opacity: 1, y: 0, scale: 1 }}
-                        exit={{ opacity: 0, y: 10, scale: 0.98 }}
-                        transition={{ duration: 0.15 }}
-                        className={`absolute left-0 right-0 top-full mt-1.5 max-h-80 rounded-2xl border shadow-2xl flex flex-col overflow-hidden z-40 ${
-                          isMono 
-                            ? 'bg-black border-white text-white font-mono' 
-                            : isDark 
-                              ? 'bg-zinc-950 border-zinc-800 text-zinc-100' 
-                              : 'bg-white border-slate-200 text-slate-800'
+                        exit={{ opacity: 0, y: 8, scale: 0.99 }}
+                        transition={{ duration: 0.14 }}
+                        className={`absolute left-0 right-0 top-full mt-2 max-h-96 rounded-2xl border shadow-2xl flex flex-col overflow-hidden z-50 ${
+                          isMono
+                            ? 'bg-black border-white text-white font-mono'
+                            : isDark
+                              ? 'bg-zinc-950 border-zinc-700 text-zinc-100'
+                              : 'bg-white border-slate-300 text-slate-900'
                         }`}
                       >
-                        {/* Categories horizontal scroll pills */}
-                        <div className={`p-2 shrink-0 flex gap-1.5 overflow-x-auto pb-1.5 scrollbar-none border-b ${
-                          isMono ? 'border-white/20' : 'border-zinc-500/5 bg-zinc-500/5'
+                        {/* Series Filter Tabs */}
+                        <div className={`p-2.5 shrink-0 flex gap-1.5 overflow-x-auto scrollbar-none border-b ${
+                          isMono ? 'border-white/20' : isDark ? 'border-zinc-800 bg-zinc-900/50' : 'border-slate-200 bg-slate-50'
                         }`}>
                           {[
                             { id: 'all', label: 'All Series' },
@@ -755,14 +581,14 @@ Please advise on matching cabinetry cable routing, custom cooling loop, and door
                                 e.stopPropagation();
                                 setCpuCategory(tab.id);
                               }}
-                              className={`text-[9px] font-bold px-2 py-1 rounded-md shrink-0 transition-colors uppercase tracking-wider ${
-                                cpuCategory === tab.id 
-                                  ? 'bg-brand text-white shadow-sm' 
-                                  : isMono 
-                                    ? 'hover:bg-neutral-800 border border-white/20 text-white font-mono' 
-                                    : isDark 
-                                      ? 'bg-zinc-900 hover:bg-zinc-800 text-zinc-400 hover:text-zinc-200'
-                                      : 'bg-slate-100 hover:bg-slate-200 text-slate-500 hover:text-slate-800'
+                              className={`text-xs font-bold px-3 py-1.5 rounded-lg shrink-0 transition-colors cursor-pointer ${
+                                cpuCategory === tab.id
+                                  ? 'bg-brand text-white'
+                                  : isMono
+                                    ? 'hover:bg-neutral-800 border border-white/20 text-white font-mono'
+                                    : isDark
+                                      ? 'bg-zinc-800 hover:bg-zinc-700 text-zinc-200'
+                                      : 'bg-white border border-slate-200 hover:bg-slate-100 text-slate-700'
                               }`}
                             >
                               {tab.label}
@@ -771,7 +597,7 @@ Please advise on matching cabinetry cable routing, custom cooling loop, and door
                         </div>
 
                         {/* Dropdown Scroll List */}
-                        <div className={`flex-1 overflow-y-auto p-2 space-y-2 custom-scrollbar ${
+                        <div className={`flex-1 overflow-y-auto p-2.5 space-y-2.5 custom-scrollbar ${
                           isMono ? 'bg-black' : isDark ? 'bg-zinc-950' : 'bg-white'
                         }`}>
                           <button
@@ -782,33 +608,32 @@ Please advise on matching cabinetry cable routing, custom cooling loop, and door
                               setCpuSearch('');
                               setIsCpuOpen(false);
                             }}
-                            className={`w-full p-2.5 text-left text-xs rounded-xl flex items-center justify-between border transition-all ${
-                              !selectedCpuId 
-                                ? 'border-brand bg-brand/10 text-brand font-black' 
+                            className={`w-full min-h-[44px] px-3 py-2.5 text-left text-sm rounded-xl flex items-center justify-between border transition-colors cursor-pointer ${
+                              !selectedCpuId
+                                ? 'border-brand bg-brand/10 text-brand font-bold'
                                 : isMono
-                                  ? 'border-white/20 text-zinc-400 hover:border-white bg-black'
+                                  ? 'border-white/20 text-zinc-300 hover:border-white bg-black'
                                   : isDark
-                                    ? 'border-zinc-800/50 hover:bg-zinc-900 text-zinc-400 bg-zinc-950/40 hover:border-zinc-700'
-                                    : 'border-slate-200 hover:bg-slate-50 text-slate-500 hover:text-slate-800 bg-white shadow-sm'
+                                    ? 'border-zinc-800 hover:bg-zinc-900 text-zinc-300'
+                                    : 'border-slate-200 hover:bg-slate-50 text-slate-700 bg-white'
                             }`}
                           >
-                            <div className="flex items-center gap-2">
-                              <span className="w-1.5 h-1.5 rounded-full bg-red-500 animate-pulse" />
-                              <span className="font-semibold text-[11px]">None / Integrated Graphics Only</span>
-                            </div>
-                            {!selectedCpuId && <Check className="w-3.5 h-3.5 text-brand" />}
+                            <span className="font-semibold">None / No CPU Selected</span>
+                            {!selectedCpuId && <Check className="w-4 h-4 text-brand shrink-0" />}
                           </button>
 
                           {Object.keys(groupedCpus).length === 0 ? (
-                            <div className="text-zinc-500 text-[11px] py-6 text-center flex flex-col items-center justify-center gap-1.5">
-                              <Search className="w-6 h-6 opacity-20" />
-                              <span>No matching processors found</span>
-                              <span className="text-[9px] text-zinc-600">Try modifying your search filter</span>
+                            <div className={`${subtleText} text-sm py-8 text-center flex flex-col items-center justify-center gap-2`}>
+                              <Search className="w-6 h-6 opacity-30" />
+                              <span className="font-medium">No matching processors found</span>
+                              <span className="text-xs opacity-75">Try modifying your search filter</span>
                             </div>
                           ) : (
                             (Object.entries(groupedCpus) as [string, CpuModel[]][]).map(([series, list]) => (
-                              <div key={series} className="space-y-1">
-                                <div className="text-[9px] font-black uppercase tracking-wider text-zinc-500 px-1.5 py-0.5 bg-zinc-500/5 rounded">
+                              <div key={series} className="space-y-1.5">
+                                <div className={`text-xs font-bold uppercase tracking-wider px-2 py-1 rounded-md ${
+                                  isDark ? 'bg-zinc-900 text-zinc-400' : isMono ? 'bg-white/10 text-zinc-300' : 'bg-slate-100 text-slate-600'
+                                }`}>
                                   {series}
                                 </div>
                                 <div className="space-y-1">
@@ -822,30 +647,30 @@ Please advise on matching cabinetry cable routing, custom cooling loop, and door
                                         setCpuSearch(cpu.name);
                                         setIsCpuOpen(false);
                                       }}
-                                      className={`w-full p-2.5 text-left rounded-lg transition-all flex items-center justify-between border ${
+                                      className={`w-full min-h-[48px] px-3 py-2.5 text-left rounded-xl transition-colors flex items-center justify-between gap-2 border cursor-pointer ${
                                         selectedCpuId === cpu.id
-                                          ? 'border-brand bg-brand/10 text-brand dark:text-brand font-bold'
+                                          ? 'border-brand bg-brand/10 text-brand font-bold'
                                           : isMono
-                                            ? 'border-white/10 hover:border-white bg-neutral-950 text-white font-mono'
+                                            ? 'border-white/15 hover:border-white bg-neutral-950 text-white font-mono'
                                             : isDark
-                                              ? 'border-zinc-900 bg-zinc-900/40 hover:bg-zinc-900/80 text-zinc-300 hover:border-zinc-700'
-                                              : 'border-slate-150 bg-slate-50/60 hover:bg-slate-50 text-slate-700 hover:border-slate-300'
+                                              ? 'border-zinc-800/80 bg-zinc-900/40 hover:bg-zinc-900 text-zinc-100 hover:border-zinc-600'
+                                              : 'border-slate-200 bg-slate-50/70 hover:bg-slate-100 text-slate-900 hover:border-slate-300'
                                       }`}
                                     >
-                                      <div className="flex flex-col text-left truncate pr-2">
-                                        <span className={`text-[11px] font-bold truncate ${selectedCpuId === cpu.id && !isMono ? 'text-brand' : ''}`}>
+                                      <div className="flex flex-col text-left min-w-0 pr-2">
+                                        <span className={`text-sm font-bold truncate ${selectedCpuId === cpu.id && !isMono ? 'text-brand' : ''}`}>
                                           {cpu.name}
                                         </span>
-                                        <span className="text-[9px] text-zinc-500 truncate mt-0.5 font-medium">
-                                          {cpu.socket} • TDP: {cpu.tdp}W
+                                        <span className={`text-xs truncate mt-0.5 ${subtleText}`}>
+                                          {cpu.socket} · TDP: {cpu.tdp}W
                                         </span>
                                       </div>
-                                      <span className={`font-mono text-[9px] px-1.5 py-0.5 rounded shrink-0 font-bold ${
-                                        selectedCpuId === cpu.id 
-                                          ? 'bg-brand text-white' 
-                                          : 'bg-zinc-500/10 text-zinc-400'
+                                      <span className={`font-mono text-xs px-2 py-1 rounded-md shrink-0 font-bold tabular-nums ${
+                                        selectedCpuId === cpu.id
+                                          ? 'bg-brand text-white'
+                                          : isDark ? 'bg-zinc-800 text-zinc-200' : 'bg-slate-200/80 text-slate-700'
                                       }`}>
-                                        {cpu.peak}W Peak
+                                        {cpu.peak}W
                                       </span>
                                     </button>
                                   ))}
@@ -860,16 +685,16 @@ Please advise on matching cabinetry cable routing, custom cooling loop, and door
                 </div>
 
                 {selectedCpu && (
-                  <div className="flex justify-between items-center text-[10px] text-zinc-500 pt-0.5">
-                    <span>Peak draw: {selectedCpu.peak}W</span>
-                    <label className="flex items-center gap-1 cursor-pointer">
+                  <div className={`flex flex-wrap justify-between items-center gap-2 text-xs sm:text-sm ${subtleText} pt-1`}>
+                    <span className="font-mono tabular-nums">Peak draw: {selectedCpu.peak}W</span>
+                    <label className="flex items-center gap-2 cursor-pointer min-h-[32px]">
                       <input
                         type="checkbox"
                         checked={overclockCpu}
                         onChange={(e) => setOverclockCpu(e.target.checked)}
-                        className="rounded border-zinc-700 accent-brand w-3 h-3 cursor-pointer"
+                        className="rounded border-zinc-500 accent-brand w-4 h-4 cursor-pointer"
                       />
-                      <span className="hover:text-brand transition-colors select-none">
+                      <span className="font-medium hover:text-brand transition-colors select-none">
                         CPU Overclock (+50W)
                       </span>
                     </label>
@@ -878,10 +703,10 @@ Please advise on matching cabinetry cable routing, custom cooling loop, and door
               </div>
 
               {/* GPU Selector Search */}
-              <div ref={gpuRef} className={`space-y-1.5 text-left relative ${isGpuOpen ? 'z-50' : 'z-10'}`}>
-                <label className="text-[10px] font-extrabold uppercase tracking-wide flex justify-between">
-                  <span>Graphics (GPU)</span>
-                  {selectedGpu && <span className="text-[9px] text-brand font-mono">{selectedGpu.vram} VRAM</span>}
+              <div ref={gpuRef} className={`space-y-2 text-left relative ${isGpuOpen ? 'z-50' : 'z-10'}`}>
+                <label className="text-xs sm:text-sm font-bold flex justify-between items-center gap-2">
+                  <span>Graphics Card (GPU)</span>
+                  {selectedGpu && <span className={`text-xs font-mono font-semibold ${isMono ? 'text-white' : 'text-indigo-500'}`}>{selectedGpu.vram} VRAM</span>}
                 </label>
 
                 <div className="relative">
@@ -897,29 +722,30 @@ Please advise on matching cabinetry cable routing, custom cooling loop, and door
                       setGpuSearch(e.target.value);
                       setIsGpuOpen(true);
                     }}
-                    placeholder="Search Graphics Card..."
-                    className={`w-full p-3 pl-11 pr-24 rounded-xl text-xs transition-all ${
-                      isMono 
-                        ? 'bg-black border border-white/40 text-white font-mono focus:border-white outline-none' 
-                        : isDark 
-                          ? 'bg-zinc-950 border border-zinc-800 text-zinc-200 focus:border-indigo-500 focus:ring-1 focus:ring-indigo-500 outline-none' 
-                          : 'bg-white border border-slate-200 text-slate-800 focus:border-indigo-500 focus:ring-1 focus:ring-indigo-500 outline-none shadow-sm'
-                    } text-left font-bold relative z-40 cursor-text hover:border-indigo-500/50`}
+                    placeholder="Search GPU (e.g. RTX 4070, RX 7800 XT)..."
+                    className={`w-full min-h-[48px] py-3 pl-11 pr-28 rounded-xl text-sm transition-colors ${
+                      isMono
+                        ? 'bg-black border border-white/40 text-white font-mono focus:border-white outline-none'
+                        : isDark
+                          ? 'bg-zinc-950 border border-zinc-700 text-zinc-100 focus:border-indigo-500 focus:ring-1 focus:ring-indigo-500 outline-none'
+                          : 'bg-white border border-slate-300 text-slate-900 focus:border-indigo-500 focus:ring-1 focus:ring-indigo-500 outline-none'
+                    } text-left font-semibold relative z-40 cursor-text hover:border-indigo-500/60`}
                   />
-                  {/* Gpu icon inside the input on the left */}
-                  <div className="absolute left-3.5 top-1/2 -translate-y-1/2 text-zinc-500 pointer-events-none z-40">
+                  <div className="absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none z-40">
                     <Zap className="w-4 h-4 text-indigo-500" />
                   </div>
-                  {/* Search / Chevron / Clear icon on the right */}
-                  <div className="absolute right-3.5 top-1/2 -translate-y-1/2 flex items-center gap-1.5 z-40">
+                  <div className="absolute right-2.5 top-1/2 -translate-y-1/2 flex items-center gap-1 z-40">
                     {selectedGpu && !isGpuOpen && (
-                      <span className="text-[9px] bg-indigo-500/10 border border-indigo-500/20 text-indigo-400 px-1.5 py-0.5 rounded font-mono font-bold select-none">
+                      <span className={`text-xs px-2 py-0.5 rounded-md font-mono font-bold select-none hidden sm:inline-block ${
+                        isDark ? 'bg-indigo-500/15 border border-indigo-500/30 text-indigo-300' : 'bg-indigo-50 border border-indigo-200 text-indigo-700'
+                      }`}>
                         {selectedGpu.vram}
                       </span>
                     )}
                     {(isGpuOpen ? gpuSearch : selectedGpu) ? (
                       <button
                         type="button"
+                        aria-label="Clear GPU selection"
                         onClick={(e) => {
                           e.stopPropagation();
                           if (isGpuOpen) {
@@ -929,36 +755,34 @@ Please advise on matching cabinetry cable routing, custom cooling loop, and door
                             setGpuSearch('');
                           }
                         }}
-                        className="p-1 rounded-full hover:bg-zinc-500/10 text-zinc-400 cursor-pointer"
+                        className="p-1.5 rounded-full hover:bg-zinc-500/15 text-zinc-400 cursor-pointer"
                       >
-                        <X className="w-3.5 h-3.5 text-zinc-500 hover:text-indigo-500" />
+                        <X className="w-4 h-4 hover:text-indigo-500" />
                       </button>
                     ) : (
-                      <Search className="w-3.5 h-3.5 text-zinc-500" />
+                      <Search className="w-4 h-4 text-zinc-400 mr-1" />
                     )}
                   </div>
-
-                  {/* Closed on click outside via useEffect ref */}
 
                   {/* Inline Dropdown for GPU */}
                   <AnimatePresence>
                     {isGpuOpen && (
                       <motion.div
-                        initial={{ opacity: 0, y: 10, scale: 0.98 }}
+                        initial={{ opacity: 0, y: 8, scale: 0.99 }}
                         animate={{ opacity: 1, y: 0, scale: 1 }}
-                        exit={{ opacity: 0, y: 10, scale: 0.98 }}
-                        transition={{ duration: 0.15 }}
-                        className={`absolute left-0 right-0 top-full mt-1.5 max-h-80 rounded-2xl border shadow-2xl flex flex-col overflow-hidden z-40 ${
-                          isMono 
-                            ? 'bg-black border-white text-white font-mono' 
-                            : isDark 
-                              ? 'bg-zinc-950 border-zinc-800 text-zinc-100' 
-                              : 'bg-white border-slate-200 text-slate-800'
+                        exit={{ opacity: 0, y: 8, scale: 0.99 }}
+                        transition={{ duration: 0.14 }}
+                        className={`absolute left-0 right-0 top-full mt-2 max-h-96 rounded-2xl border shadow-2xl flex flex-col overflow-hidden z-50 ${
+                          isMono
+                            ? 'bg-black border-white text-white font-mono'
+                            : isDark
+                              ? 'bg-zinc-950 border-zinc-700 text-zinc-100'
+                              : 'bg-white border-slate-300 text-slate-900'
                         }`}
                       >
-                        {/* Categories horizontal scroll pills */}
-                        <div className={`p-2 shrink-0 flex gap-1.5 overflow-x-auto pb-1.5 scrollbar-none border-b ${
-                          isMono ? 'border-white/20' : 'border-zinc-500/5 bg-zinc-500/5'
+                        {/* Series Filter Tabs */}
+                        <div className={`p-2.5 shrink-0 flex gap-1.5 overflow-x-auto scrollbar-none border-b ${
+                          isMono ? 'border-white/20' : isDark ? 'border-zinc-800 bg-zinc-900/50' : 'border-slate-200 bg-slate-50'
                         }`}>
                           {[
                             { id: 'all', label: 'All GPUs' },
@@ -976,14 +800,14 @@ Please advise on matching cabinetry cable routing, custom cooling loop, and door
                                 e.stopPropagation();
                                 setGpuCategory(tab.id);
                               }}
-                              className={`text-[9px] font-bold px-2 py-1 rounded-md shrink-0 transition-colors uppercase tracking-wider ${
-                                gpuCategory === tab.id 
-                                  ? 'bg-indigo-500 text-white shadow-sm' 
-                                  : isMono 
-                                    ? 'hover:bg-neutral-800 border border-white/20 text-white font-mono' 
-                                    : isDark 
-                                      ? 'bg-zinc-900 hover:bg-zinc-800 text-zinc-400 hover:text-zinc-200'
-                                      : 'bg-slate-100 hover:bg-slate-200 text-slate-500 hover:text-slate-800'
+                              className={`text-xs font-bold px-3 py-1.5 rounded-lg shrink-0 transition-colors cursor-pointer ${
+                                gpuCategory === tab.id
+                                  ? 'bg-indigo-600 text-white'
+                                  : isMono
+                                    ? 'hover:bg-neutral-800 border border-white/20 text-white font-mono'
+                                    : isDark
+                                      ? 'bg-zinc-800 hover:bg-zinc-700 text-zinc-200'
+                                      : 'bg-white border border-slate-200 hover:bg-slate-100 text-slate-700'
                               }`}
                             >
                               {tab.label}
@@ -992,7 +816,7 @@ Please advise on matching cabinetry cable routing, custom cooling loop, and door
                         </div>
 
                         {/* Dropdown Scroll List */}
-                        <div className={`flex-1 overflow-y-auto p-2 space-y-2 custom-scrollbar ${
+                        <div className={`flex-1 overflow-y-auto p-2.5 space-y-2.5 custom-scrollbar ${
                           isMono ? 'bg-black' : isDark ? 'bg-zinc-950' : 'bg-white'
                         }`}>
                           <button
@@ -1003,33 +827,32 @@ Please advise on matching cabinetry cable routing, custom cooling loop, and door
                               setGpuSearch('');
                               setIsGpuOpen(false);
                             }}
-                            className={`w-full p-2.5 text-left text-xs rounded-xl flex items-center justify-between border transition-all ${
-                              !selectedGpuId 
-                                ? 'border-indigo-500 bg-indigo-500/10 text-indigo-500 font-black' 
+                            className={`w-full min-h-[44px] px-3 py-2.5 text-left text-sm rounded-xl flex items-center justify-between border transition-colors cursor-pointer ${
+                              !selectedGpuId
+                                ? 'border-indigo-500 bg-indigo-500/10 text-indigo-500 font-bold'
                                 : isMono
-                                  ? 'border-white/20 text-zinc-400 hover:border-white bg-black'
+                                  ? 'border-white/20 text-zinc-300 hover:border-white bg-black'
                                   : isDark
-                                    ? 'border-zinc-800/50 hover:bg-zinc-900 text-zinc-400 bg-zinc-950/40 hover:border-zinc-700'
-                                    : 'border-slate-200 hover:bg-slate-50 text-slate-500 hover:text-slate-800 bg-white shadow-sm'
+                                    ? 'border-zinc-800 hover:bg-zinc-900 text-zinc-300'
+                                    : 'border-slate-200 hover:bg-slate-50 text-slate-700 bg-white'
                             }`}
                           >
-                            <div className="flex items-center gap-2">
-                              <span className="w-1.5 h-1.5 rounded-full bg-red-500 animate-pulse" />
-                              <span className="font-semibold text-[11px]">None / Integrated Silicon only</span>
-                            </div>
-                            {!selectedGpuId && <Check className="w-3.5 h-3.5 text-indigo-500" />}
+                            <span className="font-semibold">None / Integrated Graphics Only</span>
+                            {!selectedGpuId && <Check className="w-4 h-4 text-indigo-500 shrink-0" />}
                           </button>
 
                           {Object.keys(groupedGpus).length === 0 ? (
-                            <div className="text-zinc-500 text-[11px] py-6 text-center flex flex-col items-center justify-center gap-1.5">
-                              <Search className="w-6 h-6 opacity-20" />
-                              <span>No matching graphics cards found</span>
-                              <span className="text-[9px] text-zinc-600">Try modifying your search filter</span>
+                            <div className={`${subtleText} text-sm py-8 text-center flex flex-col items-center justify-center gap-2`}>
+                              <Search className="w-6 h-6 opacity-30" />
+                              <span className="font-medium">No matching graphics cards found</span>
+                              <span className="text-xs opacity-75">Try modifying your search filter</span>
                             </div>
                           ) : (
                             (Object.entries(groupedGpus) as [string, GpuModel[]][]).map(([series, list]) => (
-                              <div key={series} className="space-y-1">
-                                <div className="text-[9px] font-black uppercase tracking-wider text-zinc-500 px-1.5 py-0.5 bg-zinc-500/5 rounded">
+                              <div key={series} className="space-y-1.5">
+                                <div className={`text-xs font-bold uppercase tracking-wider px-2 py-1 rounded-md ${
+                                  isDark ? 'bg-zinc-900 text-zinc-400' : isMono ? 'bg-white/10 text-zinc-300' : 'bg-slate-100 text-slate-600'
+                                }`}>
                                   {series}
                                 </div>
                                 <div className="space-y-1">
@@ -1043,28 +866,28 @@ Please advise on matching cabinetry cable routing, custom cooling loop, and door
                                         setGpuSearch(gpu.name);
                                         setIsGpuOpen(false);
                                       }}
-                                      className={`w-full p-2.5 text-left rounded-lg transition-all flex items-center justify-between border ${
+                                      className={`w-full min-h-[48px] px-3 py-2.5 text-left rounded-xl transition-colors flex items-center justify-between gap-2 border cursor-pointer ${
                                         selectedGpuId === gpu.id
-                                          ? 'border-indigo-500 bg-indigo-500/10 text-indigo-500 dark:text-indigo-400 font-bold'
+                                          ? 'border-indigo-500 bg-indigo-500/10 text-indigo-500 font-bold'
                                           : isMono
-                                            ? 'border-white/10 hover:border-white bg-neutral-950 text-white font-mono'
+                                            ? 'border-white/15 hover:border-white bg-neutral-950 text-white font-mono'
                                             : isDark
-                                              ? 'border-zinc-900 bg-zinc-900/40 hover:bg-zinc-900/80 text-zinc-300 hover:border-zinc-700'
-                                              : 'border-slate-150 bg-slate-50/60 hover:bg-slate-50 text-slate-700 hover:border-slate-300'
+                                              ? 'border-zinc-800/80 bg-zinc-900/40 hover:bg-zinc-900 text-zinc-100 hover:border-zinc-600'
+                                              : 'border-slate-200 bg-slate-50/70 hover:bg-slate-100 text-slate-900 hover:border-slate-300'
                                       }`}
                                     >
-                                      <div className="flex flex-col text-left truncate pr-2">
-                                        <span className={`text-[11px] font-bold truncate ${selectedGpuId === gpu.id && !isMono ? 'text-indigo-400' : ''}`}>
+                                      <div className="flex flex-col text-left min-w-0 pr-2">
+                                        <span className={`text-sm font-bold truncate ${selectedGpuId === gpu.id && !isMono ? 'text-indigo-500' : ''}`}>
                                           {gpu.name}
                                         </span>
-                                        <span className="text-[9px] text-zinc-500 truncate mt-0.5 font-medium">
+                                        <span className={`text-xs truncate mt-0.5 ${subtleText}`}>
                                           VRAM: {gpu.vram}
                                         </span>
                                       </div>
-                                      <span className={`font-mono text-[9px] px-1.5 py-0.5 rounded shrink-0 font-bold ${
-                                        selectedGpuId === gpu.id 
-                                          ? 'bg-indigo-500 text-white' 
-                                          : 'bg-zinc-500/10 text-zinc-400'
+                                      <span className={`font-mono text-xs px-2 py-1 rounded-md shrink-0 font-bold tabular-nums ${
+                                        selectedGpuId === gpu.id
+                                          ? 'bg-indigo-600 text-white'
+                                          : isDark ? 'bg-zinc-800 text-zinc-200' : 'bg-slate-200/80 text-slate-700'
                                       }`}>
                                         {gpu.wattage}W
                                       </span>
@@ -1081,16 +904,16 @@ Please advise on matching cabinetry cable routing, custom cooling loop, and door
                 </div>
 
                 {selectedGpu && (
-                  <div className="flex justify-between items-center text-[10px] text-zinc-500 pt-0.5">
-                    <span>TDP draw: {selectedGpu.wattage}W</span>
-                    <label className="flex items-center gap-1 cursor-pointer">
+                  <div className={`flex flex-wrap justify-between items-center gap-2 text-xs sm:text-sm ${subtleText} pt-1`}>
+                    <span className="font-mono tabular-nums">TDP draw: {selectedGpu.wattage}W</span>
+                    <label className="flex items-center gap-2 cursor-pointer min-h-[32px]">
                       <input
                         type="checkbox"
                         checked={overclockGpu}
                         onChange={(e) => setOverclockGpu(e.target.checked)}
-                        className="rounded border-zinc-700 accent-brand w-3 h-3 cursor-pointer"
+                        className="rounded border-zinc-500 accent-brand w-4 h-4 cursor-pointer"
                       />
-                      <span className="hover:text-brand transition-colors select-none">
+                      <span className="font-medium hover:text-brand transition-colors select-none">
                         Turbo / OC (+80W)
                       </span>
                     </label>
@@ -1103,23 +926,23 @@ Please advise on matching cabinetry cable routing, custom cooling loop, and door
 
           {/* Card 2: Motherboard Chipset Compatibility Matching & RAM */}
           <div className={cardStyle}>
-            <div className="flex items-center gap-2 border-b border-zinc-500/5 pb-2.5 mb-4">
-              <Layers className="w-4 h-4 text-emerald-500" />
-              <h3 className={`text-xs font-extrabold uppercase tracking-widest ${isMono ? 'font-mono' : 'font-sans'}`}>
-                2. Platform Connection (Board &amp; RAM)
+            <div className={`flex items-center gap-2.5 border-b ${dividerClass} pb-3.5 mb-5`}>
+              <Layers className="w-5 h-5 text-emerald-500 shrink-0" />
+              <h3 className={`text-sm sm:text-base font-bold tracking-tight ${isMono ? 'font-mono' : 'font-sans'}`}>
+                2. Motherboard &amp; System Memory (RAM)
               </h3>
             </div>
 
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
+
               {/* Motherboard Chipset Selection */}
-              <div className="space-y-1.5 text-left">
-                <div className="flex justify-between items-center">
-                  <label className="text-[10px] font-extrabold uppercase tracking-wide">
+              <div className="space-y-2.5 text-left">
+                <div className="flex flex-wrap justify-between items-center gap-2">
+                  <label className="text-xs sm:text-sm font-bold">
                     Motherboard Chipset
                   </label>
                   {selectedCpu && (
-                    <span className="text-[8px] bg-emerald-500/10 border border-emerald-500/20 text-emerald-500 px-1.5 py-0.5 rounded-md font-mono">
+                    <span className={`text-xs font-mono font-semibold ${isDark ? 'text-emerald-400' : 'text-emerald-700'}`}>
                       {selectedCpu.socket} Compatible
                     </span>
                   )}
@@ -1132,26 +955,28 @@ Please advise on matching cabinetry cable routing, custom cooling loop, and door
                 >
                   {compatibleChipsets.map(chip => (
                     <option key={chip.id} value={chip.id}>
-                      {chip.name} ({chip.socket} • {chip.tdp}W)
+                      {chip.name} ({chip.socket} · {chip.tdp}W)
                     </option>
                   ))}
                 </select>
 
                 {/* Form Factor Override Grid */}
-                <div className="space-y-1.5 pt-1">
-                  <span className="text-[9px] font-bold text-zinc-500 uppercase block">Form Factor Override</span>
-                  <div className="grid grid-cols-4 gap-1">
+                <div className="space-y-2 pt-1">
+                  <span className={`text-xs font-semibold uppercase tracking-wider block ${subtleText}`}>Form Factor</span>
+                  <div className="grid grid-cols-4 gap-2">
                     {(['EATX', 'ATX', 'mATX', 'ITX'] as const).map(ff => (
                       <button
                         key={ff}
                         type="button"
                         onClick={() => setCustomFormFactor(ff)}
-                        className={`py-1.5 text-[10px] font-bold uppercase rounded-lg border transition-all ${
+                        className={`min-h-[40px] py-2 text-xs sm:text-sm font-bold uppercase rounded-xl border transition-colors cursor-pointer ${
                           activeFormFactor === ff
-                            ? 'border-brand bg-brand/10 text-brand font-black'
+                            ? 'border-brand bg-brand/10 text-brand'
                             : isMono
-                              ? 'border-white/20 text-neutral-400 hover:border-white'
-                              : 'border-zinc-800 hover:bg-zinc-500/5 text-zinc-400'
+                              ? 'border-white/25 text-neutral-300 hover:border-white'
+                              : isDark
+                                ? 'border-zinc-700 hover:bg-zinc-800 text-zinc-200'
+                                : 'border-slate-300 bg-white hover:bg-slate-100 text-slate-700'
                         }`}
                       >
                         {ff}
@@ -1162,14 +987,13 @@ Please advise on matching cabinetry cable routing, custom cooling loop, and door
               </div>
 
               {/* Memory Configuration */}
-              <div className="space-y-1.5 text-left">
-                <label className="text-[10px] font-extrabold uppercase tracking-wide block">
+              <div className="space-y-2.5 text-left">
+                <label className="text-xs sm:text-sm font-bold block">
                   System Memory (RAM)
                 </label>
-                
-                <div className="grid grid-cols-12 gap-1.5">
-                  {/* Generation Select */}
-                  <div className="col-span-8">
+
+                <div className="grid grid-cols-12 gap-2">
+                  <div className={ramType ? 'col-span-7 sm:col-span-8' : 'col-span-12'}>
                     <select
                       value={ramType}
                       onChange={(e) => setRamType(e.target.value as any)}
@@ -1182,26 +1006,25 @@ Please advise on matching cabinetry cable routing, custom cooling loop, and door
                     </select>
                   </div>
 
-                  {/* Count Counter */}
                   {ramType && (
-                    <div className="col-span-4">
-                      <div className={`flex items-center justify-between border rounded-lg p-1.5 h-[37px] ${
-                        isMono ? 'border-white/40 bg-black' : isDark ? 'border-zinc-800 bg-zinc-950' : 'border-slate-200 bg-white'
-                      }`}>
+                    <div className="col-span-5 sm:col-span-4">
+                      <div className={`flex items-center justify-between border rounded-xl px-1.5 min-h-[46px] ${subRowBorder}`}>
                         <button
                           type="button"
+                          aria-label="Decrease RAM sticks"
                           onClick={() => setRamSticks(Math.max(1, ramSticks - 1))}
-                          className="p-1 hover:text-brand transition-colors"
+                          className="w-8 h-8 flex items-center justify-center rounded-lg hover:bg-brand/10 hover:text-brand transition-colors cursor-pointer"
                         >
-                          <Minus className="w-3 h-3" />
+                          <Minus className="w-4 h-4" />
                         </button>
-                        <span className="text-xs font-black font-mono">{ramSticks}</span>
+                        <span className="text-sm font-black font-mono tabular-nums">{ramSticks}</span>
                         <button
                           type="button"
+                          aria-label="Increase RAM sticks"
                           onClick={() => setRamSticks(Math.min(8, ramSticks + 1))}
-                          className="p-1 hover:text-brand transition-colors"
+                          className="w-8 h-8 flex items-center justify-center rounded-lg hover:bg-brand/10 hover:text-brand transition-colors cursor-pointer"
                         >
-                          <Plus className="w-3 h-3" />
+                          <Plus className="w-4 h-4" />
                         </button>
                       </div>
                     </div>
@@ -1209,9 +1032,9 @@ Please advise on matching cabinetry cable routing, custom cooling loop, and door
                 </div>
 
                 {ramType && (
-                  <div className="space-y-1.5 pt-1">
-                    <span className="text-[9px] font-bold text-zinc-500 uppercase block">Memory Profile</span>
-                    <div className="grid grid-cols-3 gap-1">
+                  <div className="space-y-2 pt-1">
+                    <span className={`text-xs font-semibold uppercase tracking-wider block ${subtleText}`}>Memory Profile</span>
+                    <div className="grid grid-cols-3 gap-2">
                       {[
                         { id: 'standard', label: 'Standard' },
                         { id: 'xmp', label: 'EXPO / XMP' },
@@ -1221,12 +1044,14 @@ Please advise on matching cabinetry cable routing, custom cooling loop, and door
                           key={prof.id}
                           type="button"
                           onClick={() => setRamProfile(prof.id as any)}
-                          className={`py-1 text-[9px] font-extrabold uppercase rounded-lg border transition-all ${
+                          className={`min-h-[40px] py-2 px-2 text-xs font-bold rounded-xl border transition-colors cursor-pointer ${
                             ramProfile === prof.id
                               ? 'border-brand bg-brand/10 text-brand'
                               : isMono
-                                ? 'border-white/20 text-neutral-400 hover:border-white'
-                                : 'border-zinc-800 text-zinc-400 hover:bg-zinc-500/5'
+                                ? 'border-white/25 text-neutral-300 hover:border-white'
+                                : isDark
+                                  ? 'border-zinc-700 text-zinc-200 hover:bg-zinc-800'
+                                  : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-100'
                           }`}
                         >
                           {prof.label}
@@ -1240,182 +1065,65 @@ Please advise on matching cabinetry cable routing, custom cooling loop, and door
             </div>
           </div>
 
-          {/* Card 3: Storage Configuration (Highly Categorized!) */}
+          {/* Card 3: Storage Configuration */}
           <div className={cardStyle}>
-            <div className="flex items-center gap-2 border-b border-zinc-500/5 pb-2.5 mb-4">
-              <HardDrive className="w-4 h-4 text-sky-400" />
-              <h3 className={`text-xs font-extrabold uppercase tracking-widest ${isMono ? 'font-mono' : 'font-sans'}`}>
+            <div className={`flex items-center gap-2.5 border-b ${dividerClass} pb-3.5 mb-5`}>
+              <HardDrive className="w-5 h-5 text-sky-500 shrink-0" />
+              <h3 className={`text-sm sm:text-base font-bold tracking-tight ${isMono ? 'font-mono' : 'font-sans'}`}>
                 3. Storage Arrays &amp; Drives
               </h3>
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3">
-              {/* M.2 NVMe Gen 5 */}
-              <div className="border border-zinc-500/10 p-2.5 rounded-xl flex items-center justify-between">
-                <div className="text-left leading-tight pr-2">
-                  <span className="text-[10px] font-bold block uppercase">M.2 Gen 5 NVMe</span>
-                  <span className="text-[8px] text-zinc-500 font-mono">12W peak load</span>
+            <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-3.5">
+              {[
+                { label: 'M.2 Gen 5 NVMe', sub: '12W peak load', value: nvmeGen5Count, min: 0, max: 6, set: setNvmeGen5Count },
+                { label: 'M.2 Gen 4/3 NVMe', sub: '7.5W peak load', value: nvmeGen4Count, min: 0, max: 10, set: setNvmeGen4Count },
+                { label: '2.5" SATA SSD', sub: '4W peak load', value: sataSsdCount, min: 0, max: 10, set: setSataSsdCount },
+                { label: 'HDD 7200 RPM', sub: '10W spindle', value: hdd7200Count, min: 0, max: 8, set: setHdd7200Count },
+                { label: 'HDD 5400 RPM', sub: '6W spindle', value: hdd5400Count, min: 0, max: 8, set: setHdd5400Count },
+                { label: 'SAS Enterprise', sub: '15W high-seek', value: sasEnterpriseCount, min: 0, max: 6, set: setSasEnterpriseCount }
+              ].map((drive) => (
+                <div key={drive.label} className={`border ${subRowBorder} px-4 py-3.5 rounded-xl flex items-center justify-between gap-3`}>
+                  <div className="text-left min-w-0">
+                    <span className="text-sm font-bold block truncate">{drive.label}</span>
+                    <span className={`text-xs font-mono ${subtleText}`}>{drive.sub}</span>
+                  </div>
+                  <div className="flex items-center gap-2 shrink-0">
+                    <button
+                      type="button"
+                      aria-label={`Decrease ${drive.label}`}
+                      onClick={() => drive.set(Math.max(drive.min, drive.value - 1))}
+                      className={counterBtnStyle}
+                    >
+                      <Minus className="w-4 h-4" />
+                    </button>
+                    <span className="text-sm font-black font-mono w-6 text-center tabular-nums">{drive.value}</span>
+                    <button
+                      type="button"
+                      aria-label={`Increase ${drive.label}`}
+                      onClick={() => drive.set(Math.min(drive.max, drive.value + 1))}
+                      className={counterBtnStyle}
+                    >
+                      <Plus className="w-4 h-4" />
+                    </button>
+                  </div>
                 </div>
-                <div className="flex items-center gap-1.5">
-                  <button
-                    type="button"
-                    onClick={() => setNvmeGen5Count(Math.max(0, nvmeGen5Count - 1))}
-                    className={counterBtnStyle}
-                  >
-                    <Minus className="w-3 h-3" />
-                  </button>
-                  <span className="text-xs font-bold font-mono w-3.5 text-center">{nvmeGen5Count}</span>
-                  <button
-                    type="button"
-                    onClick={() => setNvmeGen5Count(Math.min(6, nvmeGen5Count + 1))}
-                    className={counterBtnStyle}
-                  >
-                    <Plus className="w-3 h-3" />
-                  </button>
-                </div>
-              </div>
-
-              {/* M.2 NVMe Gen 4/3 */}
-              <div className="border border-zinc-500/10 p-2.5 rounded-xl flex items-center justify-between">
-                <div className="text-left leading-tight pr-2">
-                  <span className="text-[10px] font-bold block uppercase">M.2 Gen 4/3 NVMe</span>
-                  <span className="text-[8px] text-zinc-500 font-mono">7.5W peak load</span>
-                </div>
-                <div className="flex items-center gap-1.5">
-                  <button
-                    type="button"
-                    onClick={() => setNvmeGen4Count(Math.max(0, nvmeGen4Count - 1))}
-                    className={counterBtnStyle}
-                  >
-                    <Minus className="w-3 h-3" />
-                  </button>
-                  <span className="text-xs font-bold font-mono w-3.5 text-center">{nvmeGen4Count}</span>
-                  <button
-                    type="button"
-                    onClick={() => setNvmeGen4Count(Math.min(10, nvmeGen4Count + 1))}
-                    className={counterBtnStyle}
-                  >
-                    <Plus className="w-3 h-3" />
-                  </button>
-                </div>
-              </div>
-
-              {/* 2.5" SATA SSD */}
-              <div className="border border-zinc-500/10 p-2.5 rounded-xl flex items-center justify-between">
-                <div className="text-left leading-tight pr-2">
-                  <span className="text-[10px] font-bold block uppercase">2.5" SATA SSD</span>
-                  <span className="text-[8px] text-zinc-500 font-mono">4W peak load</span>
-                </div>
-                <div className="flex items-center gap-1.5">
-                  <button
-                    type="button"
-                    onClick={() => setSataSsdCount(Math.max(0, sataSsdCount - 1))}
-                    className={counterBtnStyle}
-                  >
-                    <Minus className="w-3 h-3" />
-                  </button>
-                  <span className="text-xs font-bold font-mono w-3.5 text-center">{sataSsdCount}</span>
-                  <button
-                    type="button"
-                    onClick={() => setSataSsdCount(Math.min(10, sataSsdCount + 1))}
-                    className={counterBtnStyle}
-                  >
-                    <Plus className="w-3 h-3" />
-                  </button>
-                </div>
-              </div>
-
-              {/* HDD 7200 RPM */}
-              <div className="border border-zinc-500/10 p-2.5 rounded-xl flex items-center justify-between">
-                <div className="text-left leading-tight pr-2">
-                  <span className="text-[10px] font-bold block uppercase">HDD 7200 RPM</span>
-                  <span className="text-[8px] text-zinc-500 font-mono">10W spindle</span>
-                </div>
-                <div className="flex items-center gap-1.5">
-                  <button
-                    type="button"
-                    onClick={() => setHdd7200Count(Math.max(0, hdd7200Count - 1))}
-                    className={counterBtnStyle}
-                  >
-                    <Minus className="w-3 h-3" />
-                  </button>
-                  <span className="text-xs font-bold font-mono w-3.5 text-center">{hdd7200Count}</span>
-                  <button
-                    type="button"
-                    onClick={() => setHdd7200Count(Math.min(8, hdd7200Count + 1))}
-                    className={counterBtnStyle}
-                  >
-                    <Plus className="w-3 h-3" />
-                  </button>
-                </div>
-              </div>
-
-              {/* HDD 5400 RPM */}
-              <div className="border border-zinc-500/10 p-2.5 rounded-xl flex items-center justify-between">
-                <div className="text-left leading-tight pr-2">
-                  <span className="text-[10px] font-bold block uppercase">HDD 5400 RPM</span>
-                  <span className="text-[8px] text-zinc-500 font-mono">6W spindle</span>
-                </div>
-                <div className="flex items-center gap-1.5">
-                  <button
-                    type="button"
-                    onClick={() => setHdd5400Count(Math.max(0, hdd5400Count - 1))}
-                    className={counterBtnStyle}
-                  >
-                    <Minus className="w-3 h-3" />
-                  </button>
-                  <span className="text-xs font-bold font-mono w-3.5 text-center">{hdd5400Count}</span>
-                  <button
-                    type="button"
-                    onClick={() => setHdd5400Count(Math.min(8, hdd5400Count + 1))}
-                    className={counterBtnStyle}
-                  >
-                    <Plus className="w-3 h-3" />
-                  </button>
-                </div>
-              </div>
-
-              {/* SAS Enterprise Drives */}
-              <div className="border border-zinc-500/10 p-2.5 rounded-xl flex items-center justify-between">
-                <div className="text-left leading-tight pr-2">
-                  <span className="text-[10px] font-bold block uppercase">SAS Enterprise</span>
-                  <span className="text-[8px] text-zinc-500 font-mono">15W high-seek</span>
-                </div>
-                <div className="flex items-center gap-1.5">
-                  <button
-                    type="button"
-                    onClick={() => setSasEnterpriseCount(Math.max(0, sasEnterpriseCount - 1))}
-                    className={counterBtnStyle}
-                  >
-                    <Minus className="w-3 h-3" />
-                  </button>
-                  <span className="text-xs font-bold font-mono w-3.5 text-center">{sasEnterpriseCount}</span>
-                  <button
-                    type="button"
-                    onClick={() => setSasEnterpriseCount(Math.min(6, sasEnterpriseCount + 1))}
-                    className={counterBtnStyle}
-                  >
-                    <Plus className="w-3 h-3" />
-                  </button>
-                </div>
-              </div>
+              ))}
             </div>
           </div>
 
           {/* Card 4: Cooling Equipment & Chassis Fans */}
           <div className={cardStyle}>
-            <div className="flex items-center gap-2 border-b border-zinc-500/5 pb-2.5 mb-4">
-              <Wind className="w-4 h-4 text-teal-400" />
-              <h3 className={`text-xs font-extrabold uppercase tracking-widest ${isMono ? 'font-mono' : 'font-sans'}`}>
-                4. Thermal Coolers &amp; Chassis Fans
+            <div className={`flex items-center gap-2.5 border-b ${dividerClass} pb-3.5 mb-5`}>
+              <Wind className="w-5 h-5 text-teal-500 shrink-0" />
+              <h3 className={`text-sm sm:text-base font-bold tracking-tight ${isMono ? 'font-mono' : 'font-sans'}`}>
+                4. Cooling &amp; Chassis Fans
               </h3>
             </div>
 
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              
-              {/* CPU Cooling Solution */}
-              <div className="space-y-1.5 text-left">
-                <label className="text-[10px] font-extrabold uppercase tracking-wide block">
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
+              <div className="space-y-2 text-left">
+                <label className="text-xs sm:text-sm font-bold block">
                   CPU Cooler Equipment
                 </label>
                 <select
@@ -1434,14 +1142,13 @@ Please advise on matching cabinetry cable routing, custom cooling loop, and door
                 </select>
               </div>
 
-              {/* Chassis Case Fans */}
-              <div className="space-y-1.5 text-left">
-                <label className="text-[10px] font-extrabold uppercase tracking-wide block">
+              <div className="space-y-2 text-left">
+                <label className="text-xs sm:text-sm font-bold block">
                   Chassis Case Fans (Quiet / ARGB)
                 </label>
-                
-                <div className="grid grid-cols-12 gap-1.5">
-                  <div className="col-span-8">
+
+                <div className="grid grid-cols-12 gap-2">
+                  <div className="col-span-7 sm:col-span-8">
                     <select
                       value={caseFanType}
                       onChange={(e) => setCaseFanType(e.target.value as any)}
@@ -1455,110 +1162,112 @@ Please advise on matching cabinetry cable routing, custom cooling loop, and door
                     </select>
                   </div>
 
-                  <div className="col-span-4">
-                    <div className={`flex items-center justify-between border rounded-lg p-1.5 h-[37px] ${
-                      isMono ? 'border-white/40 bg-black' : isDark ? 'border-zinc-800 bg-zinc-950' : 'border-slate-200 bg-white'
-                    }`}>
+                  <div className="col-span-5 sm:col-span-4">
+                    <div className={`flex items-center justify-between border rounded-xl px-1.5 min-h-[46px] ${subRowBorder}`}>
                       <button
                         type="button"
+                        aria-label="Decrease case fans"
                         onClick={() => setCaseFans(Math.max(0, caseFans - 1))}
-                        className="p-1 hover:text-brand transition-colors"
+                        className="w-8 h-8 flex items-center justify-center rounded-lg hover:bg-brand/10 hover:text-brand transition-colors cursor-pointer"
                       >
-                        <Minus className="w-3 h-3" />
+                        <Minus className="w-4 h-4" />
                       </button>
-                      <span className="text-xs font-black font-mono">{caseFans}</span>
+                      <span className="text-sm font-black font-mono tabular-nums">{caseFans}</span>
                       <button
                         type="button"
+                        aria-label="Increase case fans"
                         onClick={() => setCaseFans(Math.min(18, caseFans + 1))}
-                        className="p-1 hover:text-brand transition-colors"
+                        className="w-8 h-8 flex items-center justify-center rounded-lg hover:bg-brand/10 hover:text-brand transition-colors cursor-pointer"
                       >
-                        <Plus className="w-3 h-3" />
+                        <Plus className="w-4 h-4" />
                       </button>
                     </div>
                   </div>
                 </div>
               </div>
-
             </div>
           </div>
 
-          {/* Card 5: Aesthetic RGB Accessories, USB Ports & Expansion PCIe Cards */}
+          {/* Card 5: Accessories, USB Ports & Expansion PCIe Cards */}
           <div className={cardStyle}>
-            <div className="flex items-center gap-2 border-b border-zinc-500/5 pb-2.5 mb-4">
-              <Sliders className="w-4 h-4 text-indigo-400" />
-              <h3 className={`text-xs font-extrabold uppercase tracking-widest ${isMono ? 'font-mono' : 'font-sans'}`}>
-                5. Accessories, Peripherals &amp; expansion
+            <div className={`flex items-center gap-2.5 border-b ${dividerClass} pb-3.5 mb-5`}>
+              <Sliders className="w-5 h-5 text-indigo-500 shrink-0" />
+              <h3 className={`text-sm sm:text-base font-bold tracking-tight ${isMono ? 'font-mono' : 'font-sans'}`}>
+                5. Accessories, Peripherals &amp; Expansion
               </h3>
             </div>
 
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              {/* Counters & Aesthetic Sliders */}
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+              {/* Counters */}
               <div className="space-y-3">
-                {/* RGB LED Strips */}
-                <div className="flex justify-between items-center border-b border-zinc-500/5 pb-2">
-                  <div className="text-left leading-tight">
-                    <span className="text-[10px] font-bold block uppercase">ARGB Diffuser LED Strips</span>
-                    <span className="text-[8px] text-zinc-500 font-mono">4.5W per strip</span>
+                <div className={`flex justify-between items-center gap-3 border-b ${dividerClass} pb-3`}>
+                  <div className="text-left min-w-0">
+                    <span className="text-sm font-bold block">ARGB Diffuser LED Strips</span>
+                    <span className={`text-xs font-mono ${subtleText}`}>4.5W per strip</span>
                   </div>
-                  <div className="flex items-center gap-1.5">
+                  <div className="flex items-center gap-2 shrink-0">
                     <button
                       type="button"
+                      aria-label="Decrease RGB strips"
                       onClick={() => setRgbStrips(Math.max(0, rgbStrips - 1))}
                       className={counterBtnStyle}
                     >
-                      <Minus className="w-3 h-3" />
+                      <Minus className="w-4 h-4" />
                     </button>
-                    <span className="text-xs font-bold font-mono w-3.5 text-center">{rgbStrips}</span>
+                    <span className="text-sm font-black font-mono w-6 text-center tabular-nums">{rgbStrips}</span>
                     <button
                       type="button"
+                      aria-label="Increase RGB strips"
                       onClick={() => setRgbStrips(Math.min(12, rgbStrips + 1))}
                       className={counterBtnStyle}
                     >
-                      <Plus className="w-3 h-3" />
+                      <Plus className="w-4 h-4" />
                     </button>
                   </div>
                 </div>
 
-                {/* High Draw USB Accessories */}
-                <div className="flex justify-between items-center border-b border-zinc-500/5 pb-2">
-                  <div className="text-left leading-tight">
-                    <span className="text-[10px] font-bold block uppercase">High-Power USB Devices</span>
-                    <span className="text-[8px] text-zinc-500 font-mono">Audio/VR/Lights (10W)</span>
+                <div className={`flex justify-between items-center gap-3 border-b ${dividerClass} pb-3`}>
+                  <div className="text-left min-w-0">
+                    <span className="text-sm font-bold block">High-Power USB Devices</span>
+                    <span className={`text-xs font-mono ${subtleText}`}>Audio / VR / Lights (10W)</span>
                   </div>
-                  <div className="flex items-center gap-1.5">
+                  <div className="flex items-center gap-2 shrink-0">
                     <button
                       type="button"
+                      aria-label="Decrease high-power USB devices"
                       onClick={() => setUsbHighDrawCount(Math.max(0, usbHighDrawCount - 1))}
                       className={counterBtnStyle}
                     >
-                      <Minus className="w-3 h-3" />
+                      <Minus className="w-4 h-4" />
                     </button>
-                    <span className="text-xs font-bold font-mono w-3.5 text-center">{usbHighDrawCount}</span>
+                    <span className="text-sm font-black font-mono w-6 text-center tabular-nums">{usbHighDrawCount}</span>
                     <button
                       type="button"
+                      aria-label="Increase high-power USB devices"
                       onClick={() => setUsbHighDrawCount(Math.min(8, usbHighDrawCount + 1))}
                       className={counterBtnStyle}
                     >
-                      <Plus className="w-3 h-3" />
+                      <Plus className="w-4 h-4" />
                     </button>
                   </div>
                 </div>
 
-                {/* RGB Fan Controller */}
-                <div className="flex justify-between items-center">
-                  <div className="text-left leading-tight">
-                    <span className="text-[10px] font-bold block uppercase">Unified ARGB Controller/Hub</span>
-                    <span className="text-[8px] text-zinc-500 font-mono">8W standalone</span>
+                <div className="flex justify-between items-center gap-3 pt-0.5">
+                  <div className="text-left min-w-0">
+                    <span className="text-sm font-bold block">Unified ARGB Controller / Hub</span>
+                    <span className={`text-xs font-mono ${subtleText}`}>8W standalone</span>
                   </div>
                   <button
                     type="button"
                     onClick={() => setRgbController(!rgbController)}
-                    className={`px-3 py-1 text-[9px] font-black uppercase rounded-lg border transition-all active:scale-95 ${
+                    className={`min-h-[40px] px-4 py-1.5 text-xs font-black uppercase tracking-wider rounded-xl border transition-colors cursor-pointer shrink-0 ${
                       rgbController
-                        ? 'bg-brand/10 border-brand/20 text-brand'
+                        ? 'bg-brand/10 border-brand/40 text-brand'
                         : isMono
-                          ? 'border-white/20 text-neutral-500'
-                          : 'bg-zinc-500/5 border-zinc-800 text-zinc-500'
+                          ? 'border-white/25 text-neutral-400 hover:border-white'
+                          : isDark
+                            ? 'bg-zinc-900 border-zinc-700 text-zinc-400 hover:text-zinc-200'
+                            : 'bg-white border-slate-300 text-slate-600 hover:bg-slate-100'
                     }`}
                   >
                     {rgbController ? 'ON' : 'OFF'}
@@ -1566,51 +1275,34 @@ Please advise on matching cabinetry cable routing, custom cooling loop, and door
                 </div>
               </div>
 
-              {/* PCIe Expansion Checkbox Grid */}
+              {/* PCIe Expansion Checkboxes */}
               <div className="space-y-2.5">
-                <span className="text-[10px] font-extrabold uppercase tracking-wide text-zinc-500 block text-left">
+                <span className={`text-xs font-bold uppercase tracking-wider block text-left ${subtleText}`}>
                   PCIe Add-on Cards
                 </span>
 
-                <div className="space-y-1.5">
-                  <label className="flex items-center justify-between p-2 rounded-xl border border-zinc-500/5 bg-black/5 hover:bg-zinc-500/5 cursor-pointer transition-colors select-none">
-                    <div className="flex items-center gap-2">
-                      <input
-                        type="checkbox"
-                        checked={hasSoundCard}
-                        onChange={(e) => setHasSoundCard(e.target.checked)}
-                        className="rounded border-zinc-700 accent-brand w-3.5 h-3.5 cursor-pointer"
-                      />
-                      <span className="text-xs">Professional PCIe Sound Card / DAC</span>
-                    </div>
-                    <span className="text-[9px] font-mono text-zinc-500">+10W</span>
-                  </label>
-
-                  <label className="flex items-center justify-between p-2 rounded-xl border border-zinc-500/5 bg-black/5 hover:bg-zinc-500/5 cursor-pointer transition-colors select-none">
-                    <div className="flex items-center gap-2">
-                      <input
-                        type="checkbox"
-                        checked={hasCaptureCard}
-                        onChange={(e) => setHasCaptureCard(e.target.checked)}
-                        className="rounded border-zinc-700 accent-brand w-3.5 h-3.5 cursor-pointer"
-                      />
-                      <span className="text-xs">4K Video Capture card (Elgato)</span>
-                    </div>
-                    <span className="text-[9px] font-mono text-zinc-500">+15W</span>
-                  </label>
-
-                  <label className="flex items-center justify-between p-2 rounded-xl border border-zinc-500/5 bg-black/5 hover:bg-zinc-500/5 cursor-pointer transition-colors select-none">
-                    <div className="flex items-center gap-2">
-                      <input
-                        type="checkbox"
-                        checked={hasWifiCard}
-                        onChange={(e) => setHasWifiCard(e.target.checked)}
-                        className="rounded border-zinc-700 accent-brand w-3.5 h-3.5 cursor-pointer"
-                      />
-                      <span className="text-xs">Wi-Fi 7 / 10G Super Network Card</span>
-                    </div>
-                    <span className="text-[9px] font-mono text-zinc-500">+12W</span>
-                  </label>
+                <div className="space-y-2">
+                  {[
+                    { checked: hasSoundCard, toggle: setHasSoundCard, label: 'Professional PCIe Sound Card / DAC', watt: '+10W' },
+                    { checked: hasCaptureCard, toggle: setHasCaptureCard, label: '4K Video Capture Card (Elgato)', watt: '+15W' },
+                    { checked: hasWifiCard, toggle: setHasWifiCard, label: 'Wi-Fi 7 / 10G Network Card', watt: '+12W' }
+                  ].map((card) => (
+                    <label
+                      key={card.label}
+                      className={`min-h-[48px] flex items-center justify-between gap-3 px-3.5 py-3 rounded-xl border ${subRowBorder} hover:border-brand/40 cursor-pointer transition-colors select-none`}
+                    >
+                      <div className="flex items-center gap-3 min-w-0">
+                        <input
+                          type="checkbox"
+                          checked={card.checked}
+                          onChange={(e) => card.toggle(e.target.checked)}
+                          className="rounded border-zinc-500 accent-brand w-4 h-4 cursor-pointer shrink-0"
+                        />
+                        <span className="text-sm font-medium leading-snug">{card.label}</span>
+                      </div>
+                      <span className={`text-xs font-mono font-semibold shrink-0 tabular-nums ${subtleText}`}>{card.watt}</span>
+                    </label>
+                  ))}
                 </div>
               </div>
 
@@ -1619,103 +1311,103 @@ Please advise on matching cabinetry cable routing, custom cooling loop, and door
 
         </div>
 
-        {/* Diagnostic Results HUD Dashboard (Right: 5cols) */}
-        <div className="lg:col-span-5 space-y-6">
-          
-          {/* Main calculated results & glowing SVG dial */}
+        {/* Sticky Results & Recommendation Panel (Right: 5 cols on lg, 4 cols on xl) */}
+        <div className="lg:col-span-5 xl:col-span-4 space-y-5 lg:sticky lg:top-20">
+
+          {/* Main Calculated Results & Gauge */}
           <div className={`p-6 rounded-2xl border ${
-            isMono 
-              ? 'bg-black border-white text-white' 
-              : isDark 
-                ? 'bg-zinc-900/30 border-zinc-900 shadow-xl' 
-                : 'bg-slate-50 border-slate-200/90 shadow-lg'
-          } relative overflow-hidden flex flex-col items-center text-center`}>
-            
-            <div className="absolute top-3 left-3 bg-brand/10 text-brand border border-brand/20 rounded-lg py-0.5 px-2 text-[9px] font-mono uppercase tracking-widest">
-              Live Diagnostics Load HUD
+            isMono
+              ? 'bg-black border-white/80 text-white'
+              : isDark
+                ? 'bg-zinc-900/70 border-zinc-800'
+                : 'bg-slate-50 border-slate-200'
+          } flex flex-col items-center text-center`}>
+
+            <div className={`text-xs font-mono font-bold uppercase tracking-[0.14em] ${isMono ? 'text-zinc-300' : 'text-brand'}`}>
+              Estimated System Load
             </div>
 
-            {/* Glowing gauge radial ring */}
-            <div className="relative w-40 h-40 flex items-center justify-center mt-6">
-              
-              <svg className="w-full h-full transform -rotate-90">
+            {/* Radial Gauge */}
+            <div className="relative w-48 h-48 flex items-center justify-center mt-4">
+              <svg className="w-full h-full transform -rotate-90" viewBox="0 0 180 180" aria-hidden="true">
                 <circle
-                  cx="80"
-                  cy="80"
-                  r="70"
-                  strokeWidth="5"
-                  stroke={isMono ? '#1c1c1e' : isDark ? '#18181b' : '#f1f5f9'}
+                  cx="90"
+                  cy="90"
+                  r="76"
+                  strokeWidth="8"
+                  stroke={isMono ? '#27272a' : isDark ? '#27272a' : '#e2e8f0'}
                   fill="transparent"
                 />
                 <circle
-                  cx="80"
-                  cy="80"
-                  r="70"
-                  strokeWidth="6"
-                  strokeDasharray={440}
-                  strokeDashoffset={440 - (440 * Math.min(wattageBreakdown.totalPeak, 1300)) / 1300}
+                  cx="90"
+                  cy="90"
+                  r="76"
+                  strokeWidth="9"
+                  strokeDasharray={478}
+                  strokeDashoffset={478 - (478 * Math.min(wattageBreakdown.totalPeak, 1300)) / 1300}
                   stroke={
-                    isFormEmpty 
-                      ? (isDark ? '#27272a' : '#e2e8f0')
-                      : wattageBreakdown.totalPeak > 750 
-                        ? '#ef4444' 
-                        : wattageBreakdown.totalPeak > 450 
-                          ? '#f97316' 
+                    isFormEmpty
+                      ? (isDark ? '#3f3f46' : '#cbd5e1')
+                      : wattageBreakdown.totalPeak > 750
+                        ? '#ef4444'
+                        : wattageBreakdown.totalPeak > 450
+                          ? '#f97316'
                           : '#10b981'
                   }
                   strokeLinecap="round"
                   fill="transparent"
-                  className="transition-all duration-700 ease-out"
+                  className="transition-all duration-500 ease-out"
                 />
               </svg>
 
-              <div className="absolute inset-0 flex flex-col items-center justify-center">
-                <span className="text-[9px] font-mono uppercase tracking-wider text-zinc-500">Peak Demand</span>
+              <div className="absolute inset-0 flex flex-col items-center justify-center px-3">
+                <span className={`text-xs font-mono uppercase tracking-wider ${subtleText}`}>Peak Demand</span>
                 <AnimatePresence mode="wait">
-                  <motion.span 
+                  <motion.span
                     key={wattageBreakdown.totalPeak}
-                    initial={{ scale: 0.85, opacity: 0 }}
+                    initial={{ scale: 0.9, opacity: 0 }}
                     animate={{ scale: 1, opacity: 1 }}
-                    className="text-4xl font-black font-mono tracking-tighter"
+                    transition={{ duration: 0.16 }}
+                    className="text-4xl sm:text-5xl font-black font-mono tracking-tight tabular-nums mt-0.5"
                   >
                     {wattageBreakdown.totalPeak}W
                   </motion.span>
                 </AnimatePresence>
-                
+
                 {selectedGpu && (
-                  <span className="text-[8px] bg-red-500/10 border border-red-500/20 text-red-500 px-1.5 py-0.5 rounded-md mt-1 font-mono tracking-wider">
-                    ~{estimatedTransientSpike}W Spike Peak
+                  <span className={`text-xs mt-1.5 font-mono font-semibold tabular-nums ${isDark ? 'text-red-400' : 'text-red-600'}`}>
+                    ~{estimatedTransientSpike}W spike
                   </span>
                 )}
               </div>
             </div>
 
             {/* Recommended Size Box */}
-            <div className="w-full border-t border-zinc-500/10 mt-5 pt-4 space-y-2">
-              <span className="text-[10px] font-black uppercase tracking-widest text-zinc-500 block">
+            <div className={`w-full border-t ${dividerClass} mt-5 pt-5 space-y-1.5`}>
+              <span className={`text-xs font-bold uppercase tracking-wider block ${subtleText}`}>
                 Recommended Power Supply (SMPS)
               </span>
-              <div className="text-4xl font-black font-mono tracking-tighter text-brand">
+              <div className="text-4xl sm:text-5xl font-black font-mono tracking-tight text-brand tabular-nums">
                 {recommendedPower.suggestedPsuSize === 0 ? '0W' : `${recommendedPower.suggestedPsuSize}W`}
               </div>
-              <p className="text-[10px] text-zinc-500 max-w-xs mx-auto leading-normal font-sans">
-                {isFormEmpty 
-                  ? 'Total calculated wattage is 0W. Choose core engines to evaluate.'
-                  : `Includes peak combined load of ${wattageBreakdown.totalPeak}W + a target safety headroom overhead of +${safetyMargin}% (${recommendedPower.rawRecommended}W recommended).`
+              <p className={`text-xs sm:text-sm max-w-sm mx-auto leading-relaxed pt-1 ${subtleText}`}>
+                {isFormEmpty
+                  ? 'Select a CPU and GPU on the left to calculate recommended wattage.'
+                  : `Peak load of ${wattageBreakdown.totalPeak}W + ${safetyMargin}% safety headroom (${recommendedPower.rawRecommended}W minimum).`
                 }
               </p>
             </div>
           </div>
 
-          {/* Safety overhead margin settings slider */}
+          {/* Safety Overhead Margin Slider */}
           <div className={cardStyle}>
-            <div className="flex justify-between items-center mb-1.5">
-              <span className="text-[10px] font-extrabold uppercase tracking-widest">
-                Custom Overhead Safety Headroom
+            <div className="flex justify-between items-center gap-2 mb-3">
+              <span className="text-xs sm:text-sm font-bold">
+                Safety Headroom Margin
               </span>
-              <span className="text-xs font-black font-mono text-brand">+{safetyMargin}%</span>
+              <span className="text-sm font-black font-mono text-brand tabular-nums">+{safetyMargin}%</span>
             </div>
-            
+
             <input
               type="range"
               min="10"
@@ -1724,143 +1416,67 @@ Please advise on matching cabinetry cable routing, custom cooling loop, and door
               disabled={isFormEmpty}
               value={safetyMargin}
               onChange={(e) => setSafetyMargin(Number(e.target.value))}
-              className={`w-full h-1 bg-zinc-800 rounded-lg appearance-none cursor-pointer accent-brand ${
-                isFormEmpty ? 'opacity-35 cursor-not-allowed' : ''
-              }`}
+              aria-label="Safety headroom percentage"
+              className={`w-full h-2 rounded-lg appearance-none cursor-pointer accent-brand ${
+                isDark ? 'bg-zinc-800' : 'bg-slate-200'
+              } ${isFormEmpty ? 'opacity-40 cursor-not-allowed' : ''}`}
             />
-            
-            <div className="flex justify-between text-[8px] font-mono text-zinc-500 uppercase">
+
+            <div className={`flex justify-between text-xs font-mono mt-2.5 ${subtleText}`}>
               <span>Eco (10%)</span>
-              <span>Optimal Sweet Spot (25%)</span>
-              <span>Ultra Upgradeable (50%)</span>
+              <span>Sweet Spot (25%)</span>
+              <span>Upgrade (50%)</span>
             </div>
           </div>
 
-          {/* Certification Badge Display */}
-          <div className={`p-4 rounded-2xl border ${
-            isMono ? 'bg-black border-white' : isDark ? 'bg-zinc-900/10 border-zinc-800/80' : 'bg-slate-50 border-slate-200/60'
-          } text-left space-y-2.5`}>
-            <div className="flex items-center gap-1.5">
-              <span className={`text-[9px] font-black uppercase tracking-wider px-2 py-0.5 rounded text-white bg-gradient-to-r ${psuEfficiencyAdvice.color} border border-white/5`}>
-                {psuEfficiencyAdvice.tier}
-              </span>
-              <Gauge className="w-3.5 h-3.5 text-yellow-500" />
-            </div>
-            <p className="text-[10px] text-zinc-500 leading-relaxed">
-              {psuEfficiencyAdvice.desc}
-            </p>
-          </div>
-
-          {/* Intelligent Hardware Advisories & Warnings Panel */}
+          {/* Component Energy Breakdown */}
           {!isFormEmpty && (
-            <div className="text-left space-y-2">
-              <h4 className="text-[9px] font-bold uppercase tracking-widest text-zinc-500 block">
-                Dynamic Builder Advisories
-              </h4>
-              <div className="space-y-1.5">
-                {/* ATX 3.0 warning */}
-                {selectedGpu && selectedGpu.isNvidia12VHPWR && (
-                  <div className="p-3 rounded-xl border border-blue-500/20 bg-blue-500/5 flex items-start gap-2 text-xs">
-                    <ShieldCheck className="w-4 h-4 text-blue-400 shrink-0 mt-0.5" />
-                    <div>
-                      <span className="font-bold text-blue-300 block">ATX 3.0 PCIe 5.0 Requirement</span>
-                      <span className="text-[10px] text-blue-400 leading-normal block">
-                        This GPU uses the high-power 12VHPWR / 12V2x6 cable standard. A modern ATX 3.0 certified PSU is highly recommended to eliminate unsafe 3x/4x adapter bundle cable mess.
-                      </span>
-                    </div>
-                  </div>
-                )}
-
-                {/* Overclock warnings */}
-                {overclockCpu && selectedCpu && selectedCpu.peak > 200 && (
-                  <div className="p-3 rounded-xl border border-amber-500/20 bg-amber-500/5 flex items-start gap-2 text-xs">
-                    <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
-                    <div>
-                      <span className="font-bold text-amber-300 block">High CPU Thermal Requirements</span>
-                      <span className="text-[10px] text-amber-400 leading-normal block">
-                        Overclocking premium silicon can exceed 300W peak. Ensure your motherboard has dual 8-pin EPS 12V connections and a minimum 360mm Liquid AIO for thermal stability.
-                      </span>
-                    </div>
-                  </div>
-                )}
-
-                {/* PCIe 5.0 SSD thermal warning */}
-                {nvmeGen5Count > 0 && (
-                  <div className="p-3 rounded-xl border border-amber-500/20 bg-amber-500/5 flex items-start gap-2 text-xs">
-                    <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
-                    <div>
-                      <span className="font-bold text-amber-300 block">M.2 PCIe 5.0 Thermal Warning</span>
-                      <span className="text-[10px] text-amber-400 leading-normal block">
-                        Gen 5 NVMe drives draw up to 12W and generate extreme heat. Heatsinks with active fans or direct liquid blocks are mandatory to prevent heavy speed throttling.
-                      </span>
-                    </div>
-                  </div>
-                )}
-
-                {/* Efficiency sweet spot reminder */}
-                <div className="p-3 rounded-xl border border-emerald-500/20 bg-emerald-500/5 flex items-start gap-2 text-xs">
-                  <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
-                  <div>
-                    <span className="font-bold text-emerald-300 block">Power Efficiency Sweet-Spot Match</span>
-                    <span className="text-[10px] text-emerald-400 leading-normal block">
-                      Estimated continuous gaming/load zone sits perfectly within the optimal 40% - 60% conversion spectrum of a {recommendedPower.suggestedPsuSize}W supply, yielding peak 80 Plus conservation.
-                    </span>
-                  </div>
-                </div>
-              </div>
-            </div>
-          )}
-
-          {/* Component Continuous Energy Breakdown list */}
-          {!isFormEmpty && (
-            <motion.div 
-              initial={{ opacity: 0, y: 10 }}
+            <motion.div
+              initial={{ opacity: 0, y: 8 }}
               animate={{ opacity: 1, y: 0 }}
-              className="space-y-2 text-left"
+              className={cardStyle}
             >
-              <h4 className="text-[9px] font-bold uppercase tracking-widest text-zinc-500 block">
-                Peak Energy Draw Allocation
+              <h4 className="text-xs sm:text-sm font-bold mb-3.5">
+                Peak Power Allocation
               </h4>
-              <div className={`p-4 rounded-xl border ${
-                isMono ? 'border-white/20' : 'border-zinc-500/5 bg-black/10'
-              } space-y-2.5`}>
-                {/* cpu */}
+              <div className="space-y-3.5">
                 {wattageBreakdown.cpu > 0 && (
-                  <div className="space-y-1">
-                    <div className="flex justify-between text-[10px] font-mono text-zinc-500">
-                      <span>Processor (CPU Core)</span>
+                  <div className="space-y-1.5">
+                    <div className="flex justify-between text-xs sm:text-sm font-mono tabular-nums">
+                      <span className={subtleText}>Processor (CPU)</span>
                       <span className="font-bold">{wattageBreakdown.cpu}W</span>
                     </div>
-                    <div className="w-full h-1 bg-zinc-800 rounded-full overflow-hidden">
-                      <div className="h-full bg-orange-500" style={{ width: `${(wattageBreakdown.cpu / wattageBreakdown.totalPeak) * 100}%` }} />
+                    <div className={`w-full h-2 rounded-full overflow-hidden ${isDark ? 'bg-zinc-800' : 'bg-slate-200'}`}>
+                      <div className="h-full bg-orange-500 rounded-full" style={{ width: `${(wattageBreakdown.cpu / wattageBreakdown.totalPeak) * 100}%` }} />
                     </div>
                   </div>
                 )}
-                {/* gpu */}
                 {wattageBreakdown.gpu > 0 && (
-                  <div className="space-y-1">
-                    <div className="flex justify-between text-[10px] font-mono text-zinc-500">
-                      <span>Graphics Card (GPU Core)</span>
+                  <div className="space-y-1.5">
+                    <div className="flex justify-between text-xs sm:text-sm font-mono tabular-nums">
+                      <span className={subtleText}>Graphics Card (GPU)</span>
                       <span className="font-bold">{wattageBreakdown.gpu}W</span>
                     </div>
-                    <div className="w-full h-1 bg-zinc-800 rounded-full overflow-hidden">
-                      <div className="h-full bg-indigo-500" style={{ width: `${(wattageBreakdown.gpu / wattageBreakdown.totalPeak) * 100}%` }} />
+                    <div className={`w-full h-2 rounded-full overflow-hidden ${isDark ? 'bg-zinc-800' : 'bg-slate-200'}`}>
+                      <div className="h-full bg-indigo-500 rounded-full" style={{ width: `${(wattageBreakdown.gpu / wattageBreakdown.totalPeak) * 100}%` }} />
                     </div>
                   </div>
                 )}
-                {/* other modules */}
                 {(wattageBreakdown.mobo + wattageBreakdown.ram + wattageBreakdown.storage + wattageBreakdown.cooling + wattageBreakdown.accessories) > 0 && (
-                  <div className="space-y-1">
-                    <div className="flex justify-between text-[10px] font-mono text-zinc-500">
-                      <span>Motherboard, RAM, Storage &amp; Fans</span>
+                  <div className="space-y-1.5">
+                    <div className="flex justify-between text-xs sm:text-sm font-mono tabular-nums">
+                      <span className={subtleText}>Board, RAM, Storage &amp; Fans</span>
                       <span className="font-bold">
                         {wattageBreakdown.mobo + wattageBreakdown.ram + wattageBreakdown.storage + wattageBreakdown.cooling + wattageBreakdown.accessories}W
                       </span>
                     </div>
-                    <div className="w-full h-1 bg-zinc-800 rounded-full overflow-hidden">
-                      <div className="h-full bg-emerald-500" style={{ 
-                        width: `${((wattageBreakdown.mobo + wattageBreakdown.ram + wattageBreakdown.storage + wattageBreakdown.cooling + wattageBreakdown.accessories) / wattageBreakdown.totalPeak) * 100}%` 
-                      }} />
+                    <div className={`w-full h-2 rounded-full overflow-hidden ${isDark ? 'bg-zinc-800' : 'bg-slate-200'}`}>
+                      <div
+                        className="h-full bg-emerald-500 rounded-full"
+                        style={{
+                          width: `${((wattageBreakdown.mobo + wattageBreakdown.ram + wattageBreakdown.storage + wattageBreakdown.cooling + wattageBreakdown.accessories) / wattageBreakdown.totalPeak) * 100}%`
+                        }}
+                      />
                     </div>
                   </div>
                 )}
@@ -1868,35 +1484,117 @@ Please advise on matching cabinetry cable routing, custom cooling loop, and door
             </motion.div>
           )}
 
+          {/* Efficiency Tier Guidance */}
+          <div className={`p-5 rounded-2xl border ${
+            isMono ? 'bg-black border-white/60' : isDark ? 'bg-zinc-900/50 border-zinc-800' : 'bg-slate-50 border-slate-200'
+          } text-left space-y-2.5`}>
+            <div className="flex items-center gap-2">
+              <span className={`text-xs font-bold uppercase tracking-wider px-2.5 py-1 rounded-md text-white bg-gradient-to-r ${psuEfficiencyAdvice.color}`}>
+                {psuEfficiencyAdvice.tier}
+              </span>
+              <Gauge className="w-4 h-4 text-amber-500 shrink-0" />
+            </div>
+            <p className={`text-sm leading-relaxed ${subtleText}`}>
+              {psuEfficiencyAdvice.desc}
+            </p>
+          </div>
+
+          {/* Dynamic Hardware Advisories */}
+          {!isFormEmpty && (
+            <div className="text-left space-y-2.5">
+              <h4 className={`text-xs font-bold uppercase tracking-wider ${subtleText}`}>
+                Builder Advisories
+              </h4>
+              <div className="space-y-2.5">
+                {selectedGpu && selectedGpu.isNvidia12VHPWR && (
+                  <div className={`p-4 rounded-xl border flex items-start gap-3 ${
+                    isDark ? 'border-blue-500/30 bg-blue-500/10' : 'border-blue-200 bg-blue-50'
+                  }`}>
+                    <ShieldCheck className={`w-5 h-5 shrink-0 mt-0.5 ${isDark ? 'text-blue-400' : 'text-blue-600'}`} />
+                    <div>
+                      <span className={`text-sm font-bold block ${isDark ? 'text-blue-200' : 'text-blue-900'}`}>ATX 3.0 PCIe 5.0 Requirement</span>
+                      <span className={`text-xs sm:text-sm leading-relaxed block mt-0.5 ${isDark ? 'text-blue-300' : 'text-blue-800'}`}>
+                        Uses a 12VHPWR / 12V-2x6 power connector. Choose an ATX 3.0 PSU with a native cable instead of multi-adapter bundles.
+                      </span>
+                    </div>
+                  </div>
+                )}
+
+                {overclockCpu && selectedCpu && selectedCpu.peak > 200 && (
+                  <div className={`p-4 rounded-xl border flex items-start gap-3 ${
+                    isDark ? 'border-amber-500/30 bg-amber-500/10' : 'border-amber-200 bg-amber-50'
+                  }`}>
+                    <AlertTriangle className={`w-5 h-5 shrink-0 mt-0.5 ${isDark ? 'text-amber-400' : 'text-amber-600'}`} />
+                    <div>
+                      <span className={`text-sm font-bold block ${isDark ? 'text-amber-200' : 'text-amber-900'}`}>High CPU Thermal Load</span>
+                      <span className={`text-xs sm:text-sm leading-relaxed block mt-0.5 ${isDark ? 'text-amber-300' : 'text-amber-800'}`}>
+                        Overclocking high-TDP CPUs can exceed 300W peak. Ensure dual 8-pin EPS connectors and at least a 360mm AIO cooler.
+                      </span>
+                    </div>
+                  </div>
+                )}
+
+                {nvmeGen5Count > 0 && (
+                  <div className={`p-4 rounded-xl border flex items-start gap-3 ${
+                    isDark ? 'border-amber-500/30 bg-amber-500/10' : 'border-amber-200 bg-amber-50'
+                  }`}>
+                    <AlertTriangle className={`w-5 h-5 shrink-0 mt-0.5 ${isDark ? 'text-amber-400' : 'text-amber-600'}`} />
+                    <div>
+                      <span className={`text-sm font-bold block ${isDark ? 'text-amber-200' : 'text-amber-900'}`}>M.2 Gen 5 Cooling Needed</span>
+                      <span className={`text-xs sm:text-sm leading-relaxed block mt-0.5 ${isDark ? 'text-amber-300' : 'text-amber-800'}`}>
+                        Gen 5 NVMe drives draw up to 12W and run hot. Use a motherboard heatsink or dedicated active cooling to prevent throttling.
+                      </span>
+                    </div>
+                  </div>
+                )}
+
+                <div className={`p-4 rounded-xl border flex items-start gap-3 ${
+                  isDark ? 'border-emerald-500/30 bg-emerald-500/10' : 'border-emerald-200 bg-emerald-50'
+                }`}>
+                  <CheckCircle2 className={`w-5 h-5 shrink-0 mt-0.5 ${isDark ? 'text-emerald-400' : 'text-emerald-600'}`} />
+                  <div>
+                    <span className={`text-sm font-bold block ${isDark ? 'text-emerald-200' : 'text-emerald-900'}`}>Efficiency Sweet Spot</span>
+                    <span className={`text-xs sm:text-sm leading-relaxed block mt-0.5 ${isDark ? 'text-emerald-300' : 'text-emerald-800'}`}>
+                      Typical gaming and work loads sit near 40–60% capacity on a {recommendedPower.suggestedPsuSize}W PSU for peak efficiency and quiet fans.
+                    </span>
+                  </div>
+                </div>
+              </div>
+            </div>
+          )}
+
           {/* Local Doorstep Integration Banner */}
-          <div className="p-4 rounded-2xl bg-gradient-to-br from-brand/5 to-indigo-500/5 border border-brand/15 text-left space-y-3">
-            <h4 className="text-[10px] font-extrabold uppercase text-brand tracking-widest flex items-center gap-1">
-              <Sparkles className="w-3.5 h-3.5 shrink-0" />
-              <span>Assam Doorstep Assembly Integration</span>
+          <div className={`p-5 rounded-2xl border text-left space-y-3 ${
+            isDark ? 'bg-brand/10 border-brand/25' : 'bg-orange-50/70 border-brand/25'
+          }`}>
+            <h4 className="text-sm font-bold text-brand flex items-center gap-2">
+              <Sparkles className="w-4 h-4 shrink-0" />
+              <span>Assam Doorstep Assembly Support</span>
             </h4>
-            <p className="text-[10px] text-zinc-500 leading-relaxed font-sans">
-              Avoid incorrect motherboard socket pins or critical cable wiring shorts. Murari provides premium cabinetry cable routing, custom liquid loop debugging, and absolute performance evaluation locally.
+            <p className={`text-xs sm:text-sm leading-relaxed ${subtleText}`}>
+              Avoid mismatched connectors or cable routing issues. Get local assembly, clean cable management, and thermal testing from Murari.
             </p>
 
             <button
+              type="button"
               onClick={handleWhatsAppInquiry}
               disabled={isFormEmpty}
-              className={`w-full py-2.5 px-4 rounded-xl text-[11px] font-extrabold uppercase tracking-wider flex items-center justify-center gap-2 text-center shadow-md transition-all ${
-                isFormEmpty 
-                  ? 'opacity-40 cursor-not-allowed bg-zinc-800 text-zinc-500' 
-                  : 'bg-brand hover:bg-brand-hover text-white hover:shadow-brand/20 active:scale-98 cursor-pointer'
+              className={`w-full min-h-[48px] py-3 px-4 rounded-xl text-sm font-bold flex items-center justify-center gap-2 transition-colors ${
+                isFormEmpty
+                  ? isDark
+                    ? 'opacity-45 cursor-not-allowed bg-zinc-800 text-zinc-400'
+                    : 'opacity-50 cursor-not-allowed bg-slate-200 text-slate-500'
+                  : 'bg-brand hover:bg-brand-hover text-white cursor-pointer'
               }`}
             >
-              <WhatsAppIcon size={12} />
-              <span className="text-center">Inquire Assembly Support</span>
+              <WhatsAppIcon size={16} />
+              <span>Inquire Assembly Support</span>
             </button>
           </div>
 
         </div>
 
       </div>
-
-
     </div>
   );
 }
