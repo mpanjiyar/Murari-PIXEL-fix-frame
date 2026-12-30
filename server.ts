@@ -25,6 +25,7 @@ process.on('uncaughtException', (err) => {
 
 const app = express();
 app.set("trust proxy", 1);
+app.set("etag", false);
 const PORT = process.env.PORT ? parseInt(process.env.PORT, 10) : 3000;
 
 // Request logging middleware for API requests

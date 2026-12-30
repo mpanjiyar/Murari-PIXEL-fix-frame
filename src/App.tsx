@@ -170,6 +170,9 @@ const AdminVaultManager = lazyWithRetry(() => import('./components/AdminVaultMan
 const AdminPartnerDealsManager = lazyWithRetry(() => import('./components/AdminPartnerDealsManager').then(m => ({ default: m.AdminPartnerDealsManager })), 'AdminPartnerDealsManager');
 const AdminPurchaseManager = lazyWithRetry(() => import('./components/AdminPurchaseManager').then(m => ({ default: m.AdminPurchaseManager })), 'AdminPurchaseManager');
 const AdminNotificationsPanel = lazyWithRetry(() => import('./components/AdminNotificationsPanel').then(m => ({ default: m.AdminNotificationsPanel })), 'AdminNotificationsPanel');
+const AdminGoogleFormsManager = lazyWithRetry(() => import('./components/AdminGoogleFormsManager').then(m => ({ default: m.AdminGoogleFormsManager })), 'AdminGoogleFormsManager');
+const AdminGoogleSheetsManager = lazyWithRetry(() => import('./components/AdminGoogleSheetsManager').then(m => ({ default: m.AdminGoogleSheetsManager })), 'AdminGoogleSheetsManager');
+const AdminGmailManager = lazyWithRetry(() => import('./components/AdminGmailManager').then(m => ({ default: m.AdminGmailManager })), 'AdminGmailManager');
 const AdminAnalyticsChart = lazyWithRetry(() => import('./components/AdminAnalyticsChart'), 'AdminAnalyticsChart');
 const TypingSpeedTest = lazyWithRetry(() => import('./components/tools/TypingSpeedTest').then(m => ({ default: m.TypingSpeedTest })), 'TypingSpeedTest');
 const SmartCalculator = lazyWithRetry(() => import('./components/tools/SmartCalculator').then(m => ({ default: m.SmartCalculator })), 'SmartCalculator');
@@ -181,7 +184,7 @@ import type { DriveBackupFile } from './lib/driveService';
 import type { User as FirebaseUser } from 'firebase/auth';
 import { db, OperationType, handleFirestoreError } from './firebase';
 import { collection, doc, setDoc, deleteDoc, onSnapshot } from 'firebase/firestore';
-import { HardDrive, Cloud, LogOut, AlertCircle, FolderOpen, Download, UploadCloud, GripVertical, MousePointerClick, CornerDownRight, Home, Lock, Unlock, Clock } from 'lucide-react';
+import { HardDrive, Cloud, LogOut, AlertCircle, FolderOpen, Download, UploadCloud, GripVertical, MousePointerClick, CornerDownRight, Home, Lock, Unlock, Clock, ClipboardList } from 'lucide-react';
 
 const hashString = (str: string): number => {
   let hash = 0;
@@ -2623,7 +2626,7 @@ export default function App() {
   const [isAuthorized, setIsAuthorized] = useState(() => {
     return localStorage.getItem('mp_admin_authorized') === 'true';
   });
-  const [adminSubTab, setAdminSubTab] = useState<'overview' | 'reels' | 'notifications' | 'media' | 'gallery' | 'inquiries' | 'instagram' | 'branding' | 'vault' | 'deals'>('overview');
+  const [adminSubTab, setAdminSubTab] = useState<'overview' | 'reels' | 'notifications' | 'media' | 'gallery' | 'inquiries' | 'instagram' | 'branding' | 'vault' | 'deals' | 'forms' | 'sheets' | 'gmail'>('overview');
   const [adminSelectedOrderId, setAdminSelectedOrderId] = useState<string | null>(null);
   const [adminUnreadNotifs, setAdminUnreadNotifs] = useState<number>(0);
   const [draftLogoUrl, setDraftLogoUrl] = useState<string>('');
@@ -3617,13 +3620,15 @@ export default function App() {
   };
 
   // --- Google Drive Backup, List, Sync, and Restore Handlers ---
-  const loadBackups = async (token: string) => {
+  const loadBackups = async (token: string, options?: { silent?: boolean }) => {
     try {
       const list = await listBackupsOnDrive(token);
       setDriveBackups(list);
     } catch (err: any) {
       console.warn('Failed to retrieve cloud backups list (handled gracefully):', err);
-      setDriveErrorMessage('Failed to list backups from Google Drive: ' + (err.message || err));
+      if (!options?.silent) {
+        setDriveErrorMessage('Failed to list backups from Google Drive: ' + (err.message || err));
+      }
     }
   };
 
@@ -3632,7 +3637,7 @@ export default function App() {
       (user, token) => {
         setDriveUser(user);
         setDriveToken(token);
-        loadBackups(token);
+        void loadBackups(token, { silent: true });
       },
       () => {
         setDriveUser(null);
@@ -3650,12 +3655,14 @@ export default function App() {
     setDriveStatusMessage('');
     setIsDriveLoading(true);
     try {
-      const result = await googleSignIn();
+      const result = await googleSignIn({ forceConsent: true });
       if (result) {
         setDriveUser(result.user);
         setDriveToken(result.accessToken);
-        setDriveStatusMessage('Authorized successfully with Google Drive!');
-        await loadBackups(result.accessToken);
+        setDriveStatusMessage('Authorized successfully with Google Workspace!');
+        const isWorkspaceSubTab =
+          adminSubTab === 'forms' || adminSubTab === 'sheets' || adminSubTab === 'gmail';
+        void loadBackups(result.accessToken, { silent: isWorkspaceSubTab });
       }
     } catch (err: any) {
       setDriveErrorMessage(err.message || 'Verification popup closed or connection failed.');
@@ -10145,6 +10152,48 @@ export default function App() {
                     <ShoppingBag size={14} />
                     <span>Partner Deals</span>
                   </button>
+
+                  <button
+                    onClick={() => setAdminSubTab('forms')}
+                    className={`px-3 py-2 rounded-xl text-[11px] md:text-xs font-bold uppercase transition-all flex items-center gap-2 cursor-pointer ${
+                      adminSubTab === 'forms'
+                        ? 'bg-brand text-white shadow-md'
+                        : currentTheme === 'light'
+                          ? 'bg-white hover:bg-slate-50 text-slate-700 border border-slate-200/90 shadow-xs'
+                          : 'bg-zinc-900/90 hover:bg-zinc-800 text-zinc-300 border border-white/10'
+                    }`}
+                  >
+                    <ClipboardList size={14} />
+                    <span>Google Forms</span>
+                  </button>
+
+                  <button
+                    onClick={() => setAdminSubTab('sheets')}
+                    className={`px-3 py-2 rounded-xl text-[11px] md:text-xs font-bold uppercase transition-all flex items-center gap-2 cursor-pointer ${
+                      adminSubTab === 'sheets'
+                        ? 'bg-emerald-600 text-white shadow-md'
+                        : currentTheme === 'light'
+                          ? 'bg-white hover:bg-slate-50 text-slate-700 border border-slate-200/90 shadow-xs'
+                          : 'bg-zinc-900/90 hover:bg-zinc-800 text-zinc-300 border border-white/10'
+                    }`}
+                  >
+                    <FileSpreadsheet size={14} />
+                    <span>Google Sheets</span>
+                  </button>
+
+                  <button
+                    onClick={() => setAdminSubTab('gmail')}
+                    className={`px-3 py-2 rounded-xl text-[11px] md:text-xs font-bold uppercase transition-all flex items-center gap-2 cursor-pointer ${
+                      adminSubTab === 'gmail'
+                        ? 'bg-red-600 text-white shadow-md'
+                        : currentTheme === 'light'
+                          ? 'bg-white hover:bg-slate-50 text-slate-700 border border-slate-200/90 shadow-xs'
+                          : 'bg-zinc-900/90 hover:bg-zinc-800 text-zinc-300 border border-white/10'
+                    }`}
+                  >
+                    <Mail size={14} />
+                    <span>Gmail</span>
+                  </button>
                 </div>
 
                 {/* ₹199 REELS PURCHASES & VERIFICATION DESK */}
@@ -10237,6 +10286,60 @@ export default function App() {
                       <AdminVaultManager
                         adminKey={isAuthorized ? adminKeyInput : undefined}
                         currentTheme={currentTheme}
+                      />
+                    </React.Suspense>
+                  </SectionErrorBoundary>
+                )}
+
+                {/* GOOGLE FORMS WORKSPACE STUDIO */}
+                {adminSubTab === 'forms' && (
+                  <SectionErrorBoundary sectionName="Google Forms Manager" currentTheme={currentTheme}>
+                    <React.Suspense fallback={<ComponentLoader />}>
+                      <AdminGoogleFormsManager
+                        currentTheme={currentTheme}
+                        driveUser={driveUser}
+                        driveToken={driveToken}
+                        isSigningIn={isDriveLoading}
+                        authError={driveErrorMessage || undefined}
+                        onSignIn={handleDriveSignIn}
+                        onSignOut={handleDriveSignOut}
+                        triggerToast={triggerToast}
+                      />
+                    </React.Suspense>
+                  </SectionErrorBoundary>
+                )}
+
+                {/* GOOGLE SHEETS WORKSPACE STUDIO */}
+                {adminSubTab === 'sheets' && (
+                  <SectionErrorBoundary sectionName="Google Sheets Manager" currentTheme={currentTheme}>
+                    <React.Suspense fallback={<ComponentLoader />}>
+                      <AdminGoogleSheetsManager
+                        currentTheme={currentTheme}
+                        driveUser={driveUser}
+                        driveToken={driveToken}
+                        isSigningIn={isDriveLoading}
+                        authError={driveErrorMessage || undefined}
+                        onSignIn={handleDriveSignIn}
+                        onSignOut={handleDriveSignOut}
+                        triggerToast={triggerToast}
+                      />
+                    </React.Suspense>
+                  </SectionErrorBoundary>
+                )}
+
+                {/* GMAIL WORKSPACE STUDIO */}
+                {adminSubTab === 'gmail' && (
+                  <SectionErrorBoundary sectionName="Gmail Manager" currentTheme={currentTheme}>
+                    <React.Suspense fallback={<ComponentLoader />}>
+                      <AdminGmailManager
+                        currentTheme={currentTheme}
+                        driveUser={driveUser}
+                        driveToken={driveToken}
+                        isSigningIn={isDriveLoading}
+                        authError={driveErrorMessage || undefined}
+                        onSignIn={handleDriveSignIn}
+                        onSignOut={handleDriveSignOut}
+                        triggerToast={triggerToast}
                       />
                     </React.Suspense>
                   </SectionErrorBoundary>
@@ -11418,7 +11521,7 @@ export default function App() {
                   </>
                 )}
 
-                {adminSubTab !== 'media' && (
+                {adminSubTab !== 'media' && adminSubTab !== 'forms' && adminSubTab !== 'sheets' && adminSubTab !== 'gmail' && (
                 <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
                   
                   {/* Left Column: Gallery management uploader */}

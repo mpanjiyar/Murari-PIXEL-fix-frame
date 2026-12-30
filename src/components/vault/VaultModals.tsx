@@ -842,7 +842,8 @@ export const FileUploadModal: React.FC<FileUploadModalProps> = ({
         setQueue((prev) => prev.map((q) => (q.id === entry.id ? { ...q, status: 'cancelled', message: 'Cancelled' } : q)));
         return;
       }
-      if (res.ok && res.data?.item && res.data?.persisted !== false) {
+      if (res.ok && res.data?.item) {
+        const isEphemeral = res.data.storageMode === 'ephemeral_tmp' || res.data.durable === false;
         if (res.data.skipped) {
           setQueue((prev) =>
             prev.map((q) => (q.id === entry.id ? { ...q, status: 'skipped', progress: 100, message: 'Skipped duplicate' } : q))
@@ -852,7 +853,16 @@ export const FileUploadModal: React.FC<FileUploadModalProps> = ({
           setQueue((prev) =>
             prev.map((q) =>
               q.id === entry.id
-                ? { ...q, status: 'done', progress: 100, message: res.data.replaced ? 'Replaced & encrypted' : 'Encrypted' }
+                ? {
+                    ...q,
+                    status: isEphemeral ? 'error' : 'done',
+                    progress: 100,
+                    message: isEphemeral
+                      ? 'Saved to /tmp only (temporary — not durable)'
+                      : res.data.replaced
+                        ? 'Replaced & encrypted'
+                        : 'Encrypted'
+                  }
                 : q
             )
           );

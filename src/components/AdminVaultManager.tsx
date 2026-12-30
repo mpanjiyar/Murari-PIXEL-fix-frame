@@ -153,7 +153,7 @@ export const AdminVaultManager: React.FC<AdminVaultManagerProps> = ({ adminKey, 
 
   const [refreshing, setRefreshing] = useState(false);
   const [dashboardRefreshTick, setDashboardRefreshTick] = useState(0);
-  const [storageMode, setStorageMode] = useState<'persistent_local' | 'ephemeral_tmp' | null>(null);
+  const [storageMode, setStorageMode] = useState<'firebase_cloud' | 'firebase_firestore' | 'persistent_local' | 'ephemeral_tmp' | null>(null);
 
   // Backups tab state
   const [snapshots, setSnapshots] = useState<VaultBackupSnapshot[]>([]);
@@ -210,7 +210,7 @@ export const AdminVaultManager: React.FC<AdminVaultManagerProps> = ({ adminKey, 
       setInitialized(Boolean(res.data.initialized));
       setAdminResetAvailable(Boolean(res.data.adminResetAvailable));
       setOwnerGoogleResetAvailable(res.data.ownerGoogleResetAvailable !== false);
-      if (res.data.storageMode === 'ephemeral_tmp' || res.data.storageMode === 'persistent_local') {
+      if (['firebase_cloud', 'firebase_firestore', 'ephemeral_tmp', 'persistent_local'].includes(res.data.storageMode)) {
         setStorageMode(res.data.storageMode);
       }
       setAuthError(null);
@@ -477,7 +477,7 @@ export const AdminVaultManager: React.FC<AdminVaultManagerProps> = ({ adminKey, 
       return;
     }
     if (res.ok && res.data) {
-      if (res.data.storageMode === 'ephemeral_tmp' || res.data.storageMode === 'persistent_local') {
+      if (['firebase_cloud', 'firebase_firestore', 'ephemeral_tmp', 'persistent_local'].includes(res.data.storageMode)) {
         setStorageMode(res.data.storageMode);
       }
       const incomingRev = typeof res.data.revision === 'number' ? res.data.revision : 0;
@@ -625,15 +625,16 @@ export const AdminVaultManager: React.FC<AdminVaultManagerProps> = ({ adminKey, 
         }
         ticket = res.data.ticket;
       }
-      es = new EventSource(`/api/vault/events?ticket=${encodeURIComponent(ticket)}`, { withCredentials: true });
+      const lastMainId = mainRevisionRef.current > 0 ? `&lastEventId=${encodeURIComponent(String(mainRevisionRef.current))}` : '';
+      es = new EventSource(`/api/vault/events?ticket=${encodeURIComponent(ticket)}${lastMainId}`, { withCredentials: true });
       es.addEventListener('connected', (ev: MessageEvent) => {
         backoffMs = 1500;
         setMainLiveState('live');
         restartPoll(15000);
         try {
           const payload = JSON.parse(ev.data);
-          if (typeof payload.revision === 'number' && payload.revision !== mainRevisionRef.current) {
-            void refreshFiles('main', false, true);
+          if (payload.needsFullSync || (typeof payload.revision === 'number' && payload.revision !== mainRevisionRef.current)) {
+            void refreshFiles('main', Boolean(payload.needsFullSync), true);
             setDashboardRefreshTick((t) => t + 1);
           }
         } catch { /* ignore */ }
@@ -641,32 +642,36 @@ export const AdminVaultManager: React.FC<AdminVaultManagerProps> = ({ adminKey, 
       es.addEventListener('vault:item_upsert', (ev: MessageEvent) => {
         try {
           const payload = JSON.parse(ev.data);
+          if (typeof payload.revision === 'number' && payload.revision < mainRevisionRef.current) return;
           if (payload.item) setMainItems((prev) => upsertItemList(prev, payload.item));
-          if (typeof payload.revision === 'number') mainRevisionRef.current = payload.revision;
+          if (typeof payload.revision === 'number' && payload.revision > mainRevisionRef.current) mainRevisionRef.current = payload.revision;
           setDashboardRefreshTick((t) => t + 1);
         } catch { /* ignore */ }
       });
       es.addEventListener('vault:item_delete', (ev: MessageEvent) => {
         try {
           const payload = JSON.parse(ev.data);
+          if (typeof payload.revision === 'number' && payload.revision < mainRevisionRef.current) return;
           if (payload.id) setMainItems((prev) => prev.filter((it) => it.id !== payload.id));
-          if (typeof payload.revision === 'number') mainRevisionRef.current = payload.revision;
+          if (typeof payload.revision === 'number' && payload.revision > mainRevisionRef.current) mainRevisionRef.current = payload.revision;
           setDashboardRefreshTick((t) => t + 1);
         } catch { /* ignore */ }
       });
       es.addEventListener('vault:items_sync', (ev: MessageEvent) => {
         try {
           const payload = JSON.parse(ev.data);
+          if (typeof payload.revision === 'number' && payload.revision < mainRevisionRef.current) return;
           if (Array.isArray(payload.items)) setMainItems(payload.items);
-          if (typeof payload.revision === 'number') mainRevisionRef.current = payload.revision;
+          if (typeof payload.revision === 'number' && payload.revision > mainRevisionRef.current) mainRevisionRef.current = payload.revision;
           setDashboardRefreshTick((t) => t + 1);
         } catch { /* ignore */ }
       });
       es.addEventListener('vault:folders_sync', (ev: MessageEvent) => {
         try {
           const payload = JSON.parse(ev.data);
+          if (typeof payload.revision === 'number' && payload.revision < mainRevisionRef.current) return;
           if (Array.isArray(payload.folders)) setMainFolders(payload.folders);
-          if (typeof payload.revision === 'number') mainRevisionRef.current = payload.revision;
+          if (typeof payload.revision === 'number' && payload.revision > mainRevisionRef.current) mainRevisionRef.current = payload.revision;
           setDashboardRefreshTick((t) => t + 1);
         } catch { /* ignore */ }
       });
@@ -807,15 +812,16 @@ export const AdminVaultManager: React.FC<AdminVaultManagerProps> = ({ adminKey, 
         }
         ticket = res.data.ticket;
       }
-      es = new EventSource(`/api/vault/private-folder/events?ticket=${encodeURIComponent(ticket)}`, { withCredentials: true });
+      const lastSecretId = secretRevisionRef.current > 0 ? `&lastEventId=${encodeURIComponent(String(secretRevisionRef.current))}` : '';
+      es = new EventSource(`/api/vault/private-folder/events?ticket=${encodeURIComponent(ticket)}${lastSecretId}`, { withCredentials: true });
       es.addEventListener('connected', (ev: MessageEvent) => {
         backoffMs = 1500;
         setSecretLiveState('live');
         restartPoll(15000);
         try {
           const payload = JSON.parse(ev.data);
-          if (typeof payload.revision === 'number' && payload.revision !== secretRevisionRef.current) {
-            void refreshFiles('secret', false, true);
+          if (payload.needsFullSync || (typeof payload.revision === 'number' && payload.revision !== secretRevisionRef.current)) {
+            void refreshFiles('secret', Boolean(payload.needsFullSync), true);
             setDashboardRefreshTick((t) => t + 1);
           }
         } catch { /* ignore */ }
@@ -823,36 +829,42 @@ export const AdminVaultManager: React.FC<AdminVaultManagerProps> = ({ adminKey, 
       es.addEventListener('private:item_upsert', (ev: MessageEvent) => {
         try {
           const payload = JSON.parse(ev.data);
+          if (typeof payload.revision === 'number' && payload.revision < secretRevisionRef.current) return;
           if (payload.item) setSecretItems((prev) => upsertItemList(prev, payload.item));
-          if (typeof payload.revision === 'number') secretRevisionRef.current = payload.revision;
+          if (typeof payload.revision === 'number' && payload.revision > secretRevisionRef.current) secretRevisionRef.current = payload.revision;
           setDashboardRefreshTick((t) => t + 1);
         } catch { /* ignore */ }
       });
       es.addEventListener('private:item_delete', (ev: MessageEvent) => {
         try {
           const payload = JSON.parse(ev.data);
+          if (typeof payload.revision === 'number' && payload.revision < secretRevisionRef.current) return;
           if (payload.id) setSecretItems((prev) => prev.filter((it) => it.id !== payload.id));
-          if (typeof payload.revision === 'number') secretRevisionRef.current = payload.revision;
+          if (typeof payload.revision === 'number' && payload.revision > secretRevisionRef.current) secretRevisionRef.current = payload.revision;
           setDashboardRefreshTick((t) => t + 1);
         } catch { /* ignore */ }
       });
       es.addEventListener('private:items_sync', (ev: MessageEvent) => {
         try {
           const payload = JSON.parse(ev.data);
+          if (typeof payload.revision === 'number' && payload.revision < secretRevisionRef.current) return;
           if (Array.isArray(payload.items)) setSecretItems(payload.items);
-          if (typeof payload.revision === 'number') secretRevisionRef.current = payload.revision;
+          if (typeof payload.revision === 'number' && payload.revision > secretRevisionRef.current) secretRevisionRef.current = payload.revision;
           setDashboardRefreshTick((t) => t + 1);
         } catch { /* ignore */ }
       });
       es.addEventListener('private:folders_sync', (ev: MessageEvent) => {
         try {
           const payload = JSON.parse(ev.data);
+          if (typeof payload.revision === 'number' && payload.revision < secretRevisionRef.current) return;
           if (Array.isArray(payload.folders)) setSecretFolders(payload.folders);
-          if (typeof payload.revision === 'number') secretRevisionRef.current = payload.revision;
+          if (typeof payload.revision === 'number' && payload.revision > secretRevisionRef.current) secretRevisionRef.current = payload.revision;
           setDashboardRefreshTick((t) => t + 1);
         } catch { /* ignore */ }
       });
-      es.addEventListener('session_locked', () => clearSecretSession('Secret Vault locked or revoked.'));
+      const onSecretLocked = () => clearSecretSession('Secret Vault locked or revoked.');
+      es.addEventListener('private_locked', onSecretLocked);
+      es.addEventListener('session_locked', onSecretLocked);
       es.onerror = () => {
         es?.close();
         es = null;
@@ -1080,8 +1092,12 @@ export const AdminVaultManager: React.FC<AdminVaultManagerProps> = ({ adminKey, 
     if (res.status === 409 && res.data?.serverItem) {
       return { ok: false, error: res.errorMessage, conflictItem: res.data.serverItem };
     }
-    if (!res.ok || !res.data?.item || res.data?.persisted === false) {
-      return { ok: false, error: res.errorMessage || 'Backend did not confirm permanent persistence. Please retry.' };
+    if (!res.ok || !res.data?.item) {
+      return { ok: false, error: res.errorMessage || 'Backend did not confirm save. Please retry.' };
+    }
+    const isEphemeral = res.data?.storageMode === 'ephemeral_tmp' || res.data?.durable === false;
+    if (['firebase_cloud', 'firebase_firestore', 'ephemeral_tmp', 'persistent_local'].includes(res.data?.storageMode)) {
+      setStorageMode(res.data.storageMode);
     }
     setItemsFor(scope, (prev) => upsertItemList(prev, res.data.item));
     setRevFor(scope, res.data.revision);
@@ -1093,7 +1109,11 @@ export const AdminVaultManager: React.FC<AdminVaultManagerProps> = ({ adminKey, 
       item: res.data.item,
       timestamp: Date.now()
     });
-    notify('success', payload.id ? 'Note saved to server.' : 'Note created.');
+    if (isEphemeral) {
+      notify('error', 'Saved temporarily to /tmp only — NOT durable until cloud storage is connected.');
+    } else {
+      notify('success', payload.id ? 'Note saved to server.' : 'Note created.');
+    }
     return { ok: true };
   };
 
@@ -1106,8 +1126,12 @@ export const AdminVaultManager: React.FC<AdminVaultManagerProps> = ({ adminKey, 
       body: { name: payload.name, folder: payload.folder, description: payload.description },
       retry: false
     });
-    if (!res.ok || !res.data?.item || res.data?.persisted === false) {
-      return { ok: false, error: res.errorMessage || 'Backend did not confirm permanent persistence. Please retry.' };
+    if (!res.ok || !res.data?.item) {
+      return { ok: false, error: res.errorMessage || 'Backend did not confirm update. Please retry.' };
+    }
+    const isEphemeral = res.data?.storageMode === 'ephemeral_tmp' || res.data?.durable === false;
+    if (['firebase_cloud', 'firebase_firestore', 'ephemeral_tmp', 'persistent_local'].includes(res.data?.storageMode)) {
+      setStorageMode(res.data.storageMode);
     }
     setItemsFor(scope, (prev) => upsertItemList(prev, res.data.item));
     setRevFor(scope, res.data.revision);
@@ -1119,7 +1143,11 @@ export const AdminVaultManager: React.FC<AdminVaultManagerProps> = ({ adminKey, 
       item: res.data.item,
       timestamp: Date.now()
     });
-    notify('success', 'Item updated.');
+    if (isEphemeral) {
+      notify('error', 'Updated temporarily in /tmp only — NOT durable until cloud storage is connected.');
+    } else {
+      notify('success', 'Item updated.');
+    }
     return { ok: true };
   };
 

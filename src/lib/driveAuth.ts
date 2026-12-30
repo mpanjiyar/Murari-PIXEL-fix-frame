@@ -6,11 +6,44 @@ import firebaseConfig from '../../firebase-applet-config.json';
 const app = getApps().length === 0 ? initializeApp(firebaseConfig) : getApp();
 export const auth = getAuth(app);
 
-const provider = new GoogleAuthProvider();
-// Add specific Drive scopes needed
-provider.addScope('https://www.googleapis.com/auth/drive.file');
+export const GOOGLE_WORKSPACE_SCOPES = [
+  'https://www.googleapis.com/auth/drive',
+  'https://www.googleapis.com/auth/drive.file',
+  'https://www.googleapis.com/auth/drive.readonly',
+  'https://www.googleapis.com/auth/forms.body',
+  'https://www.googleapis.com/auth/forms.body.readonly',
+  'https://www.googleapis.com/auth/forms.responses.readonly',
+  'https://www.googleapis.com/auth/spreadsheets',
+  'https://www.googleapis.com/auth/spreadsheets.readonly',
+  'https://mail.google.com/',
+  'https://www.googleapis.com/auth/gmail.addons.current.action.compose',
+  'https://www.googleapis.com/auth/gmail.addons.current.message.action',
+  'https://www.googleapis.com/auth/gmail.addons.current.message.metadata',
+  'https://www.googleapis.com/auth/gmail.addons.current.message.readonly',
+  'https://www.googleapis.com/auth/gmail.compose',
+  'https://www.googleapis.com/auth/gmail.insert',
+  'https://www.googleapis.com/auth/gmail.labels',
+  'https://www.googleapis.com/auth/gmail.metadata',
+  'https://www.googleapis.com/auth/gmail.modify',
+  'https://www.googleapis.com/auth/gmail.readonly',
+  'https://www.googleapis.com/auth/gmail.send',
+  'https://www.googleapis.com/auth/gmail.settings.basic',
+  'https://www.googleapis.com/auth/gmail.settings.sharing',
+] as const;
+
+function buildGoogleProvider(forceConsent: boolean): GoogleAuthProvider {
+  const p = new GoogleAuthProvider();
+  for (const scope of GOOGLE_WORKSPACE_SCOPES) {
+    p.addScope(scope);
+  }
+  p.setCustomParameters({
+    prompt: forceConsent ? 'consent select_account' : 'select_account',
+  });
+  return p;
+}
 
 let isSigningIn = false;
+// Keep OAuth access token strictly in memory — never persist to localStorage or sessionStorage
 let cachedAccessToken: string | null = null;
 
 // Initialize auth state listener
@@ -34,9 +67,12 @@ export const initAuth = (
 };
 
 // Initiate GSI popup login
-export const googleSignIn = async (): Promise<{ user: User; accessToken: string } | null> => {
+export const googleSignIn = async (
+  options: { forceConsent?: boolean } = {}
+): Promise<{ user: User; accessToken: string } | null> => {
   try {
     isSigningIn = true;
+    const provider = buildGoogleProvider(Boolean(options.forceConsent));
     const result = await signInWithPopup(auth, provider);
     const credential = GoogleAuthProvider.credentialFromResult(result);
     if (!credential?.accessToken) {
@@ -55,6 +91,10 @@ export const googleSignIn = async (): Promise<{ user: User; accessToken: string 
 
 export const getAccessToken = (): string | null => {
   return cachedAccessToken;
+};
+
+export const clearAccessToken = () => {
+  cachedAccessToken = null;
 };
 
 export const googleSignOut = async () => {

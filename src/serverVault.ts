@@ -16,6 +16,27 @@ import {
   verifyPasswordScryptSync
 } from "./server/vaultCrypto.js";
 import { buildZipArchive } from "./server/vaultZip.js";
+import {
+  deleteCloudEncryptedBlob,
+  fetchCloudScopeData,
+  getCachedCloudHealth,
+  isCloudFirestoreActive,
+  probeFirebaseCloud,
+  readCloudEncryptedBlob,
+  readCloudSyncState,
+  seedCloudFromLocalIfEmpty,
+  writeCloudEncryptedBlob,
+  writeCloudFolders,
+  writeCloudItems,
+  writeCloudMetaDoc,
+  type CloudHealthSnapshot
+} from "./server/vaultFirebaseStore.js";
+
+export type EffectiveStorageMode =
+  | "firebase_cloud"
+  | "firebase_firestore"
+  | "persistent_local"
+  | "ephemeral_tmp";
 
 // =========================================================================
 // TYPES
@@ -375,6 +396,46 @@ let secretRevision = INITIAL_REV_SEED;
 
 const sseClients = new Map<express.Response, { vaultJti: string; expiresAt: number }>();
 const secretSseClients = new Map<express.Response, { vaultJti: string; secretJti: string; vaultExpiresAt: number; secretExpiresAt: number }>();
+
+const MAX_SSE_REPLAY_EVENTS = 120;
+interface SseReplayEntry {
+  revision: number;
+  eventType: string;
+  payload: string;
+}
+const mainSseReplayBuffer: SseReplayEntry[] = [];
+const secretSseReplayBuffer: SseReplayEntry[] = [];
+
+// Per-scope FIFO async write mutex prevents concurrent requests from losing updates
+const scopeWriteLocks: Record<"main" | "secret", Promise<void>> = {
+  main: Promise.resolve(),
+  secret: Promise.resolve(),
+};
+
+function withScopeWriteLock<T>(scope: "main" | "secret", task: () => Promise<T>): Promise<T> {
+  const prev = scopeWriteLocks[scope];
+  let release!: () => void;
+  const next = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  scopeWriteLocks[scope] = prev.then(() => next, () => next);
+  return prev.then(
+    async () => {
+      try {
+        return await task();
+      } finally {
+        release();
+      }
+    },
+    async () => {
+      try {
+        return await task();
+      } finally {
+        release();
+      }
+    }
+  );
+}
 
 const authRateLimitMap = new Map<string, RateLimitEntry>();
 const secretAuthRateLimitMap = new Map<string, RateLimitEntry>();
@@ -912,6 +973,7 @@ function saveSettings(next: VaultSettings): VaultSettings {
   atomicWriteJson(SETTINGS_FILE, updated, true);
   cachedSettings = updated;
   cachedSettingsSig = getFileStatSig(SETTINGS_FILE);
+  void writeCloudMetaDoc("settings", updated);
   return { ...updated };
 }
 
@@ -950,6 +1012,7 @@ function savePermissions(next: VaultPermissionsConfig): VaultPermissionsConfig {
   atomicWriteJson(PERMISSIONS_FILE, updated, true);
   cachedPermissions = updated;
   cachedPermissionsSig = getFileStatSig(PERMISSIONS_FILE);
+  void writeCloudMetaDoc("permissions", updated);
   return { ...updated, viewerAuth: updated.viewerAuth ? { ...updated.viewerAuth } : null };
 }
 
@@ -1021,6 +1084,7 @@ function appendAuditLog(
     cachedAuditLogs = next;
     atomicWriteJson(AUDIT_LOG_FILE, next, false);
     cachedAuditLogsSig = getFileStatSig(AUDIT_LOG_FILE);
+    void writeCloudMetaDoc("audit_logs", next);
   } catch {
     // Audit write must never break primary request flow
   }
@@ -1256,12 +1320,14 @@ function saveVaultAuthData(authData: VaultAuthData): void {
   atomicWriteJson(AUTH_FILE, authData, true);
   cachedVaultAuth = authData;
   cachedVaultAuthSig = getFileStatSig(AUTH_FILE);
+  void writeCloudMetaDoc("main_auth", authData);
 }
 
 function saveSecretAuthData(authData: VaultAuthData): void {
   atomicWriteJson(SECRET_AUTH_FILE, authData, true);
   cachedSecretAuth = authData;
   cachedSecretAuthSig = getFileStatSig(SECRET_AUTH_FILE);
+  void writeCloudMetaDoc("secret_auth", authData);
 }
 
 function collectPreviousHashes(existing: VaultAuthData): StoredPasswordHash[] {
@@ -1805,8 +1871,58 @@ function revokeSecretTokensForVaultSession(vaultJti: string, reason = "Main Vaul
   }
 }
 
+function formatSseFrame(eventType: string, data: unknown): { revision: number; payload: string } {
+  const rev =
+    data && typeof data === "object" && typeof (data as { revision?: unknown }).revision === "number"
+      ? (data as { revision: number }).revision
+      : 0;
+  const idLine = rev > 0 ? `id: ${rev}\n` : "";
+  return {
+    revision: rev,
+    payload: `${idLine}event: ${eventType}\ndata: ${JSON.stringify(data)}\n\n`,
+  };
+}
+
+function recordSseReplay(buffer: SseReplayEntry[], entry: SseReplayEntry): void {
+  if (entry.revision <= 0) return;
+  buffer.push(entry);
+  if (buffer.length > MAX_SSE_REPLAY_EVENTS) {
+    buffer.splice(0, buffer.length - MAX_SSE_REPLAY_EVENTS);
+  }
+}
+
+function parseLastEventRevision(req: express.Request): number {
+  const headerVal = req.headers["last-event-id"];
+  const queryVal = typeof req.query.lastEventId === "string" ? req.query.lastEventId : "";
+  const raw = typeof headerVal === "string" && headerVal.trim() ? headerVal.trim() : queryVal.trim();
+  const parsed = Number(raw);
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : 0;
+}
+
+function replayMissedSseEvents(res: express.Response, buffer: SseReplayEntry[], afterRevision: number): number {
+  if (afterRevision <= 0 || buffer.length === 0) return 0;
+  const oldest = buffer[0]?.revision ?? 0;
+  if (afterRevision < oldest - 1) return -1; // Gap too old; client should fetch full state
+  let replayed = 0;
+  for (const entry of buffer) {
+    if (entry.revision > afterRevision) {
+      try {
+        res.write(entry.payload);
+        replayed += 1;
+      } catch {
+        break;
+      }
+    }
+  }
+  if (replayed > 0) flushSseResponse(res);
+  return replayed;
+}
+
 function broadcastVaultEvent(eventType: string, data: unknown) {
-  const payload = `event: ${eventType}\ndata: ${JSON.stringify(data)}\n\n`;
+  const frame = formatSseFrame(eventType, data);
+  if (eventType.startsWith("vault:")) {
+    recordSseReplay(mainSseReplayBuffer, { revision: frame.revision, eventType, payload: frame.payload });
+  }
   const now = Date.now();
   for (const [client, meta] of sseClients.entries()) {
     const sess = activeTokens.get(meta.vaultJti);
@@ -1816,7 +1932,7 @@ function broadcastVaultEvent(eventType: string, data: unknown) {
       continue;
     }
     try {
-      client.write(payload);
+      client.write(frame.payload);
       flushSseResponse(client);
     } catch {
       sseClients.delete(client);
@@ -1825,7 +1941,10 @@ function broadcastVaultEvent(eventType: string, data: unknown) {
 }
 
 function broadcastSecretEvent(eventType: string, data: unknown) {
-  const payload = `event: ${eventType}\ndata: ${JSON.stringify(data)}\n\n`;
+  const frame = formatSseFrame(eventType, data);
+  if (eventType.startsWith("private:")) {
+    recordSseReplay(secretSseReplayBuffer, { revision: frame.revision, eventType, payload: frame.payload });
+  }
   const now = Date.now();
   for (const [client, meta] of secretSseClients.entries()) {
     const sSess = activeSecretTokens.get(meta.secretJti);
@@ -1844,7 +1963,7 @@ function broadcastSecretEvent(eventType: string, data: unknown) {
       continue;
     }
     try {
-      client.write(payload);
+      client.write(frame.payload);
       flushSseResponse(client);
     } catch {
       secretSseClients.delete(client);
@@ -2201,6 +2320,283 @@ function saveSecretItems(
   return rev;
 }
 
+// =========================================================================
+// FIREBASE ADMIN DURABLE CLOUD LAYER (AUTHORITATIVE WHEN IAM IS GRANTED)
+// =========================================================================
+
+let cloudSeedPromise: Promise<void> | null = null;
+let cloudHydratedMain = false;
+let cloudHydratedSecret = false;
+
+function getEffectiveStorageStatus(): {
+  storageMode: EffectiveStorageMode;
+  durable: boolean;
+  writable: boolean;
+  storageHealth: "healthy" | "warning" | "degraded";
+  cloudHealth: CloudHealthSnapshot;
+} {
+  const cloudHealth = getCachedCloudHealth();
+  if (cloudHealth.status === "firebase_cloud" || cloudHealth.status === "firebase_firestore") {
+    return {
+      storageMode: cloudHealth.status,
+      durable: true,
+      writable: true,
+      storageHealth: "healthy",
+      cloudHealth
+    };
+  }
+  const writable = probeVaultWritable();
+  const storageMode: EffectiveStorageMode = STORAGE_IS_FALLBACK ? "ephemeral_tmp" : "persistent_local";
+  const storageHealth: "healthy" | "warning" | "degraded" = !writable
+    ? "degraded"
+    : storageMode === "ephemeral_tmp"
+      ? "warning"
+      : "healthy";
+  return {
+    storageMode,
+    durable: !STORAGE_IS_FALLBACK,
+    writable,
+    storageHealth,
+    cloudHealth
+  };
+}
+
+async function ensureCloudSeededOnce(): Promise<boolean> {
+  const health = await probeFirebaseCloud(false);
+  if (!health.firestoreConnected) return false;
+  if (!cloudSeedPromise) {
+    cloudSeedPromise = (async () => {
+      try {
+        const mainItems = loadVaultItems();
+        const mainFolders = loadVaultFolders(mainItems);
+        const secretItems = loadSecretItems();
+        const secretFolders = loadSecretFolders(secretItems);
+        await seedCloudFromLocalIfEmpty({
+          mainItems,
+          mainFolders,
+          secretItems,
+          secretFolders,
+          settings: loadSettings(),
+          mainAuth: loadStoredVaultAuth() as unknown as Record<string, unknown> | null,
+          secretAuth: loadStoredSecretAuth() as unknown as Record<string, unknown> | null
+        });
+      } catch {
+        // reset so a later healthy probe can retry once
+        cloudSeedPromise = null;
+      }
+    })();
+  }
+  await cloudSeedPromise;
+  return isCloudFirestoreActive();
+}
+
+async function syncScopeFromCloudIfNewer(scope: "main" | "secret", forceCheck = false): Promise<void> {
+  const cloudReady = await ensureCloudSeededOnce();
+  if (!cloudReady) return;
+
+  const syncState = await readCloudSyncState(forceCheck);
+  if (!syncState) return;
+
+  const cloudRev = scope === "secret" ? syncState.secretRevision : syncState.mainRevision;
+  const localRev = scope === "secret" ? secretRevision : vaultRevision;
+  const alreadyHydrated = scope === "secret" ? cloudHydratedSecret : cloudHydratedMain;
+
+  if (alreadyHydrated && cloudRev > 0 && cloudRev === localRev && !forceCheck) {
+    return;
+  }
+
+  const pulled = await fetchCloudScopeData(scope);
+  if (!pulled) return;
+
+  // Cloud is strictly authoritative when Firestore is connected (kills container seed overwrite bug)
+  if (scope === "main") {
+    cloudHydratedMain = true;
+    vaultRevision = Math.max(1, pulled.revision);
+    cachedVaultItems = pulled.items.map((it) => ({ ...it }));
+    cachedVaultFolders = pulled.folders.map((f) => ({ ...f }));
+    try {
+      atomicWriteJson(ITEMS_FILE, pulled.items, true);
+      cachedVaultItemsSig = getFileStatSig(ITEMS_FILE);
+      atomicWriteJson(FOLDERS_FILE, pulled.folders, true);
+      cachedVaultFoldersSig = getFileStatSig(FOLDERS_FILE);
+    } catch {
+      // Non-fatal local cache mirror failure on read-only host
+    }
+  } else {
+    cloudHydratedSecret = true;
+    secretRevision = Math.max(1, pulled.revision);
+    cachedSecretItems = pulled.items.map((it) => ({ ...it }));
+    cachedSecretFolders = pulled.folders.map((f) => ({ ...f }));
+    try {
+      atomicWriteJson(SECRET_ITEMS_FILE, pulled.items, true);
+      cachedSecretItemsSig = getFileStatSig(SECRET_ITEMS_FILE);
+      atomicWriteJson(SECRET_FOLDERS_FILE, pulled.folders, true);
+      cachedSecretFoldersSig = getFileStatSig(SECRET_FOLDERS_FILE);
+    } catch {
+      // Non-fatal local cache mirror failure on read-only host
+    }
+  }
+}
+
+async function saveFoldersDurable(scope: "main" | "secret", folders: VaultFolder[]): Promise<number> {
+  const cloudReady = await ensureCloudSeededOnce();
+  if (cloudReady) {
+    // Cloud write must succeed BEFORE broadcasting or returning success
+    const cloudRev = await writeCloudFolders(scope, folders);
+    try {
+      if (scope === "main") {
+        atomicWriteJson(FOLDERS_FILE, folders, true);
+        cachedVaultFolders = folders.map((f) => ({ ...f }));
+        cachedVaultFoldersSig = getFileStatSig(FOLDERS_FILE);
+        vaultRevision = cloudRev;
+        cloudHydratedMain = true;
+      } else {
+        atomicWriteJson(SECRET_FOLDERS_FILE, folders, true);
+        cachedSecretFolders = folders.map((f) => ({ ...f }));
+        cachedSecretFoldersSig = getFileStatSig(SECRET_FOLDERS_FILE);
+        secretRevision = cloudRev;
+        cloudHydratedSecret = true;
+      }
+    } catch {
+      if (scope === "main") {
+        cachedVaultFolders = folders.map((f) => ({ ...f }));
+        vaultRevision = cloudRev;
+      } else {
+        cachedSecretFolders = folders.map((f) => ({ ...f }));
+        secretRevision = cloudRev;
+      }
+    }
+    const timestamp = Date.now();
+    if (scope === "main") {
+      broadcastVaultEvent("vault:folders_sync", { revision: cloudRev, folders, timestamp });
+    } else {
+      broadcastSecretEvent("private:folders_sync", { revision: cloudRev, folders, timestamp });
+    }
+    return cloudRev;
+  }
+  return scope === "main" ? saveVaultFolders(folders) : saveSecretFolders(folders);
+}
+
+async function saveItemsDurable(
+  scope: "main" | "secret",
+  items: VaultItem[],
+  delta?: { type: "upsert"; item: VaultItem } | { type: "delete"; id: string } | { type: "sync" }
+): Promise<number> {
+  const cloudReady = await ensureCloudSeededOnce();
+  if (cloudReady) {
+    // Cloud write must succeed BEFORE updating caches, broadcasting SSE, or returning 200
+    const cloudRev = await writeCloudItems(scope, items, delta);
+    try {
+      if (scope === "main") {
+        atomicWriteJson(ITEMS_FILE, items, true);
+        cachedVaultItems = items.map((it) => ({ ...it }));
+        cachedVaultItemsSig = getFileStatSig(ITEMS_FILE);
+        vaultRevision = cloudRev;
+        cloudHydratedMain = true;
+      } else {
+        atomicWriteJson(SECRET_ITEMS_FILE, items, true);
+        cachedSecretItems = items.map((it) => ({ ...it }));
+        cachedSecretItemsSig = getFileStatSig(SECRET_ITEMS_FILE);
+        secretRevision = cloudRev;
+        cloudHydratedSecret = true;
+      }
+    } catch {
+      if (scope === "main") {
+        cachedVaultItems = items.map((it) => ({ ...it }));
+        vaultRevision = cloudRev;
+      } else {
+        cachedSecretItems = items.map((it) => ({ ...it }));
+        secretRevision = cloudRev;
+      }
+    }
+    const timestamp = Date.now();
+    if (scope === "main") {
+      if (delta?.type === "upsert") {
+        broadcastVaultEvent("vault:item_upsert", { revision: cloudRev, item: delta.item, timestamp });
+      } else if (delta?.type === "delete") {
+        broadcastVaultEvent("vault:item_delete", { revision: cloudRev, id: delta.id, timestamp });
+      } else {
+        broadcastVaultEvent("vault:items_sync", { revision: cloudRev, items, timestamp });
+      }
+    } else {
+      if (delta?.type === "upsert") {
+        broadcastSecretEvent("private:item_upsert", { revision: cloudRev, item: delta.item, timestamp });
+      } else if (delta?.type === "delete") {
+        broadcastSecretEvent("private:item_delete", { revision: cloudRev, id: delta.id, timestamp });
+      } else {
+        broadcastSecretEvent("private:items_sync", { revision: cloudRev, items, timestamp });
+      }
+    }
+    return cloudRev;
+  }
+  return scope === "main" ? saveVaultItems(items, delta) : saveSecretItems(items, delta);
+}
+
+async function writeEncryptedBlobDurable(
+  scope: "main" | "secret",
+  filePath: string,
+  storedFileName: string,
+  plaintext: Buffer
+): Promise<{ checksum: string; encrypted: boolean }> {
+  const checksum = sha256Hex(plaintext);
+  const ciphertext = encryptBufferAtRest(plaintext, VAULT_DIR, scope);
+  const cloudReady = await ensureCloudSeededOnce();
+  if (cloudReady) {
+    await writeCloudEncryptedBlob(scope, storedFileName, ciphertext);
+  }
+  // Always keep local disk cache when writable (non-fatal if read-only and cloud succeeded)
+  try {
+    ensureDirectories();
+    writeFileAtomicFsync(filePath, ciphertext);
+    const verified = fs.statSync(filePath);
+    if (verified.size !== ciphertext.length && !cloudReady) {
+      throw new Error("Encrypted file write verification failed.");
+    }
+  } catch (err) {
+    if (!cloudReady) throw err;
+  }
+  return { checksum, encrypted: true };
+}
+
+async function readEncryptedBlobDurable(
+  scope: "main" | "secret",
+  filePath: string | null,
+  storedFileName: string
+): Promise<{ data: Buffer; wasEncrypted: boolean; checksum: string } | null> {
+  if (filePath && fs.existsSync(filePath)) {
+    try {
+      return readDecryptedVaultFile(filePath, scope);
+    } catch {
+      // fall through to cloud copy if local cache is corrupt
+    }
+  }
+  const cloudReady = await ensureCloudSeededOnce();
+  if (cloudReady) {
+    const remoteCiphertext = await readCloudEncryptedBlob(scope, storedFileName);
+    if (remoteCiphertext) {
+      if (filePath) {
+        try {
+          ensureDirectories();
+          writeFileAtomicFsync(filePath, remoteCiphertext);
+        } catch {
+          // non-fatal cache populate failure
+        }
+      }
+      const { data, wasEncrypted } = decryptBufferAtRest(remoteCiphertext, VAULT_DIR, scope);
+      return { data, wasEncrypted, checksum: sha256Hex(data) };
+    }
+  }
+  return null;
+}
+
+async function removeEncryptedBlobDurable(scope: "main" | "secret", storedFileName?: string): Promise<void> {
+  if (!storedFileName) return;
+  removePhysicalFileSafe(scope, storedFileName);
+  if (isCloudFirestoreActive()) {
+    await deleteCloudEncryptedBlob(scope, storedFileName);
+  }
+}
+
 function wouldCreateFolderCycle(folders: VaultFolder[], folderId: string, newParentId: string | null): boolean {
   if (!newParentId) return false;
   if (folderId === newParentId) return true;
@@ -2363,7 +2759,8 @@ function sweepStaleUploadChunks(): void {
 }
 
 interface StorageHealthReport {
-  storageMode: "persistent_local" | "ephemeral_tmp";
+  storageMode: EffectiveStorageMode;
+  cloudHealth: CloudHealthSnapshot;
   writable: boolean;
   status: "healthy" | "warning" | "degraded";
   diskTotalBytes: number | null;
@@ -2384,8 +2781,10 @@ function computeStorageHealthReport(
   preloadedSecretItems?: VaultItem[],
   preloadedLogs?: VaultAuditEvent[]
 ): StorageHealthReport {
-  const writable = probeVaultWritable();
-  const storageMode: "persistent_local" | "ephemeral_tmp" = STORAGE_IS_FALLBACK ? "ephemeral_tmp" : "persistent_local";
+  const effective = getEffectiveStorageStatus();
+  const writable = effective.writable;
+  const storageMode = effective.storageMode;
+  const cloudHealth = effective.cloudHealth;
 
   let diskTotalBytes: number | null = null;
   let diskUsedBytes: number | null = null;
@@ -2474,32 +2873,42 @@ function computeStorageHealthReport(
   if (!writable) {
     warnings.push("Vault storage directory is not writable.");
   }
+  if (cloudHealth.status === "permission_denied") {
+    warnings.push("Firebase Admin IAM role is missing (PERMISSION_DENIED). Grant roles/datastore.user (and roles/storage.objectAdmin) to activate durable cloud storage.");
+  }
   if (storageMode === "ephemeral_tmp") {
     warnings.push("Running on temporary (/tmp) storage. Files may be cleared on container restart or redeploy.");
   }
-  if (missingFilesCount > 0) {
+  if (storageMode === "firebase_firestore") {
+    warnings.push("Firestore cloud persistence is active. Grant roles/storage.objectAdmin for direct Cloud Storage binary uploads.");
+  }
+  if (missingFilesCount > 0 && storageMode !== "firebase_cloud" && storageMode !== "firebase_firestore") {
     warnings.push(`${missingFilesCount} item(s) reference missing physical files.`);
   }
   if (diskTotalBytes && diskAvailableBytes !== null && diskAvailableBytes / diskTotalBytes < 0.1) {
     warnings.push("Available server disk space is below 10%.");
   }
 
+  const isCloudHealthy = storageMode === "firebase_cloud" || storageMode === "firebase_firestore";
   const status: "healthy" | "warning" | "degraded" = !writable
     ? "degraded"
-    : missingFilesCount > 0 || storageMode === "ephemeral_tmp" || (diskTotalBytes !== null && diskAvailableBytes !== null && diskAvailableBytes / diskTotalBytes < 0.1)
+    : !isCloudHealthy && (missingFilesCount > 0 || storageMode === "ephemeral_tmp" || cloudHealth.status === "permission_denied")
       ? "warning"
-      : "healthy";
+      : diskTotalBytes !== null && diskAvailableBytes !== null && diskAvailableBytes / diskTotalBytes < 0.1
+        ? "warning"
+        : "healthy";
 
   return {
     storageMode,
+    cloudHealth,
     writable,
     status,
     diskTotalBytes,
     diskUsedBytes,
     diskAvailableBytes,
-    missingFilesCount,
-    missingMainItems: missingMainItems.slice(0, 50),
-    missingSecretCount,
+    missingFilesCount: isCloudHealthy ? 0 : missingFilesCount,
+    missingMainItems: isCloudHealthy ? [] : missingMainItems.slice(0, 50),
+    missingSecretCount: isCloudHealthy ? 0 : missingSecretCount,
     orphanedFilesCount,
     orphanedBytes,
     uploadFailuresCount,
@@ -2522,6 +2931,24 @@ export function registerVaultRoutes(app: express.Application) {
   const bootItems = loadVaultItems();
   loadVaultFolders(bootItems);
   loadSettings();
+
+  // Strictly prevent browsers/CDNs/proxies from caching or ETag-revalidating stale Vault responses
+  app.use("/api/vault", (req, res, next) => {
+    const isSse =
+      req.path === "/events" ||
+      req.path === "/private-folder/events" ||
+      String(req.headers.accept || "").includes("text/event-stream");
+    if (!isSse) {
+      res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate, private");
+      res.setHeader("Pragma", "no-cache");
+      res.setHeader("Expires", "0");
+      res.removeHeader("ETag");
+    }
+    next();
+  });
+
+  // Warm up Firebase Admin connectivity & seed cloud once if reachable and empty (non-blocking)
+  void ensureCloudSeededOnce();
 
   // Periodic expiry sweep (every 15 seconds)
   const expirySweep = setInterval(() => {
@@ -2567,15 +2994,10 @@ export function registerVaultRoutes(app: express.Application) {
   // HEALTH & NON-SENSITIVE STATUS
   // -----------------------------------------------------------------------
 
-  app.get("/api/vault/health", (_req, res) => {
+  app.get("/api/vault/health", async (_req, res) => {
     res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate, private");
-    const writable = probeVaultWritable();
-    const storageMode: "persistent_local" | "ephemeral_tmp" = STORAGE_IS_FALLBACK ? "ephemeral_tmp" : "persistent_local";
-    const storageHealth: "healthy" | "warning" | "degraded" = !writable
-      ? "degraded"
-      : storageMode === "ephemeral_tmp"
-        ? "warning"
-        : "healthy";
+    await ensureCloudSeededOnce();
+    const { storageMode, durable, writable, storageHealth, cloudHealth } = getEffectiveStorageStatus();
     return res.json({
       success: true,
       status: "ok",
@@ -2583,22 +3005,20 @@ export function registerVaultRoutes(app: express.Application) {
       revision: vaultRevision,
       secretRevision,
       storageMode,
+      durable,
       writable,
-      storageHealth
+      storageHealth,
+      cloudStatus: cloudHealth.status,
+      cloudErrorCode: cloudHealth.lastErrorCode
     });
   });
 
-  app.get("/api/vault/auth-status", (_req, res) => {
+  app.get("/api/vault/auth-status", async (_req, res) => {
     res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate, private");
+    await ensureCloudSeededOnce();
     const settings = loadSettings();
     const perms = loadPermissions();
-    const writable = probeVaultWritable();
-    const storageMode: "persistent_local" | "ephemeral_tmp" = STORAGE_IS_FALLBACK ? "ephemeral_tmp" : "persistent_local";
-    const storageHealth: "healthy" | "warning" | "degraded" = !writable
-      ? "degraded"
-      : storageMode === "ephemeral_tmp"
-        ? "warning"
-        : "healthy";
+    const { storageMode, durable, writable, storageHealth, cloudHealth } = getEffectiveStorageStatus();
     return res.json({
       success: true,
       passwordRequired: true,
@@ -2615,8 +3035,11 @@ export function registerVaultRoutes(app: express.Application) {
       maxUploadMb: settings.maxUploadMb,
       defaultDuplicateMode: settings.defaultDuplicateMode,
       storageMode,
+      durable,
       writable,
-      storageHealth
+      storageHealth,
+      cloudStatus: cloudHealth.status,
+      cloudErrorCode: cloudHealth.lastErrorCode
     });
   });
 
@@ -3231,11 +3654,15 @@ export function registerVaultRoutes(app: express.Application) {
     res.flushHeaders?.();
 
     sseClients.set(res, { vaultJti, expiresAt: sessionExpiresAt });
-    res.write("retry: 2500\n\n");
+    const lastRev = parseLastEventRevision(req);
+    const replayed = replayMissedSseEvents(res, mainSseReplayBuffer, lastRev);
+    res.write("retry: 2000\n\n");
     res.write(
-      `event: connected\ndata: ${JSON.stringify({
+      `id: ${vaultRevision}\nevent: connected\ndata: ${JSON.stringify({
         status: "connected",
         revision: vaultRevision,
+        replayedCount: replayed >= 0 ? replayed : 0,
+        needsFullSync: replayed < 0 || (lastRev > 0 && lastRev < vaultRevision && replayed === 0),
         expiresAt: sessionExpiresAt,
         expiresIn: Math.max(0, Math.round((sessionExpiresAt - now) / 1000)),
         timestamp: now
@@ -3303,21 +3730,28 @@ export function registerVaultRoutes(app: express.Application) {
     const auditName = (itemName: string) => (scope === "secret" ? "a Secret Vault item" : `"${itemName}"`);
     const auditFolderName = (folderName: string) => (scope === "secret" ? "a Secret Vault folder" : `"${folderName}"`);
 
-    // GET Items + Folders (supports ?since=<rev> delta check using persisted monotonic revision)
-    app.get(`${prefix}/items`, ...middlewares, (req, res) => {
+    // GET Items + Folders (supports ?since=<rev> delta check using authoritative cloud revision when connected)
+    app.get(`${prefix}/items`, ...middlewares, async (req, res) => {
       try {
         const sinceParam = typeof req.query.since === "string" ? Number(req.query.since) : NaN;
-        const diskMeta = loadSyncMetaFromDisk();
-        if (scope === "main" && diskMeta.mainRevision > vaultRevision) {
-          vaultRevision = diskMeta.mainRevision;
-        } else if (scope === "secret" && diskMeta.secretRevision > secretRevision) {
-          secretRevision = diskMeta.secretRevision;
+        await syncScopeFromCloudIfNewer(scope, false);
+
+        const cloudActive = isCloudFirestoreActive();
+        if (!cloudActive) {
+          const diskMeta = loadSyncMetaFromDisk();
+          if (scope === "main" && diskMeta.mainRevision > vaultRevision) {
+            vaultRevision = diskMeta.mainRevision;
+          } else if (scope === "secret" && diskMeta.secretRevision > secretRevision) {
+            secretRevision = diskMeta.secretRevision;
+          }
         }
         const itemsFileSig = getFileStatSig(scope === "secret" ? SECRET_ITEMS_FILE : ITEMS_FILE);
         const foldersFileSig = getFileStatSig(scope === "secret" ? SECRET_FOLDERS_FILE : FOLDERS_FILE);
-        const cacheUnchanged = scope === "secret"
-          ? Boolean(cachedSecretItems && itemsFileSig === cachedSecretItemsSig && cachedSecretFolders && foldersFileSig === cachedSecretFoldersSig)
-          : Boolean(cachedVaultItems && itemsFileSig === cachedVaultItemsSig && cachedVaultFolders && foldersFileSig === cachedVaultFoldersSig);
+        const cacheUnchanged = cloudActive
+          ? Boolean(scope === "secret" ? cachedSecretItems && cachedSecretFolders : cachedVaultItems && cachedVaultFolders)
+          : scope === "secret"
+            ? Boolean(cachedSecretItems && itemsFileSig === cachedSecretItemsSig && cachedSecretFolders && foldersFileSig === cachedSecretFoldersSig)
+            : Boolean(cachedVaultItems && itemsFileSig === cachedVaultItemsSig && cachedVaultFolders && foldersFileSig === cachedVaultFoldersSig);
 
         const rev = getRevision();
         const now = Date.now();
@@ -3327,23 +3761,30 @@ export function registerVaultRoutes(app: express.Application) {
         const expiryMeta = typeof expiresAt === "number"
           ? { serverTime: now, expiresAt, expiresIn: Math.max(0, Math.round((expiresAt - now) / 1000)) }
           : { serverTime: now };
-        const storageMode: "persistent_local" | "ephemeral_tmp" = STORAGE_IS_FALLBACK ? "ephemeral_tmp" : "persistent_local";
+        const { storageMode, durable } = getEffectiveStorageStatus();
         if (Number.isFinite(sinceParam) && sinceParam === rev && cacheUnchanged) {
-          return res.json({ success: true, unchanged: true, revision: rev, storageMode, ...expiryMeta });
+          return res.json({ success: true, unchanged: true, revision: rev, storageMode, durable, ...expiryMeta });
         }
-        const items = loadItems();
-        const folders = loadFolders(items);
+        const items = cloudActive
+          ? ((scope === "secret" ? cachedSecretItems : cachedVaultItems) || loadItems())
+          : loadItems();
+        const folders = cloudActive
+          ? ((scope === "secret" ? cachedSecretFolders : cachedVaultFolders) || loadFolders(items))
+          : loadFolders(items);
         const updatedRev = getRevision();
-        return res.json({ success: true, unchanged: false, items, folders, revision: updatedRev, storageMode, ...expiryMeta });
+        return res.json({ success: true, unchanged: false, items, folders, revision: updatedRev, storageMode, durable, ...expiryMeta });
       } catch {
         return sendVaultError(res, 500, "LOAD_ERROR", `Could not load ${label} items.`);
       }
     });
 
     // GET Folders
-    app.get(`${prefix}/folders`, ...middlewares, (_req, res) => {
+    app.get(`${prefix}/folders`, ...middlewares, async (_req, res) => {
       try {
-        const folders = loadFolders();
+        await syncScopeFromCloudIfNewer(scope, false);
+        const folders = isCloudFirestoreActive()
+          ? ((scope === "secret" ? cachedSecretFolders : cachedVaultFolders) || loadFolders())
+          : loadFolders();
         return res.json({ success: true, folders, revision: getRevision() });
       } catch {
         return sendVaultError(res, 500, "LOAD_ERROR", `Could not load ${label} folders.`);
@@ -3351,10 +3792,12 @@ export function registerVaultRoutes(app: express.Application) {
     });
 
     // POST Create Folder (supports nested parentId)
-    app.post(`${prefix}/folders`, ...writeMiddlewares, (req, res) => {
-      try {
-        const cached = getIdempotentResponse(`${scope}:folder`, req);
-        if (cached) return res.status(cached.status).json(cached.body);
+    app.post(`${prefix}/folders`, ...writeMiddlewares, async (req, res) => {
+      return withScopeWriteLock(scope, async () => {
+        try {
+          await syncScopeFromCloudIfNewer(scope, true);
+          const cached = getIdempotentResponse(`${scope}:folder`, req);
+          if (cached) return res.status(cached.status).json(cached.body);
 
         const { name, color, parentId } = parseVaultRequestBody(req);
         if (!name || typeof name !== "string" || !name.trim()) {
@@ -3383,21 +3826,24 @@ export function registerVaultRoutes(app: express.Application) {
           updatedAt: now
         };
         folders.push(newFolder);
-        const revision = saveFolders(folders);
+        const revision = await saveFoldersDurable(scope, folders);
         appendAuditLog(req, "folder_created", scope, "success", `Created ${auditFolderName(trimmed)}.`);
-        const storageMode: "persistent_local" | "ephemeral_tmp" = STORAGE_IS_FALLBACK ? "ephemeral_tmp" : "persistent_local";
-        const body = { success: true, persisted: true, storageMode, folder: newFolder, folders, revision };
+        const { storageMode, durable } = getEffectiveStorageStatus();
+        const body = { success: true, persisted: durable, durable, storageMode, folder: newFolder, folders, revision };
         storeIdempotentResponse(`${scope}:folder`, req, 200, body);
         return res.json(body);
       } catch {
         appendAuditLog(req, "folder_create_failed", scope, "failure", `Failed to create folder in ${label}.`);
         return sendVaultError(res, 500, "FOLDER_CREATE_ERROR", "Could not create folder.");
       }
+      });
     });
 
     // PATCH Rename / Recolor / Move Folder
-    app.patch(`${prefix}/folders/:id`, ...writeMiddlewares, (req, res) => {
-      try {
+    app.patch(`${prefix}/folders/:id`, ...writeMiddlewares, async (req, res) => {
+      return withScopeWriteLock(scope, async () => {
+        try {
+          await syncScopeFromCloudIfNewer(scope, true);
         const { id } = req.params;
         const { name, color, parentId } = parseVaultRequestBody(req);
         const folders = loadFolders();
@@ -3439,7 +3885,7 @@ export function registerVaultRoutes(app: express.Application) {
           updatedAt: new Date().toISOString()
         };
         folders[idx] = updatedFolder;
-        let revision = saveFolders(folders);
+        let revision = await saveFoldersDurable(scope, folders);
 
         let items: VaultItem[] | undefined;
         if (nextName !== existing.name) {
@@ -3457,24 +3903,27 @@ export function registerVaultRoutes(app: express.Application) {
             return it;
           });
           if (anyMoved) {
-            revision = saveItems(updatedItems, { type: "sync" });
+            revision = await saveItemsDurable(scope, updatedItems, { type: "sync" });
             items = updatedItems;
           }
         }
 
-        const storageMode: "persistent_local" | "ephemeral_tmp" = STORAGE_IS_FALLBACK ? "ephemeral_tmp" : "persistent_local";
+        const { storageMode, durable } = getEffectiveStorageStatus();
         appendAuditLog(req, "folder_updated", scope, "success", `Updated ${auditFolderName(nextName)}.`);
-        return res.json({ success: true, persisted: true, storageMode, folder: updatedFolder, folders, items, revision });
+        return res.json({ success: true, persisted: durable, durable, storageMode, folder: updatedFolder, folders, items, revision });
       } catch {
         appendAuditLog(req, "folder_update_failed", scope, "failure", `Failed to update folder in ${label}.`);
         return sendVaultError(res, 500, "FOLDER_UPDATE_ERROR", "Could not update folder.");
       }
+      });
     });
 
     // DELETE Folder -> Soft-delete folder + subfolders + contained items to Trash preserving structure.
     // Permanent deletion requires ?permanent=true AND explicit confirmPermanent confirmation (admin-only).
-    app.delete(`${prefix}/folders/:id`, ...writeMiddlewares, (req, res) => {
-      try {
+    app.delete(`${prefix}/folders/:id`, ...writeMiddlewares, async (req, res) => {
+      return withScopeWriteLock(scope, async () => {
+        try {
+          await syncScopeFromCloudIfNewer(scope, true);
         const { id } = req.params;
         const permanent = req.query.permanent === "true" || req.query.permanent === "1";
         const confirmed = hasExplicitPermanentConfirm(req);
@@ -3520,16 +3969,16 @@ export function registerVaultRoutes(app: express.Application) {
           for (const it of allItems) {
             const belongs = subtreeNames.has(it.folder || "") || (it.deletedAt && subtreeNames.has(it.originalFolder || ""));
             if (belongs) {
-              removePhysicalFileSafe(scope, it.storedFileName);
+              await removeEncryptedBlobDurable(scope, it.storedFileName);
               removedItemsCount += 1;
             } else {
               remainingItems.push(it);
             }
           }
           const remainingFolders = folders.filter((f) => !subtreeIds.has(f.id));
-          let revision = saveFolders(remainingFolders);
+          let revision = await saveFoldersDurable(scope, remainingFolders);
           if (removedItemsCount > 0) {
-            revision = saveItems(remainingItems, { type: "sync" });
+            revision = await saveItemsDurable(scope, remainingItems, { type: "sync" });
           }
           appendAuditLog(
             req,
@@ -3587,9 +4036,9 @@ export function registerVaultRoutes(app: express.Application) {
           return it;
         });
 
-        let revision = saveFolders(updatedFolders);
+        let revision = await saveFoldersDurable(scope, updatedFolders);
         if (trashedItemsCount > 0) {
-          revision = saveItems(updatedItems, { type: "sync" });
+          revision = await saveItemsDurable(scope, updatedItems, { type: "sync" });
         }
         appendAuditLog(
           req,
@@ -3611,11 +4060,14 @@ export function registerVaultRoutes(app: express.Application) {
       } catch {
         return sendVaultError(res, 500, "FOLDER_DELETE_ERROR", "Could not move folder to Trash.");
       }
+      });
     });
 
     // POST Restore Folder (and its parent chain + trashed descendant subfolders + items)
-    app.post(`${prefix}/folders/:id/restore`, ...writeMiddlewares, (req, res) => {
-      try {
+    app.post(`${prefix}/folders/:id/restore`, ...writeMiddlewares, async (req, res) => {
+      return withScopeWriteLock(scope, async () => {
+        try {
+          await syncScopeFromCloudIfNewer(scope, true);
         const { id } = req.params;
         const folders = loadFolders();
         const target = folders.find((f) => f.id === id);
@@ -3700,9 +4152,9 @@ export function registerVaultRoutes(app: express.Application) {
           return it;
         });
 
-        let revision = saveFolders(updatedFolders);
+        let revision = await saveFoldersDurable(scope, updatedFolders);
         if (restoredItemsCount > 0) {
-          revision = saveItems(updatedItems, { type: "sync" });
+          revision = await saveItemsDurable(scope, updatedItems, { type: "sync" });
         }
         appendAuditLog(
           req,
@@ -3723,10 +4175,11 @@ export function registerVaultRoutes(app: express.Application) {
       } catch {
         return sendVaultError(res, 500, "FOLDER_RESTORE_ERROR", "Could not restore folder.");
       }
+      });
     });
 
     // GET Download Folder as ZIP archive
-    app.get(`${prefix}/folders/:id/download`, ...middlewares, (req, res) => {
+    app.get(`${prefix}/folders/:id/download`, ...middlewares, async (req, res) => {
       try {
         if (scope === "main" && (req as any).vaultSession?.role !== "admin" && !loadPermissions().allowViewerDownloads) {
           return sendVaultError(res, 403, "DOWNLOAD_DISABLED", "Downloads are disabled for read-only viewers.");
@@ -3750,8 +4203,9 @@ export function registerVaultRoutes(app: express.Application) {
             if (!/\.[a-z0-9]{1,8}$/i.test(entryFileName)) entryFileName = `${entryFileName}.txt`;
           } else if (item.storedFileName) {
             const fp = resolvePath(item.storedFileName);
-            if (fp && fs.existsSync(fp)) {
-              buf = readDecryptedVaultFile(fp, scope).data;
+            const blob = await readEncryptedBlobDurable(scope, fp, item.storedFileName);
+            if (blob) {
+              buf = blob.data;
             }
           }
           if (buf) {
@@ -3785,7 +4239,9 @@ export function registerVaultRoutes(app: express.Application) {
 
     // POST Create / Update Text Document (with optimistic conflict protection)
     app.post(`${prefix}/document`, ...writeMiddlewares, async (req, res) => {
-      try {
+      return withScopeWriteLock(scope, async () => {
+        try {
+          await syncScopeFromCloudIfNewer(scope, true);
         const cached = getIdempotentResponse(`${scope}:doc`, req);
         if (cached) return res.status(cached.status).json(cached.body);
 
@@ -3863,13 +4319,13 @@ export function registerVaultRoutes(app: express.Application) {
             if (existing.storedFileName) {
               const safePath = resolvePath(existing.storedFileName);
               if (safePath) {
-                try { writeEncryptedVaultFile(safePath, contentBuf, scope); } catch { /* JSON remains authoritative */ }
+                try { await writeEncryptedBlobDurable(scope, safePath, existing.storedFileName, contentBuf); } catch { /* JSON remains authoritative */ }
               }
             }
-            const revision = saveItems(items, { type: "upsert", item: updated });
-            const storageMode: "persistent_local" | "ephemeral_tmp" = STORAGE_IS_FALLBACK ? "ephemeral_tmp" : "persistent_local";
+            const revision = await saveItemsDurable(scope, items, { type: "upsert", item: updated });
+            const { storageMode, durable } = getEffectiveStorageStatus();
             appendAuditLog(req, "doc_updated", scope, "success", `Updated ${auditName(updated.name)}.`);
-            const body = { success: true, persisted: true, storageMode, item: updated, revision, message: "Document updated." };
+            const body = { success: true, persisted: durable, durable, storageMode, item: updated, revision, message: durable ? (storageMode.startsWith("firebase_") ? "Document saved to Firebase Cloud." : "Document updated.") : "Saved to temporary (/tmp) storage only." };
             storeIdempotentResponse(`${scope}:doc`, req, 200, body);
             return res.json(body);
           }
@@ -3903,21 +4359,24 @@ export function registerVaultRoutes(app: express.Application) {
         };
 
         items.unshift(newDoc);
-        const revision = saveItems(items, { type: "upsert", item: newDoc });
-        const storageMode: "persistent_local" | "ephemeral_tmp" = STORAGE_IS_FALLBACK ? "ephemeral_tmp" : "persistent_local";
+        const revision = await saveItemsDurable(scope, items, { type: "upsert", item: newDoc });
+        const { storageMode, durable } = getEffectiveStorageStatus();
         appendAuditLog(req, "doc_created", scope, "success", `Created ${auditName(newDoc.name)}.`);
-        const body = { success: true, persisted: true, storageMode, item: newDoc, revision, message: "Document created." };
+        const body = { success: true, persisted: durable, durable, storageMode, item: newDoc, revision, message: durable ? (storageMode.startsWith("firebase_") ? "Document saved to Firebase Cloud." : "Document created.") : "Saved to temporary (/tmp) storage only." };
         storeIdempotentResponse(`${scope}:doc`, req, 200, body);
         return res.json(body);
       } catch {
         appendAuditLog(req, "doc_save_failed", scope, "failure", `Failed to save document in ${label}.`);
         return sendVaultError(res, 500, "DOC_SAVE_ERROR", "Could not save document. Your draft is safe — please retry.");
       }
+      });
     });
 
     // PATCH Rename / Move / Update Item Metadata
-    app.patch(`${prefix}/items/:id`, ...writeMiddlewares, (req, res) => {
-      try {
+    app.patch(`${prefix}/items/:id`, ...writeMiddlewares, async (req, res) => {
+      return withScopeWriteLock(scope, async () => {
+        try {
+          await syncScopeFromCloudIfNewer(scope, true);
         const { id } = req.params;
         const { name, folder, description, isProtected } = parseVaultRequestBody(req);
         const items = loadItems();
@@ -3940,17 +4399,19 @@ export function registerVaultRoutes(app: express.Application) {
           updatedAt: new Date().toISOString()
         };
         items[index] = updated;
-        const revision = saveItems(items, { type: "upsert", item: updated });
+        const revision = await saveItemsDurable(scope, items, { type: "upsert", item: updated });
+        const { storageMode, durable } = getEffectiveStorageStatus();
         appendAuditLog(req, "item_updated", scope, "success", `Updated metadata for ${auditName(updated.name)}.`);
-        return res.json({ success: true, item: updated, revision, message: "Item updated." });
+        return res.json({ success: true, persisted: durable, durable, storageMode, item: updated, revision, message: "Item updated." });
       } catch {
         appendAuditLog(req, "item_update_failed", scope, "failure", `Failed to update item metadata in ${label}.`);
         return sendVaultError(res, 500, "ITEM_UPDATE_ERROR", "Could not update item.");
       }
+      });
     });
 
     // Shared commit helper for direct and chunked uploads (atomic, replace-safe, verified)
-    const commitUploadedBuffer = (params: {
+    const commitUploadedBuffer = async (params: {
       req: express.Request;
       fileBuffer: Buffer;
       fileName: string;
@@ -3962,7 +4423,7 @@ export function registerVaultRoutes(app: express.Application) {
       mimeType?: unknown;
       duplicateMode?: unknown;
       expectedChecksum?: unknown;
-    }): { status: number; body: Record<string, unknown>; isError?: boolean } => {
+    }): Promise<{ status: number; body: Record<string, unknown>; isError?: boolean }> => {
       const {
         req,
         fileBuffer,
@@ -4065,7 +4526,7 @@ export function registerVaultRoutes(app: express.Application) {
         };
       }
 
-      const { checksum } = writeEncryptedVaultFile(filePath, fileBuffer, scope);
+      const { checksum } = await writeEncryptedBlobDurable(scope, filePath, storedFileName, fileBuffer);
       const detectedType = detectFileType(ext, typeof mimeType === "string" ? mimeType : undefined);
       const inlineTextContent =
         detectedType === "text" && fileBuffer.length <= MAX_INLINE_TEXT_BYTES
@@ -4093,14 +4554,14 @@ export function registerVaultRoutes(app: express.Application) {
             updatedAt: now
           };
           items[existingMatchIdx] = replaced;
-          const revision = saveItems(items, { type: "upsert", item: replaced });
+          const revision = await saveItemsDurable(scope, items, { type: "upsert", item: replaced });
           // Only remove old blob AFTER metadata save succeeds so replacement can never lose data
           if (oldStoredFileName && oldStoredFileName !== storedFileName) {
-            removePhysicalFileSafe(scope, oldStoredFileName);
+            await removeEncryptedBlobDurable(scope, oldStoredFileName);
           }
-          const storageMode: "persistent_local" | "ephemeral_tmp" = STORAGE_IS_FALLBACK ? "ephemeral_tmp" : "persistent_local";
+          const { storageMode, durable } = getEffectiveStorageStatus();
           appendAuditLog(req, "file_replaced", scope, "success", `Replaced ${auditName(replaced.name)} (AES-256 encrypted).`);
-          const respBody = { success: true, persisted: true, storageMode, replaced: true, item: replaced, revision, message: "File replaced and encrypted." };
+          const respBody = { success: true, persisted: durable, durable, storageMode, replaced: true, item: replaced, revision, message: durable ? (storageMode.startsWith("firebase_") ? "File replaced and saved to Firebase Cloud." : "File replaced and encrypted.") : "Saved to temporary (/tmp) storage only." };
           storeIdempotentResponse(`${scope}:upload`, req, 200, respBody);
           return { status: 200, body: respBody };
         }
@@ -4132,15 +4593,15 @@ export function registerVaultRoutes(app: express.Application) {
         };
 
         items.unshift(newItem);
-        const revision = saveItems(items, { type: "upsert", item: newItem });
-        const storageMode: "persistent_local" | "ephemeral_tmp" = STORAGE_IS_FALLBACK ? "ephemeral_tmp" : "persistent_local";
+        const revision = await saveItemsDurable(scope, items, { type: "upsert", item: newItem });
+        const { storageMode, durable } = getEffectiveStorageStatus();
         appendAuditLog(req, "file_uploaded", scope, "success", `Uploaded ${auditName(newItem.name)} (encrypted at rest).`);
-        const respBody = { success: true, persisted: true, storageMode, item: newItem, revision, message: "File encrypted and uploaded." };
+        const respBody = { success: true, persisted: durable, durable, storageMode, item: newItem, revision, message: durable ? (storageMode.startsWith("firebase_") ? "File encrypted and saved to Firebase Cloud." : "File encrypted and uploaded.") : "Saved to temporary (/tmp) storage only." };
         storeIdempotentResponse(`${scope}:upload`, req, 200, respBody);
         return { status: 200, body: respBody };
       } catch (saveErr) {
         // Roll back newly written blob if metadata save failed so no orphaned file is left behind
-        removePhysicalFileSafe(scope, storedFileName);
+        await removeEncryptedBlobDurable(scope, storedFileName);
         throw saveErr;
       }
     };
@@ -4160,18 +4621,21 @@ export function registerVaultRoutes(app: express.Application) {
 
         const cleanBase64 = base64Data.includes(",") ? base64Data.split(",")[1] : base64Data;
         const fileBuffer = Buffer.from(cleanBase64, "base64");
-        const result = commitUploadedBuffer({
-          req,
-          fileBuffer,
-          fileName,
-          name,
-          description,
-          category,
-          folder,
-          isProtected,
-          mimeType,
-          duplicateMode,
-          expectedChecksum
+        const result = await withScopeWriteLock(scope, async () => {
+          await syncScopeFromCloudIfNewer(scope, true);
+          return commitUploadedBuffer({
+            req,
+            fileBuffer,
+            fileName,
+            name,
+            description,
+            category,
+            folder,
+            isProtected,
+            mimeType,
+            duplicateMode,
+            expectedChecksum
+          });
         });
         return res.status(result.status).json(result.body);
       } catch {
@@ -4274,7 +4738,7 @@ export function registerVaultRoutes(app: express.Application) {
     });
 
     // POST Chunked Upload Complete
-    app.post(`${prefix}/upload/complete`, ...writeMiddlewares, (req, res) => {
+    app.post(`${prefix}/upload/complete`, ...writeMiddlewares, async (req, res) => {
       const body = parseVaultRequestBody(req);
       const uploadId = typeof body?.uploadId === "string" ? body.uploadId : "";
       const chunkDir = getSafeChunkUploadDir(uploadId);
@@ -4334,18 +4798,21 @@ export function registerVaultRoutes(app: express.Application) {
           return sendVaultError(res, 400, "SIZE_MISMATCH", "Uploaded file size did not match expected size. Please retry.");
         }
 
-        const result = commitUploadedBuffer({
-          req,
-          fileBuffer: fullBuffer,
-          fileName: meta.fileName,
-          name: meta.name,
-          description: meta.description,
-          category: meta.category,
-          folder: meta.folder,
-          isProtected: meta.isProtected,
-          mimeType: meta.mimeType,
-          duplicateMode: meta.duplicateMode,
-          expectedChecksum: body?.expectedChecksum || meta.expectedChecksum
+        const result = await withScopeWriteLock(scope, async () => {
+          await syncScopeFromCloudIfNewer(scope, true);
+          return commitUploadedBuffer({
+            req,
+            fileBuffer: fullBuffer,
+            fileName: meta.fileName,
+            name: meta.name,
+            description: meta.description,
+            category: meta.category,
+            folder: meta.folder,
+            isProtected: meta.isProtected,
+            mimeType: meta.mimeType,
+            duplicateMode: meta.duplicateMode,
+            expectedChecksum: body?.expectedChecksum || meta.expectedChecksum
+          });
         });
         cleanupChunkUploadDir(uploadId);
         return res.status(result.status).json(result.body);
@@ -4383,7 +4850,7 @@ export function registerVaultRoutes(app: express.Application) {
     });
 
     // GET Download Item (Accepts either Bearer Auth OR short-lived single-item ticket)
-    app.get(`${prefix}/download/:id`, (req, res) => {
+    app.get(`${prefix}/download/:id`, async (req, res) => {
       try {
         res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate, private");
         res.setHeader("X-Content-Type-Options", "nosniff");
@@ -4455,10 +4922,11 @@ export function registerVaultRoutes(app: express.Application) {
 
         if (item.storedFileName) {
           const filePath = resolvePath(item.storedFileName);
-          if (!filePath || !fs.existsSync(filePath)) {
+          const blob = await readEncryptedBlobDurable(scope, filePath, item.storedFileName);
+          if (!blob) {
             return sendVaultError(res, 404, "FILE_MISSING", "Encrypted storage file could not be located.");
           }
-          const { data, checksum } = readDecryptedVaultFile(filePath, scope);
+          const { data, checksum } = blob;
           if (item.checksum && item.checksum !== checksum) {
             appendAuditLog(req, "integrity_mismatch", scope, "failure", `Checksum mismatch detected for ${auditName(item.name)}.`);
             return sendVaultError(res, 500, "INTEGRITY_ERROR", "File integrity check failed. Refusing to serve corrupted data.");
@@ -4479,8 +4947,10 @@ export function registerVaultRoutes(app: express.Application) {
 
     // DELETE Item -> Moves to Trash by default.
     // Permanent deletion ONLY happens when ?permanent=true AND explicit confirmPermanent confirmation is supplied (admin-only).
-    app.delete(`${prefix}/items/:id`, ...writeMiddlewares, (req, res) => {
-      try {
+    app.delete(`${prefix}/items/:id`, ...writeMiddlewares, async (req, res) => {
+      return withScopeWriteLock(scope, async () => {
+        try {
+          await syncScopeFromCloudIfNewer(scope, true);
         const { id } = req.params;
         const permanent = req.query.permanent === "true" || req.query.permanent === "1";
         const confirmed = hasExplicitPermanentConfirm(req);
@@ -4498,9 +4968,9 @@ export function registerVaultRoutes(app: express.Application) {
               "Permanent deletion requires explicit administrator confirmation."
             );
           }
-          removePhysicalFileSafe(scope, item.storedFileName);
+          await removeEncryptedBlobDurable(scope, item.storedFileName);
           items.splice(index, 1);
-          const revision = saveItems(items, { type: "delete", id });
+          const revision = await saveItemsDurable(scope, items, { type: "delete", id });
           appendAuditLog(req, "item_deleted_permanent", scope, "warning", `Permanently deleted ${auditName(item.name)}.`);
           return res.json({ success: true, id, permanent: true, revision, message: "Item permanently deleted." });
         }
@@ -4523,17 +4993,20 @@ export function registerVaultRoutes(app: express.Application) {
           updatedAt: now
         };
         items[index] = trashed;
-        const revision = saveItems(items, { type: "upsert", item: trashed });
+        const revision = await saveItemsDurable(scope, items, { type: "upsert", item: trashed });
         appendAuditLog(req, "item_trashed", scope, "success", `Moved ${auditName(item.name)} to Trash.`);
         return res.json({ success: true, id, item: trashed, permanent: false, revision, message: "Moved to Trash." });
       } catch {
         return sendVaultError(res, 500, "DELETE_ERROR", "Could not delete item.");
       }
+      });
     });
 
     // POST Restore Item from Trash (auto-restores original parent folder if trashed)
-    app.post(`${prefix}/items/:id/restore`, ...writeMiddlewares, (req, res) => {
-      try {
+    app.post(`${prefix}/items/:id/restore`, ...writeMiddlewares, async (req, res) => {
+      return withScopeWriteLock(scope, async () => {
+        try {
+          await syncScopeFromCloudIfNewer(scope, true);
         const { id } = req.params;
         const items = loadItems();
         const index = items.findIndex((i) => i.id === id);
@@ -4567,7 +5040,7 @@ export function registerVaultRoutes(app: express.Application) {
                   ? { ...f, deletedAt: null, originalParentId: undefined, trashedBy: undefined, updatedAt: nowIso }
                   : f
               );
-              saveFolders(updatedFolders);
+              await saveFoldersDurable(scope, updatedFolders);
               targetFolder = trashedMatch.name;
             }
           }
@@ -4582,7 +5055,7 @@ export function registerVaultRoutes(app: express.Application) {
           updatedAt: new Date().toISOString()
         };
         items[index] = restored;
-        const revision = saveItems(items, { type: "upsert", item: restored });
+        const revision = await saveItemsDurable(scope, items, { type: "upsert", item: restored });
         appendAuditLog(req, "item_restored", scope, "success", `Restored ${auditName(restored.name)} from Trash.`);
         return res.json({
           success: true,
@@ -4594,11 +5067,14 @@ export function registerVaultRoutes(app: express.Application) {
       } catch {
         return sendVaultError(res, 500, "RESTORE_ERROR", "Could not restore item.");
       }
+      });
     });
 
     // POST Empty Trash (Admin-only, requires explicit confirmPermanent confirmation)
-    app.post(`${prefix}/trash/empty`, ...writeMiddlewares, (req, res) => {
-      try {
+    app.post(`${prefix}/trash/empty`, ...writeMiddlewares, async (req, res) => {
+      return withScopeWriteLock(scope, async () => {
+        try {
+          await syncScopeFromCloudIfNewer(scope, true);
         if (!hasExplicitPermanentConfirm(req)) {
           return sendVaultError(
             res,
@@ -4612,7 +5088,7 @@ export function registerVaultRoutes(app: express.Application) {
         let removedCount = 0;
         for (const item of items) {
           if (item.deletedAt) {
-            removePhysicalFileSafe(scope, item.storedFileName);
+            await removeEncryptedBlobDurable(scope, item.storedFileName);
             removedCount += 1;
           } else {
             remaining.push(item);
@@ -4622,9 +5098,9 @@ export function registerVaultRoutes(app: express.Application) {
         const remainingFolders = folders.filter((f) => !f.deletedAt);
         const removedFoldersCount = folders.length - remainingFolders.length;
 
-        let revision = saveItems(remaining, { type: "sync" });
+        let revision = await saveItemsDurable(scope, remaining, { type: "sync" });
         if (removedFoldersCount > 0) {
-          revision = saveFolders(remainingFolders);
+          revision = await saveFoldersDurable(scope, remainingFolders);
         }
         if (removedCount > 0 || removedFoldersCount > 0) {
           appendAuditLog(
@@ -4650,6 +5126,7 @@ export function registerVaultRoutes(app: express.Application) {
       } catch {
         return sendVaultError(res, 500, "TRASH_EMPTY_ERROR", "Could not empty Trash.");
       }
+      });
     });
   }
 
@@ -4714,8 +5191,11 @@ export function registerVaultRoutes(app: express.Application) {
   });
 
   // Comprehensive Admin Dashboard Overview (Admin-only; ZERO Secret Vault item names or metadata leaked!)
-  app.get("/api/vault/admin/overview", requireVaultAuth, requireVaultAdmin, (req, res) => {
+  app.get("/api/vault/admin/overview", requireVaultAuth, requireVaultAdmin, async (req, res) => {
     try {
+      await probeFirebaseCloud(false);
+      await syncScopeFromCloudIfNewer("main", false);
+      await syncScopeFromCloudIfNewer("secret", false);
       const currentVaultJti = (req as any).vaultSession.jti as string;
       const mainItems = loadVaultItems();
       const activeMainItems = mainItems.filter((i) => !i.deletedAt);
@@ -4856,9 +5336,14 @@ export function registerVaultRoutes(app: express.Application) {
             lastBackupAt: backupSummary.lastBackupAt,
             maxSnapshots: MAX_BACKUP_SNAPSHOTS,
             recentSnapshots: backupSummary.snapshots.slice(0, 8),
-            storageNote: storageHealth.storageMode === "ephemeral_tmp"
-              ? "Running on temporary (/tmp) storage. Connect durable cloud storage or redeploy with persistent storage to prevent loss on restart."
-              : "Encrypted local atomic storage with fsync and rotating recovery snapshots. Download critical backups regularly for off-server recovery."
+            storageNote:
+              storageHealth.storageMode === "firebase_cloud"
+                ? "Connected to Firebase Firestore + Cloud Storage (AES-256-GCM encrypted at rest) with real-time transactional sync."
+                : storageHealth.storageMode === "firebase_firestore"
+                  ? "Connected to Firebase Firestore (AES-256-GCM encrypted chunks). Grant roles/storage.objectAdmin to enable direct Cloud Storage bucket uploads."
+                  : storageHealth.storageMode === "ephemeral_tmp"
+                    ? "Running on temporary (/tmp) storage. Grant IAM access for Firebase Admin SDK or connect durable cloud storage to prevent loss on restart."
+                    : "Encrypted local atomic storage with fsync and rotating recovery snapshots. Grant IAM access to activate Firebase Cloud persistence."
           },
           security: {
             encryptionActive: keyStatus.active,
@@ -4908,15 +5393,17 @@ export function registerVaultRoutes(app: express.Application) {
   });
 
   // Read-only Storage Integrity Reconciliation (never auto-deletes files; never exposes Secret filenames)
-  app.post("/api/vault/admin/reconcile", requireVaultAuth, requireVaultAdmin, (req, res) => {
+  app.post("/api/vault/admin/reconcile", requireVaultAuth, requireVaultAdmin, async (req, res) => {
     try {
+      await probeFirebaseCloud(true);
+      await ensureCloudSeededOnce();
       const storageHealth = computeStorageHealthReport();
       appendAuditLog(
         req,
         "storage_integrity_checked",
         "system",
         storageHealth.status === "healthy" ? "success" : "warning",
-        `Integrity scan complete: ${storageHealth.missingFilesCount} missing ref(s), ${storageHealth.orphanedFilesCount} orphaned file(s), mode=${storageHealth.storageMode}.`
+        `Integrity scan complete: ${storageHealth.missingFilesCount} missing ref(s), ${storageHealth.orphanedFilesCount} orphaned file(s), mode=${storageHealth.storageMode}, cloud=${storageHealth.cloudHealth.status}.`
       );
       return res.json({ success: true, storageHealth });
     } catch {
@@ -5498,12 +5985,16 @@ export function registerVaultRoutes(app: express.Application) {
     const vaultJti = payload.vJti;
     const secretJti = payload.pJti;
     secretSseClients.set(res, { vaultJti, secretJti, vaultExpiresAt: vExp, secretExpiresAt: sExp });
+    const lastRev = parseLastEventRevision(req);
+    const replayed = replayMissedSseEvents(res, secretSseReplayBuffer, lastRev);
 
-    res.write("retry: 2500\n\n");
+    res.write("retry: 2000\n\n");
     res.write(
-      `event: connected\ndata: ${JSON.stringify({
+      `id: ${secretRevision}\nevent: connected\ndata: ${JSON.stringify({
         status: "connected",
         revision: secretRevision,
+        replayedCount: replayed >= 0 ? replayed : 0,
+        needsFullSync: replayed < 0 || (lastRev > 0 && lastRev < secretRevision && replayed === 0),
         expiresAt: sExp,
         expiresIn: Math.max(0, Math.round((sExp - now) / 1000)),
         timestamp: now

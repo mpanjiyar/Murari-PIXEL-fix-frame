@@ -602,9 +602,13 @@ export const VaultDashboardPanel: React.FC<VaultDashboardPanelProps> = ({
                     <HardDrive size={14} className={overview.storageHealth.status === 'healthy' ? p.accentText : ''} />
                     <span className={overview.storageHealth.status === 'healthy' ? p.heading : ''}>
                       Storage Backend:{' '}
-                      {overview.storageHealth.storageMode === 'ephemeral_tmp'
-                        ? 'Temporary (/tmp) — Warning'
-                        : 'Persistent Local Disk'}
+                      {overview.storageHealth.storageMode === 'firebase_cloud'
+                        ? 'Firebase Firestore + Cloud Storage (Durable)'
+                        : overview.storageHealth.storageMode === 'firebase_firestore'
+                          ? 'Firebase Firestore (Durable)'
+                          : overview.storageHealth.storageMode === 'ephemeral_tmp'
+                            ? 'Temporary (/tmp) — Warning'
+                            : 'Persistent Local Disk'}
                     </span>
                   </div>
                   <button

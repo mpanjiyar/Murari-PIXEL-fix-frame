@@ -195,7 +195,7 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
   const mainStreamTicketRef = useRef<string | null>(null);
   const secretStreamTicketRef = useRef<string | null>(null);
   const lastFocusSyncRef = useRef<number>(0);
-  const [storageMode, setStorageMode] = useState<'persistent_local' | 'ephemeral_tmp' | null>(null);
+  const [storageMode, setStorageMode] = useState<'firebase_cloud' | 'firebase_firestore' | 'persistent_local' | 'ephemeral_tmp' | null>(null);
   const [sseReconnectNonce, setSseReconnectNonce] = useState(0);
 
   // Admin elevation modal (for viewer sessions)
@@ -241,6 +241,8 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
   const [secretFolders, setSecretFolders] = useState<VaultFolder[]>([]);
   const [secretRevision, setSecretRevision] = useState<number>(0);
   const secretRevisionRef = useRef<number>(0);
+  const mainSyncInFlightRef = useRef<boolean>(false);
+  const secretSyncInFlightRef = useRef<boolean>(false);
 
   // Navigation & view state
   const [activeView, setActiveView] = useState<string>('ALL');
@@ -334,7 +336,7 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
         setSecretInitialized(Boolean(res.data.secretInitialized));
         setAdminResetAvailable(Boolean(res.data.adminResetAvailable));
         setOwnerGoogleResetAvailable(res.data.ownerGoogleResetAvailable !== false);
-        if (res.data.storageMode === 'ephemeral_tmp' || res.data.storageMode === 'persistent_local') {
+        if (['firebase_cloud', 'firebase_firestore', 'ephemeral_tmp', 'persistent_local'].includes(res.data.storageMode)) {
           setStorageMode(res.data.storageMode);
         }
         setMainAuthError(null);
@@ -356,7 +358,7 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
         setSecretInitialized(Boolean(res.data.secretInitialized));
         setAdminResetAvailable(Boolean(res.data.adminResetAvailable));
         setOwnerGoogleResetAvailable(res.data.ownerGoogleResetAvailable !== false);
-        if (res.data.storageMode === 'ephemeral_tmp' || res.data.storageMode === 'persistent_local') {
+        if (['firebase_cloud', 'firebase_firestore', 'ephemeral_tmp', 'persistent_local'].includes(res.data.storageMode)) {
           setStorageMode(res.data.storageMode);
         }
       }
@@ -498,98 +500,110 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
   const syncMainVault = useCallback(async (forceFull = false, passive = false) => {
     const token = vaultTokenRef.current;
     if (!token) return;
+    if (passive && mainSyncInFlightRef.current) return;
     if (typeof navigator !== 'undefined' && navigator.onLine === false) {
       setSyncStatus('offline');
       return;
     }
+    mainSyncInFlightRef.current = true;
     if (!passive) {
       setIsSyncing(true);
       setSyncStatus('syncing');
     }
-    const rev = mainRevisionRef.current;
-    const url = !forceFull && rev > 0 ? `/api/vault/items?since=${rev}` : '/api/vault/items';
-    const res = await vaultRequest(url, { token, retry: true, passive });
-    if (!passive) setIsSyncing(false);
-    if (res.status === 401) {
-      if (passive) {
-        const verifyRes = await vaultRequest('/api/vault/verify-token', {
-          method: 'GET',
-          token,
-          retry: false,
-          passive: true
-        });
-        if (verifyRes.ok && verifyRes.data?.valid) return;
+    try {
+      const rev = mainRevisionRef.current;
+      const url = !forceFull && rev > 0 ? `/api/vault/items?since=${rev}` : '/api/vault/items';
+      const res = await vaultRequest(url, { token, retry: true, passive });
+      if (res.status === 401) {
+        if (passive) {
+          const verifyRes = await vaultRequest('/api/vault/verify-token', {
+            method: 'GET',
+            token,
+            retry: false,
+            passive: true
+          });
+          if (verifyRes.ok && verifyRes.data?.valid) return;
+        }
+        clearMainSession('Your Vault session expired. Please sign in again.', true);
+        return;
       }
-      clearMainSession('Your Vault session expired. Please sign in again.', true);
-      return;
+      if (!res.ok || !res.data) {
+        setSyncStatus(res.networkError ? 'offline' : 'live');
+        return;
+      }
+      if (['firebase_cloud', 'firebase_firestore', 'ephemeral_tmp', 'persistent_local'].includes(res.data.storageMode)) {
+        setStorageMode(res.data.storageMode);
+      }
+      const incomingRev = typeof res.data.revision === 'number' ? res.data.revision : 0;
+      const isFreshRevision = incomingRev === 0 || incomingRev >= mainRevisionRef.current;
+      if (!res.data.unchanged && isFreshRevision) {
+        if (Array.isArray(res.data.items)) setMainItems(res.data.items);
+        if (Array.isArray(res.data.folders)) setMainFolders(res.data.folders);
+      }
+      if (incomingRev > mainRevisionRef.current) {
+        mainRevisionRef.current = incomingRev;
+        setMainRevision(incomingRev);
+      }
+      if (!passive && typeof res.data.expiresAt === 'number') {
+        const serverNow = typeof res.data.serverTime === 'number' ? res.data.serverTime : Date.now();
+        const offset = serverNow - Date.now();
+        const localExp = res.data.expiresAt - offset;
+        vaultExpiresAtRef.current = localExp;
+        setVaultExpiresAt(localExp);
+        setVaultRemainingSec(Math.max(0, Math.round((localExp - Date.now()) / 1000)));
+      }
+      setSyncStatus('live');
+    } finally {
+      mainSyncInFlightRef.current = false;
+      if (!passive) setIsSyncing(false);
     }
-    if (!res.ok || !res.data) {
-      setSyncStatus(res.networkError ? 'offline' : 'live');
-      return;
-    }
-    if (res.data.storageMode === 'ephemeral_tmp' || res.data.storageMode === 'persistent_local') {
-      setStorageMode(res.data.storageMode);
-    }
-    const incomingRev = typeof res.data.revision === 'number' ? res.data.revision : 0;
-    const isFreshRevision = incomingRev === 0 || incomingRev >= mainRevisionRef.current;
-    if (!res.data.unchanged && isFreshRevision) {
-      if (Array.isArray(res.data.items)) setMainItems(res.data.items);
-      if (Array.isArray(res.data.folders)) setMainFolders(res.data.folders);
-    }
-    if (incomingRev > mainRevisionRef.current) {
-      mainRevisionRef.current = incomingRev;
-      setMainRevision(incomingRev);
-    }
-    if (!passive && typeof res.data.expiresAt === 'number') {
-      const serverNow = typeof res.data.serverTime === 'number' ? res.data.serverTime : Date.now();
-      const offset = serverNow - Date.now();
-      const localExp = res.data.expiresAt - offset;
-      vaultExpiresAtRef.current = localExp;
-      setVaultExpiresAt(localExp);
-      setVaultRemainingSec(Math.max(0, Math.round((localExp - Date.now()) / 1000)));
-    }
-    setSyncStatus('live');
   }, [clearMainSession]);
 
   const syncSecretVault = useCallback(async (forceFull = false, passive = false) => {
     const token = vaultTokenRef.current;
     const sToken = privateTokenRef.current;
     if (!token || !sToken) return;
-    const rev = secretRevisionRef.current;
-    const url = !forceFull && rev > 0
-      ? `/api/vault/private-folder/items?since=${rev}`
-      : '/api/vault/private-folder/items';
-    const res = await vaultRequest(url, { token, privateToken: sToken, retry: true, passive });
-    if (res.status === 401) {
-      if (res.code === 'VAULT_AUTH_REQUIRED') {
-        clearMainSession('Your Vault session expired. Please sign in again.', true);
-      } else {
-        clearSecretSession('Secret Vault session expired. Enter password to unlock.', true);
+    if (passive && secretSyncInFlightRef.current) return;
+    secretSyncInFlightRef.current = true;
+    try {
+      const rev = secretRevisionRef.current;
+      const url = !forceFull && rev > 0
+        ? `/api/vault/private-folder/items?since=${rev}`
+        : '/api/vault/private-folder/items';
+      const res = await vaultRequest(url, { token, privateToken: sToken, retry: true, passive });
+      if (res.status === 401) {
+        if (res.code === 'VAULT_AUTH_REQUIRED') {
+          clearMainSession('Your Vault session expired. Please sign in again.', true);
+        } else {
+          clearSecretSession('Secret Vault session expired. Enter password to unlock.', true);
+        }
+        return;
       }
-      return;
-    }
-    if (res.status === 403) {
-      clearSecretSession('Administrator access is required for Secret Vault.', true);
-      return;
-    }
-    if (res.ok && res.data) {
-      const incomingRev = typeof res.data.revision === 'number' ? res.data.revision : 0;
-      const isFreshRevision = incomingRev === 0 || incomingRev >= secretRevisionRef.current;
-      if (!res.data.unchanged && isFreshRevision) {
-        if (Array.isArray(res.data.items)) setSecretItems(res.data.items);
-        if (Array.isArray(res.data.folders)) setSecretFolders(res.data.folders);
+      if (res.status === 403) {
+        clearSecretSession('Administrator access is required for Secret Vault.', true);
+        return;
       }
-      if (incomingRev > secretRevisionRef.current) {
-        secretRevisionRef.current = incomingRev;
-        setSecretRevision(incomingRev);
+      if (res.ok && res.data) {
+        const incomingRev = typeof res.data.revision === 'number' ? res.data.revision : 0;
+        const isFreshRevision = incomingRev === 0 || incomingRev >= secretRevisionRef.current;
+        if (!res.data.unchanged && isFreshRevision) {
+          if (Array.isArray(res.data.items)) setSecretItems(res.data.items);
+          if (Array.isArray(res.data.folders)) setSecretFolders(res.data.folders);
+        }
+        if (incomingRev > secretRevisionRef.current) {
+          secretRevisionRef.current = incomingRev;
+          setSecretRevision(incomingRev);
+        }
+        if (!passive && typeof res.data.expiresAt === 'number') {
+          const serverNow = typeof res.data.serverTime === 'number' ? res.data.serverTime : Date.now();
+          const localExp = res.data.expiresAt - (serverNow - Date.now());
+          privateExpiresAtRef.current = localExp;
+          setPrivateExpiresAt(localExp);
+          setSecretRemainingSec(Math.max(0, Math.round((localExp - Date.now()) / 1000)));
+        }
       }
-      if (!passive && typeof res.data.expiresAt === 'number') {
-        const serverNow = typeof res.data.serverTime === 'number' ? res.data.serverTime : Date.now();
-        const localExp = res.data.expiresAt - (serverNow - Date.now());
-        privateExpiresAtRef.current = localExp;
-        setPrivateExpiresAt(localExp);
-        setSecretRemainingSec(Math.max(0, Math.round((localExp - Date.now()) / 1000)));
-      }
+    } finally {
+      secretSyncInFlightRef.current = false;
     }
   }, [clearMainSession, clearSecretSession]);
 
@@ -900,7 +914,8 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
         ticket = ticketRes.data.ticket;
       }
 
-      es = new EventSource(`/api/vault/events?ticket=${encodeURIComponent(ticket)}`, {
+      const lastMainId = mainRevisionRef.current > 0 ? `&lastEventId=${encodeURIComponent(String(mainRevisionRef.current))}` : '';
+      es = new EventSource(`/api/vault/events?ticket=${encodeURIComponent(ticket)}${lastMainId}`, {
         withCredentials: true
       });
       es.addEventListener('connected', (ev: MessageEvent) => {
@@ -910,16 +925,17 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
         restartPoll(10000);
         try {
           const payload = JSON.parse(ev.data);
-          if (typeof payload.revision === 'number' && payload.revision !== mainRevisionRef.current) {
-            void syncMainVault(false, true);
+          if (payload.needsFullSync || (typeof payload.revision === 'number' && payload.revision !== mainRevisionRef.current)) {
+            void syncMainVault(Boolean(payload.needsFullSync), true);
           }
         } catch { /* ignore */ }
       });
       es.addEventListener('vault:item_upsert', (ev: MessageEvent) => {
         try {
           const payload = JSON.parse(ev.data);
+          if (typeof payload.revision === 'number' && payload.revision < mainRevisionRef.current) return;
           if (payload.item) setMainItems((prev) => upsertItemList(prev, payload.item));
-          if (typeof payload.revision === 'number') {
+          if (typeof payload.revision === 'number' && payload.revision > mainRevisionRef.current) {
             mainRevisionRef.current = payload.revision;
             setMainRevision(payload.revision);
           }
@@ -928,8 +944,9 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
       es.addEventListener('vault:item_delete', (ev: MessageEvent) => {
         try {
           const payload = JSON.parse(ev.data);
+          if (typeof payload.revision === 'number' && payload.revision < mainRevisionRef.current) return;
           if (payload.id) setMainItems((prev) => prev.filter((it) => it.id !== payload.id));
-          if (typeof payload.revision === 'number') {
+          if (typeof payload.revision === 'number' && payload.revision > mainRevisionRef.current) {
             mainRevisionRef.current = payload.revision;
             setMainRevision(payload.revision);
           }
@@ -938,8 +955,9 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
       es.addEventListener('vault:items_sync', (ev: MessageEvent) => {
         try {
           const payload = JSON.parse(ev.data);
+          if (typeof payload.revision === 'number' && payload.revision < mainRevisionRef.current) return;
           if (Array.isArray(payload.items)) setMainItems(payload.items);
-          if (typeof payload.revision === 'number') {
+          if (typeof payload.revision === 'number' && payload.revision > mainRevisionRef.current) {
             mainRevisionRef.current = payload.revision;
             setMainRevision(payload.revision);
           }
@@ -948,8 +966,9 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
       es.addEventListener('vault:folders_sync', (ev: MessageEvent) => {
         try {
           const payload = JSON.parse(ev.data);
+          if (typeof payload.revision === 'number' && payload.revision < mainRevisionRef.current) return;
           if (Array.isArray(payload.folders)) setMainFolders(payload.folders);
-          if (typeof payload.revision === 'number') {
+          if (typeof payload.revision === 'number' && payload.revision > mainRevisionRef.current) {
             mainRevisionRef.current = payload.revision;
             setMainRevision(payload.revision);
           }
@@ -1055,7 +1074,8 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
         ticket = ticketRes.data.ticket;
       }
 
-      es = new EventSource(`/api/vault/private-folder/events?ticket=${encodeURIComponent(ticket)}`, {
+      const lastSecretId = secretRevisionRef.current > 0 ? `&lastEventId=${encodeURIComponent(String(secretRevisionRef.current))}` : '';
+      es = new EventSource(`/api/vault/private-folder/events?ticket=${encodeURIComponent(ticket)}${lastSecretId}`, {
         withCredentials: true
       });
       es.addEventListener('connected', (ev: MessageEvent) => {
@@ -1063,16 +1083,17 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
         restartPoll(10000);
         try {
           const payload = JSON.parse(ev.data);
-          if (typeof payload.revision === 'number' && payload.revision !== secretRevisionRef.current) {
-            void syncSecretVault(false, true);
+          if (payload.needsFullSync || (typeof payload.revision === 'number' && payload.revision !== secretRevisionRef.current)) {
+            void syncSecretVault(Boolean(payload.needsFullSync), true);
           }
         } catch { /* ignore */ }
       });
       es.addEventListener('private:item_upsert', (ev: MessageEvent) => {
         try {
           const payload = JSON.parse(ev.data);
+          if (typeof payload.revision === 'number' && payload.revision < secretRevisionRef.current) return;
           if (payload.item) setSecretItems((prev) => upsertItemList(prev, payload.item));
-          if (typeof payload.revision === 'number') {
+          if (typeof payload.revision === 'number' && payload.revision > secretRevisionRef.current) {
             secretRevisionRef.current = payload.revision;
             setSecretRevision(payload.revision);
           }
@@ -1081,8 +1102,9 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
       es.addEventListener('private:item_delete', (ev: MessageEvent) => {
         try {
           const payload = JSON.parse(ev.data);
+          if (typeof payload.revision === 'number' && payload.revision < secretRevisionRef.current) return;
           if (payload.id) setSecretItems((prev) => prev.filter((it) => it.id !== payload.id));
-          if (typeof payload.revision === 'number') {
+          if (typeof payload.revision === 'number' && payload.revision > secretRevisionRef.current) {
             secretRevisionRef.current = payload.revision;
             setSecretRevision(payload.revision);
           }
@@ -1091,8 +1113,9 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
       es.addEventListener('private:items_sync', (ev: MessageEvent) => {
         try {
           const payload = JSON.parse(ev.data);
+          if (typeof payload.revision === 'number' && payload.revision < secretRevisionRef.current) return;
           if (Array.isArray(payload.items)) setSecretItems(payload.items);
-          if (typeof payload.revision === 'number') {
+          if (typeof payload.revision === 'number' && payload.revision > secretRevisionRef.current) {
             secretRevisionRef.current = payload.revision;
             setSecretRevision(payload.revision);
           }
@@ -1101,8 +1124,9 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
       es.addEventListener('private:folders_sync', (ev: MessageEvent) => {
         try {
           const payload = JSON.parse(ev.data);
+          if (typeof payload.revision === 'number' && payload.revision < secretRevisionRef.current) return;
           if (Array.isArray(payload.folders)) setSecretFolders(payload.folders);
-          if (typeof payload.revision === 'number') {
+          if (typeof payload.revision === 'number' && payload.revision > secretRevisionRef.current) {
             secretRevisionRef.current = payload.revision;
             setSecretRevision(payload.revision);
           }
@@ -1457,27 +1481,35 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
       queueOfflineOp({ scope, method: 'POST', url, body: requestBody, label: payload.name });
       return { ok: false, error: 'Network error: queued for automatic retry. Reconnect before closing this tab.' };
     }
-    if (!res.ok || !res.data?.item || res.data?.persisted === false) {
-      return { ok: false, error: res.errorMessage || 'Backend did not confirm permanent persistence. Please retry.' };
+    if (!res.ok || !res.data?.item) {
+      return { ok: false, error: res.errorMessage || 'Backend did not confirm save. Please retry.' };
+    }
+    const isEphemeral = res.data?.storageMode === 'ephemeral_tmp' || res.data?.durable === false;
+    if (['firebase_cloud', 'firebase_firestore', 'ephemeral_tmp', 'persistent_local'].includes(res.data?.storageMode)) {
+      setStorageMode(res.data.storageMode);
     }
     recordUserActivity(true);
     const saved: VaultItem = res.data.item;
     if (isSecretScopeActive) {
       setSecretItems((prev) => upsertItemList(prev, saved));
-      if (typeof res.data.revision === 'number') {
+      if (typeof res.data.revision === 'number' && res.data.revision > secretRevisionRef.current) {
         secretRevisionRef.current = res.data.revision;
         setSecretRevision(res.data.revision);
       }
       publishVaultBroadcast({ sourceId: sourceIdRef.current, scope: 'private', action: 'upsert', item: saved, timestamp: Date.now() });
     } else {
       setMainItems((prev) => upsertItemList(prev, saved));
-      if (typeof res.data.revision === 'number') {
+      if (typeof res.data.revision === 'number' && res.data.revision > mainRevisionRef.current) {
         mainRevisionRef.current = res.data.revision;
         setMainRevision(res.data.revision);
       }
       publishVaultBroadcast({ sourceId: sourceIdRef.current, scope: 'vault', action: 'upsert', item: saved, timestamp: Date.now() });
     }
-    showToast('success', payload.id ? 'Note saved to server.' : 'Encrypted note saved to server.');
+    if (isEphemeral) {
+      showToast('error', 'Saved temporarily to /tmp only — NOT durable across restarts or redeploys until cloud storage is connected.');
+    } else {
+      showToast('success', payload.id ? 'Note saved to server.' : 'Encrypted note saved to server.');
+    }
     return { ok: true };
   };
 
@@ -1504,14 +1536,14 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
     const updated: VaultItem = res.data.item;
     if (isSecretScopeActive) {
       setSecretItems((prev) => upsertItemList(prev, updated));
-      if (typeof res.data.revision === 'number') {
+      if (typeof res.data.revision === 'number' && res.data.revision > secretRevisionRef.current) {
         secretRevisionRef.current = res.data.revision;
         setSecretRevision(res.data.revision);
       }
       publishVaultBroadcast({ sourceId: sourceIdRef.current, scope: 'private', action: 'upsert', item: updated, timestamp: Date.now() });
     } else {
       setMainItems((prev) => upsertItemList(prev, updated));
-      if (typeof res.data.revision === 'number') {
+      if (typeof res.data.revision === 'number' && res.data.revision > mainRevisionRef.current) {
         mainRevisionRef.current = res.data.revision;
         setMainRevision(res.data.revision);
       }
@@ -1547,14 +1579,14 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
         const trashed: VaultItem = res.data.item;
         if (isSecretScopeActive) {
           setSecretItems((prev) => upsertItemList(prev, trashed));
-          if (typeof res.data?.revision === 'number') {
+          if (typeof res.data?.revision === 'number' && res.data.revision > secretRevisionRef.current) {
             secretRevisionRef.current = res.data.revision;
             setSecretRevision(res.data.revision);
           }
           publishVaultBroadcast({ sourceId: sourceIdRef.current, scope: 'private', action: 'upsert', item: trashed, timestamp: Date.now() });
         } else {
           setMainItems((prev) => upsertItemList(prev, trashed));
-          if (typeof res.data?.revision === 'number') {
+          if (typeof res.data?.revision === 'number' && res.data.revision > mainRevisionRef.current) {
             mainRevisionRef.current = res.data.revision;
             setMainRevision(res.data.revision);
           }
@@ -1582,7 +1614,7 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
     if (isSecretScopeActive) {
       setSecretItems((prev) => upsertItemList(prev, restored));
       if (Array.isArray(res.data.folders)) setSecretFolders(res.data.folders);
-      if (typeof res.data.revision === 'number') {
+      if (typeof res.data.revision === 'number' && res.data.revision > secretRevisionRef.current) {
         secretRevisionRef.current = res.data.revision;
         setSecretRevision(res.data.revision);
       }
@@ -1590,7 +1622,7 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
     } else {
       setMainItems((prev) => upsertItemList(prev, restored));
       if (Array.isArray(res.data.folders)) setMainFolders(res.data.folders);
-      if (typeof res.data.revision === 'number') {
+      if (typeof res.data.revision === 'number' && res.data.revision > mainRevisionRef.current) {
         mainRevisionRef.current = res.data.revision;
         setMainRevision(res.data.revision);
       }
@@ -1615,7 +1647,7 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
     if (isSecretScopeActive) {
       if (Array.isArray(res.data?.folders)) setSecretFolders(res.data.folders);
       if (Array.isArray(res.data?.items)) setSecretItems(res.data.items);
-      if (typeof res.data?.revision === 'number') {
+      if (typeof res.data?.revision === 'number' && res.data.revision > secretRevisionRef.current) {
         secretRevisionRef.current = res.data.revision;
         setSecretRevision(res.data.revision);
       }
@@ -1623,7 +1655,7 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
     } else {
       if (Array.isArray(res.data?.folders)) setMainFolders(res.data.folders);
       if (Array.isArray(res.data?.items)) setMainItems(res.data.items);
-      if (typeof res.data?.revision === 'number') {
+      if (typeof res.data?.revision === 'number' && res.data.revision > mainRevisionRef.current) {
         mainRevisionRef.current = res.data.revision;
         setMainRevision(res.data.revision);
       }
@@ -1647,15 +1679,19 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
       },
       retry: false
     });
-    if (!res.ok || res.data?.persisted === false) {
-      return { ok: false, error: res.errorMessage || 'Backend did not confirm permanent persistence. Please retry.' };
+    if (!res.ok) {
+      return { ok: false, error: res.errorMessage || 'Backend did not confirm folder save. Please retry.' };
+    }
+    const isEphemeral = res.data?.storageMode === 'ephemeral_tmp' || res.data?.durable === false;
+    if (['firebase_cloud', 'firebase_firestore', 'ephemeral_tmp', 'persistent_local'].includes(res.data?.storageMode)) {
+      setStorageMode(res.data.storageMode);
     }
     recordUserActivity(true);
     if (Array.isArray(res.data?.folders)) {
       if (isSecretScopeActive) {
         setSecretFolders(res.data.folders);
         if (Array.isArray(res.data.items)) setSecretItems(res.data.items);
-        if (typeof res.data.revision === 'number') {
+        if (typeof res.data.revision === 'number' && res.data.revision > secretRevisionRef.current) {
           secretRevisionRef.current = res.data.revision;
           setSecretRevision(res.data.revision);
         }
@@ -1666,7 +1702,7 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
       } else {
         setMainFolders(res.data.folders);
         if (Array.isArray(res.data.items)) setMainItems(res.data.items);
-        if (typeof res.data.revision === 'number') {
+        if (typeof res.data.revision === 'number' && res.data.revision > mainRevisionRef.current) {
           mainRevisionRef.current = res.data.revision;
           setMainRevision(res.data.revision);
         }
@@ -1676,7 +1712,11 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
         }
       }
     }
-    showToast('success', isEdit ? 'Folder updated and saved.' : 'Folder created and saved.');
+    if (isEphemeral) {
+      showToast('error', 'Folder saved temporarily to /tmp only — NOT durable until cloud storage is connected.');
+    } else {
+      showToast('success', isEdit ? 'Folder updated and saved.' : 'Folder created and saved.');
+    }
     return { ok: true };
   };
 
@@ -1701,7 +1741,7 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
         if (isSecretScopeActive) {
           if (Array.isArray(res.data?.folders)) setSecretFolders(res.data.folders);
           if (Array.isArray(res.data?.items)) setSecretItems(res.data.items);
-          if (typeof res.data?.revision === 'number') {
+          if (typeof res.data?.revision === 'number' && res.data.revision > secretRevisionRef.current) {
             secretRevisionRef.current = res.data.revision;
             setSecretRevision(res.data.revision);
           }
@@ -1710,7 +1750,7 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
         } else {
           if (Array.isArray(res.data?.folders)) setMainFolders(res.data.folders);
           if (Array.isArray(res.data?.items)) setMainItems(res.data.items);
-          if (typeof res.data?.revision === 'number') {
+          if (typeof res.data?.revision === 'number' && res.data.revision > mainRevisionRef.current) {
             mainRevisionRef.current = res.data.revision;
             setMainRevision(res.data.revision);
           }
@@ -2330,20 +2370,35 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
-            <div className={`hidden sm:flex items-center gap-1.5 text-xs font-medium px-2.5 h-9 whitespace-nowrap shrink-0 ${p.muted}`}>
+            <div
+              title={
+                syncStatus === 'offline'
+                  ? 'Offline — changes are queued locally until reconnected'
+                  : storageMode === 'firebase_cloud' || storageMode === 'firebase_firestore'
+                    ? 'Live real-time sync backed by durable cloud storage'
+                    : storageMode === 'persistent_local'
+                      ? 'Live sync on server disk — enable cloud storage IAM access for multi-instance replication'
+                      : 'Live real-time sync'
+              }
+              className={`flex items-center gap-1.5 text-[11px] sm:text-xs font-medium px-1.5 sm:px-2.5 h-8 sm:h-9 whitespace-nowrap shrink-0 ${p.muted}`}
+            >
               {syncStatus === 'offline' ? (
                 <WifiOff size={13} className={p.isMono ? '' : p.isLight ? 'text-amber-700' : 'text-amber-400'} />
-              ) : isSyncing ? (
+              ) : isSyncing || syncStatus === 'syncing' ? (
                 <RefreshCw size={13} className={`animate-spin ${p.accentText}`} />
               ) : (
                 <Wifi size={13} className={p.isMono ? '' : p.isLight ? 'text-emerald-700' : 'text-emerald-400'} />
               )}
-              <span>
+              <span className="hidden sm:inline">
                 {syncStatus === 'offline'
                   ? `Offline${offlineQueue.length > 0 ? ` (${offlineQueue.length})` : ''}`
-                  : isSyncing
-                    ? 'Syncing'
-                    : 'Synced'}
+                  : isSyncing || syncStatus === 'syncing'
+                    ? 'Syncing…'
+                    : storageMode === 'firebase_cloud' || storageMode === 'firebase_firestore'
+                      ? 'Cloud Live'
+                      : storageMode === 'persistent_local'
+                        ? 'Synced (Local)'
+                        : 'Synced'}
               </span>
             </div>
 
@@ -2677,12 +2732,20 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
                 </div>
               )}
 
-              {/* Ephemeral Storage Notice */}
+              {/* Ephemeral or Local-Only Storage Notice */}
               {storageMode === 'ephemeral_tmp' && (
                 <div className={`flex items-start gap-2.5 px-4 py-2.5 rounded-xl border text-xs ${p.warningBox}`}>
                   <AlertCircle size={15} className="shrink-0 mt-0.5" />
                   <span>
                     Temporary storage mode (/tmp) is active on this host. Files may not persist across server restarts or redeploys until durable cloud storage is connected.
+                  </span>
+                </div>
+              )}
+              {storageMode === 'persistent_local' && (
+                <div className={`flex items-start gap-2.5 px-4 py-2.5 rounded-xl border text-xs ${p.infoBox}`}>
+                  <AlertCircle size={15} className={`shrink-0 mt-0.5 ${p.accentText}`} />
+                  <span>
+                    Saved to local server storage with live multi-session sync. Cloud replication across redeploys activates once Firebase cloud permissions are enabled.
                   </span>
                 </div>
               )}

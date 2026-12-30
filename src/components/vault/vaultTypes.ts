@@ -110,8 +110,27 @@ export interface VaultBackupSnapshot {
   checksum: string;
 }
 
+export type VaultStorageMode =
+  | 'firebase_cloud'
+  | 'firebase_firestore'
+  | 'persistent_local'
+  | 'ephemeral_tmp';
+
+export interface VaultCloudHealth {
+  status: 'firebase_cloud' | 'firebase_firestore' | 'permission_denied' | 'unavailable' | 'uninitialized';
+  firestoreConnected: boolean;
+  storageBucketConnected: boolean;
+  projectId: string;
+  databaseId: string;
+  storageBucket: string;
+  lastCheckedAt: string | null;
+  lastErrorCode: string | null;
+  lastErrorMessage: string | null;
+}
+
 export interface VaultStorageHealth {
-  storageMode: 'persistent_local' | 'ephemeral_tmp';
+  storageMode: VaultStorageMode;
+  cloudHealth?: VaultCloudHealth;
   writable: boolean;
   status: 'healthy' | 'warning' | 'degraded';
   diskTotalBytes: number | null;
@@ -297,6 +316,24 @@ export function formatExactDate(iso?: string | number): string {
 export function upsertItemList(list: VaultItem[], incoming: VaultItem): VaultItem[] {
   const idx = list.findIndex((it) => it.id === incoming.id);
   if (idx === -1) return [incoming, ...list];
+  const existing = list[idx];
+  const existingRev = typeof existing.revision === 'number' ? existing.revision : 0;
+  const incomingRev = typeof incoming.revision === 'number' ? incoming.revision : 0;
+  if (existingRev > 0 && incomingRev > 0 && incomingRev < existingRev) {
+    return list;
+  }
+  const existingTime = existing.updatedAt ? Date.parse(existing.updatedAt) : 0;
+  const incomingTime = incoming.updatedAt ? Date.parse(incoming.updatedAt) : 0;
+  if (
+    existingRev === incomingRev &&
+    Number.isFinite(existingTime) &&
+    Number.isFinite(incomingTime) &&
+    existingTime > 0 &&
+    incomingTime > 0 &&
+    incomingTime < existingTime
+  ) {
+    return list;
+  }
   const next = [...list];
   next[idx] = incoming;
   return next;
