@@ -30,8 +30,11 @@ import {
   Radio,
   Loader2,
   AlertTriangle,
-  Folder
+  Folder,
+  CloudUpload,
+  ExternalLink
 } from 'lucide-react';
+import { uploadVaultBackupToGoogleDrive, type DriveBackupResult } from '../lib/vaultGoogleDriveBackup';
 import {
   VaultItem,
   VaultFolder,
@@ -52,7 +55,9 @@ import {
   upsertItemList,
   createClientRequestId,
   publishVaultBroadcast,
-  subscribeVaultBroadcast
+  subscribeVaultBroadcast,
+  computeLocalSessionDeadline,
+  VAULT_INACTIVITY_TIMEOUT_MS
 } from './vault/vaultTypes';
 import { vaultRequest, fetchVaultBlob, extractVaultErrorMessage } from './vault/vaultApi';
 import { getVaultPalette } from './vault/vaultTheme';
@@ -168,6 +173,9 @@ export const AdminVaultManager: React.FC<AdminVaultManagerProps> = ({ adminKey, 
   const [creatingBackup, setCreatingBackup] = useState(false);
   const [confirmRestoreSnap, setConfirmRestoreSnap] = useState<VaultBackupSnapshot | null>(null);
   const [restoringSnapId, setRestoringSnapId] = useState<string | null>(null);
+  const [confirmDriveBackup, setConfirmDriveBackup] = useState(false);
+  const [backingUpToDrive, setBackingUpToDrive] = useState(false);
+  const [lastDriveBackup, setLastDriveBackup] = useState<DriveBackupResult | null>(null);
 
   // Modals (scope-aware!)
   const [editorState, setEditorState] = useState<{ scope: VaultScope; item: VaultItem | null } | null>(null);
@@ -273,12 +281,12 @@ export const AdminVaultManager: React.FC<AdminVaultManagerProps> = ({ adminKey, 
       setVaultToken(data.token);
       tokenRef.current = data.token;
       setUserRole(data.role === 'viewer' ? 'viewer' : 'admin');
-      const exp = typeof data.expiresAt === 'number'
-        ? data.expiresAt
-        : Date.now() + ((Number(data.expiresIn) || 300) * 1000);
+      const now = Date.now();
+      const configuredMainMs = Math.max(1, Number(data.settings?.mainTimeoutMinutes) || vaultSettings.mainTimeoutMinutes || 5) * 60 * 1000;
+      const exp = computeLocalSessionDeadline(data, configuredMainMs, 'main', now);
       setExpiresAt(exp);
       expiresAtRef.current = exp;
-      setRemainingSec(Math.max(0, Math.ceil((exp - Date.now()) / 1000)));
+      setRemainingSec(Math.max(0, Math.ceil((exp - now) / 1000)));
       setAuthError(null);
       setAuthNeedsReload(false);
       setInitialized(true);
@@ -309,12 +317,12 @@ export const AdminVaultManager: React.FC<AdminVaultManagerProps> = ({ adminKey, 
       const tok = data.privateToken || data.token;
       setSecretToken(tok);
       secretTokenRef.current = tok;
-      const exp = typeof data.expiresAt === 'number'
-        ? data.expiresAt
-        : Date.now() + ((Number(data.expiresIn) || 300) * 1000);
+      const now = Date.now();
+      const configuredSecretMs = Math.max(1, vaultSettings.secretTimeoutMinutes || 5) * 60 * 1000;
+      const exp = computeLocalSessionDeadline(data, configuredSecretMs, 'main', now);
       setSecretExpiresAt(exp);
       secretExpiresAtRef.current = exp;
-      setSecretRemainingSec(Math.max(0, Math.ceil((exp - Date.now()) / 1000)));
+      setSecretRemainingSec(Math.max(0, Math.ceil((exp - now) / 1000)));
       setSecretAuthError(null);
       setSecretInitialized(true);
       if (Array.isArray(data.items)) setSecretItems(data.items);
@@ -369,31 +377,29 @@ export const AdminVaultManager: React.FC<AdminVaultManagerProps> = ({ adminKey, 
           setVaultToken(res.data.token);
           tokenRef.current = res.data.token;
         }
-        const nextMainExp = typeof res.data.expiresAt === 'number' ? res.data.expiresAt : undefined;
-        const nextSecretExp = typeof res.data.privateExpiresAt === 'number' ? res.data.privateExpiresAt : undefined;
-        if (nextMainExp) {
-          setExpiresAt(nextMainExp);
-          expiresAtRef.current = nextMainExp;
-          setRemainingSec(Math.max(0, Math.ceil((nextMainExp - Date.now()) / 1000)));
-        }
+        const ts = Date.now();
+        const nextMainExp = computeLocalSessionDeadline(res.data, VAULT_INACTIVITY_TIMEOUT_MS, 'main', ts);
+        setExpiresAt(nextMainExp);
+        expiresAtRef.current = nextMainExp;
+        setRemainingSec(Math.max(0, Math.ceil((nextMainExp - ts) / 1000)));
+        let nextSecretExp: number | undefined;
         if (res.data.privateLocked) {
           clearSecretSession('Secret Vault locked after inactivity.');
-        } else if (nextSecretExp && secretTokenRef.current) {
+        } else if (res.data.privateActive && secretTokenRef.current) {
+          nextSecretExp = computeLocalSessionDeadline(res.data, VAULT_INACTIVITY_TIMEOUT_MS, 'secret', ts);
           setSecretExpiresAt(nextSecretExp);
           secretExpiresAtRef.current = nextSecretExp;
-          setSecretRemainingSec(Math.max(0, Math.ceil((nextSecretExp - Date.now()) / 1000)));
+          setSecretRemainingSec(Math.max(0, Math.ceil((nextSecretExp - ts) / 1000)));
         }
         if (res.data.role === 'admin' || res.data.role === 'viewer') setUserRole(res.data.role);
-        if (nextMainExp || nextSecretExp) {
-          publishVaultBroadcast({
-            sourceId: sourceIdRef.current,
-            scope: 'vault',
-            action: 'activity',
-            expiresAt: nextMainExp,
-            privateExpiresAt: nextSecretExp,
-            timestamp: Date.now()
-          });
-        }
+        publishVaultBroadcast({
+          sourceId: sourceIdRef.current,
+          scope: 'vault',
+          action: 'activity',
+          expiresAt: nextMainExp,
+          privateExpiresAt: nextSecretExp,
+          timestamp: ts
+        });
       }
     } finally {
       pingInFlightRef.current = false;
@@ -401,12 +407,22 @@ export const AdminVaultManager: React.FC<AdminVaultManagerProps> = ({ adminKey, 
   }, [clearSession, clearSecretSession]);
 
   const recordActivity = useCallback((force = false) => {
-    lastActivityRef.current = Date.now();
+    const now = Date.now();
+    lastActivityRef.current = now;
+    const nextMainExp = now + VAULT_INACTIVITY_TIMEOUT_MS;
+    if (expiresAtRef.current !== null && nextMainExp > expiresAtRef.current) {
+      expiresAtRef.current = nextMainExp;
+      setRemainingSec(Math.round(VAULT_INACTIVITY_TIMEOUT_MS / 1000));
+    }
+    if (secretTokenRef.current && secretExpiresAtRef.current !== null && nextMainExp > secretExpiresAtRef.current) {
+      secretExpiresAtRef.current = nextMainExp;
+      setSecretRemainingSec(Math.round(VAULT_INACTIVITY_TIMEOUT_MS / 1000));
+    }
     void sendActivityPing(force);
   }, [sendActivityPing]);
 
   useEffect(() => {
-    if (!vaultToken || !expiresAt) return;
+    if (!vaultToken) return;
     lastActivityRef.current = Date.now();
 
     const onActivity = () => recordActivity(false);
@@ -419,7 +435,7 @@ export const AdminVaultManager: React.FC<AdminVaultManagerProps> = ({ adminKey, 
     const checkExpiry = () => {
       const now = Date.now();
       if (expiresAtRef.current && now >= expiresAtRef.current) {
-        clearSession('Session locked automatically after inactivity.');
+        clearSession('Session locked automatically after 5 minutes of inactivity.');
         return;
       }
       if (expiresAtRef.current) {
@@ -427,7 +443,7 @@ export const AdminVaultManager: React.FC<AdminVaultManagerProps> = ({ adminKey, 
       }
       if (secretTokenRef.current && secretExpiresAtRef.current) {
         if (now >= secretExpiresAtRef.current) {
-          clearSecretSession('Secret Vault locked automatically after inactivity.');
+          clearSecretSession('Secret Vault locked automatically after 5 minutes of inactivity.');
         } else {
           setSecretRemainingSec(Math.max(0, Math.ceil((secretExpiresAtRef.current - now) / 1000)));
         }
@@ -439,6 +455,7 @@ export const AdminVaultManager: React.FC<AdminVaultManagerProps> = ({ adminKey, 
     window.addEventListener('scroll', onActivity, { passive: true, capture: true });
     window.addEventListener('mousemove', onMouseMove, { passive: true });
     window.addEventListener('focus', checkExpiry);
+    window.addEventListener('pageshow', checkExpiry);
     document.addEventListener('visibilitychange', checkExpiry);
 
     checkExpiry();
@@ -448,10 +465,11 @@ export const AdminVaultManager: React.FC<AdminVaultManagerProps> = ({ adminKey, 
       window.removeEventListener('scroll', onActivity, { capture: true });
       window.removeEventListener('mousemove', onMouseMove);
       window.removeEventListener('focus', checkExpiry);
+      window.removeEventListener('pageshow', checkExpiry);
       document.removeEventListener('visibilitychange', checkExpiry);
       clearInterval(tick);
     };
-  }, [vaultToken, expiresAt, recordActivity, clearSession, clearSecretSession]);
+  }, [vaultToken, recordActivity, clearSession, clearSecretSession]);
 
   const refreshFiles = useCallback(async (scope: VaultScope, forceFull = true, passive = false) => {
     const tok = tokenRef.current;
@@ -1064,8 +1082,11 @@ export const AdminVaultManager: React.FC<AdminVaultManagerProps> = ({ adminKey, 
   };
   const setRevFor = (scope: VaultScope, rev?: number) => {
     if (typeof rev !== 'number') return;
-    if (scope === 'secret') secretRevisionRef.current = rev;
-    else mainRevisionRef.current = rev;
+    if (scope === 'secret') {
+      if (rev > secretRevisionRef.current) secretRevisionRef.current = rev;
+    } else {
+      if (rev > mainRevisionRef.current) mainRevisionRef.current = rev;
+    }
   };
 
   const handleSaveDoc = async (scope: VaultScope, payload: {
@@ -1119,13 +1140,26 @@ export const AdminVaultManager: React.FC<AdminVaultManagerProps> = ({ adminKey, 
 
   const handleRenameMove = async (scope: VaultScope, payload: { id: string; name: string; folder: string; description: string }) => {
     recordActivity(true);
+    const currentList = scope === 'secret' ? secretItems : mainItems;
+    const currentItem = currentList.find((it) => it.id === payload.id);
     const res = await vaultRequest(`${apiBaseFor(scope)}/items/${encodeURIComponent(payload.id)}`, {
       method: 'PATCH',
       token: tokenRef.current,
       privateToken: scope === 'secret' ? secretTokenRef.current : undefined,
-      body: { name: payload.name, folder: payload.folder, description: payload.description },
+      body: {
+        name: payload.name,
+        folder: payload.folder,
+        description: payload.description,
+        ...(currentItem?.updatedAt ? { expectedUpdatedAt: currentItem.updatedAt } : {}),
+        clientRequestId: createClientRequestId('ren')
+      },
       retry: false
     });
+    if (res.status === 409 && res.data?.serverItem) {
+      setItemsFor(scope, (prev) => upsertItemList(prev, res.data.serverItem));
+      setDashboardRefreshTick((t) => t + 1);
+      return { ok: false, error: 'Another device updated this item just now. Loaded the latest version — please review and save again.' };
+    }
     if (!res.ok || !res.data?.item) {
       return { ok: false, error: res.errorMessage || 'Backend did not confirm update. Please retry.' };
     }
@@ -1149,6 +1183,39 @@ export const AdminVaultManager: React.FC<AdminVaultManagerProps> = ({ adminKey, 
       notify('success', 'Item updated.');
     }
     return { ok: true };
+  };
+
+  const handleConfirmDriveBackup = async () => {
+    setConfirmDriveBackup(false);
+    setBackingUpToDrive(true);
+    try {
+      const payload = {
+        exportedAt: new Date().toISOString(),
+        source: 'TechVanta Vault Admin Backup',
+        storageMode,
+        mainRevision: mainRevisionRef.current,
+        secretRevision: secretRevisionRef.current,
+        mainFolders,
+        mainItems,
+        ...(secretToken ? { secretFolders, secretItems } : {})
+      };
+      const result = await uploadVaultBackupToGoogleDrive(
+        payload,
+        backupLabel.trim() || 'techvanta-vault-backup'
+      );
+      setLastDriveBackup(result);
+      notify('success', `Saved "${result.fileName}" to Google Drive (TechVanta Vault Backups).`);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Google Drive backup failed.';
+      notify(
+        'error',
+        msg === 'DRIVE_AUTH_EXPIRED'
+          ? 'Google Drive session expired. Click "Back up to Google Drive" again to reconnect.'
+          : msg
+      );
+    } finally {
+      setBackingUpToDrive(false);
+    }
   };
 
   const handleSaveFolder = async (scope: VaultScope, payload: { id?: string; name: string; parentId: string | null; color: string }) => {
@@ -2039,6 +2106,55 @@ export const AdminVaultManager: React.FC<AdminVaultManagerProps> = ({ adminKey, 
           <RefreshCw size={13} className={loadingBackups ? 'animate-spin' : ''} /> Refresh
         </button>
       </form>
+
+      {/* Off-site Google Drive Backup (uses existing Google Workspace OAuth, no extra API key) */}
+      <div className={`rounded-2xl border p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${p.panelAlt}`}>
+        <div className="space-y-1 min-w-0">
+          <div className={`text-xs font-semibold flex items-center gap-2 ${p.heading}`}>
+            <CloudUpload size={15} className="shrink-0" />
+            <span>Off-site Google Drive Backup</span>
+          </div>
+          <p className={`text-[11px] leading-relaxed ${p.muted}`}>
+            Save a timestamped backup of {mainItems.length} main items{secretToken ? ` and ${secretItems.length} secret items` : ''} directly to a <strong>TechVanta Vault Backups</strong> folder in your Google Drive using your Google account sign-in (no extra API keys).
+          </p>
+          {lastDriveBackup && (
+            <a
+              href={lastDriveBackup.fileUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className={`inline-flex items-center gap-1 text-[11px] font-medium hover:underline pt-0.5 ${p.isLight ? 'text-blue-700' : 'text-blue-400'}`}
+            >
+              <span>Last Drive backup: {lastDriveBackup.fileName} ({formatBytes(lastDriveBackup.sizeBytes)})</span>
+              <ExternalLink size={11} />
+            </a>
+          )}
+        </div>
+        <button
+          type="button"
+          disabled={backingUpToDrive}
+          onClick={() => setConfirmDriveBackup(true)}
+          className={`h-10 px-4 rounded-xl text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50 shrink-0 ${p.secondaryBtn}`}
+        >
+          {backingUpToDrive ? <Loader2 size={14} className="animate-spin" /> : <CloudUpload size={14} />}
+          <span>{backingUpToDrive ? 'Uploading...' : 'Back up to Google Drive'}</span>
+        </button>
+      </div>
+
+      {confirmDriveBackup && (
+        <div className={`rounded-xl border p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${p.infoBox}`}>
+          <div className="text-xs leading-relaxed">
+            <strong>Confirm Google Drive Upload:</strong> Sign in with your Google account and upload a JSON snapshot ({mainItems.length} main items{secretToken ? `, ${secretItems.length} secret items` : ''}, folders &amp; metadata) into <strong>TechVanta Vault Backups</strong>?
+          </div>
+          <div className="flex items-center gap-2 shrink-0">
+            <button type="button" onClick={() => setConfirmDriveBackup(false)} className={`h-9 px-3 rounded-lg text-xs font-medium cursor-pointer ${p.secondaryBtn}`}>
+              Cancel
+            </button>
+            <button type="button" onClick={() => void handleConfirmDriveBackup()} className={`h-9 px-3.5 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer ${p.primaryBtn}`}>
+              Upload Backup
+            </button>
+          </div>
+        </div>
+      )}
 
       {confirmRestoreSnap && (
         <div className={`rounded-xl border p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${p.warningBox}`}>

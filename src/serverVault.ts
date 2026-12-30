@@ -1734,10 +1734,10 @@ function isPassiveRequest(req?: express.Request): boolean {
   return false;
 }
 
-// 60-second server grace window absorbs browser timer throttling and in-flight network latency
+// 90-second server grace window absorbs browser timer throttling, sleep/resume, and network latency
 // while clients strictly enforce the exact configured 5-minute inactivity countdown.
-// Explicit /lock calls revoke JTIs immediately via revokedJtis.
-const SERVER_SESSION_GRACE_MS = 60 * 1000;
+// Explicit /lock and revoke calls invalidate JTIs immediately via revokedJtis.
+const SERVER_SESSION_GRACE_MS = 90 * 1000;
 
 function verifyMainTokenString(
   rawToken: string,
@@ -2954,14 +2954,14 @@ export function registerVaultRoutes(app: express.Application) {
   const expirySweep = setInterval(() => {
     const now = Date.now();
     for (const [jti, sess] of activeTokens.entries()) {
-      if (now >= sess.expiresAt) {
+      if (now >= sess.expiresAt + SERVER_SESSION_GRACE_MS) {
         activeTokens.delete(jti);
         revokeSecretTokensForVaultSession(jti, "Main Vault timed out due to inactivity.");
         closeAllStreamsForVaultJti(jti, "Main Vault timed out due to inactivity.");
       }
     }
     for (const [sJti, sSess] of activeSecretTokens.entries()) {
-      if (now >= sSess.expiresAt || !sSess.vaultJti || !activeTokens.has(sSess.vaultJti)) {
+      if (now >= sSess.expiresAt + SERVER_SESSION_GRACE_MS || !sSess.vaultJti || !activeTokens.has(sSess.vaultJti)) {
         activeSecretTokens.delete(sJti);
         closeSecretStreamsForJti(sJti, "Secret Vault timed out due to inactivity.");
       }
@@ -3673,7 +3673,7 @@ export function registerVaultRoutes(app: express.Application) {
     const keepAlive = setInterval(() => {
       const currentSess = activeTokens.get(vaultJti);
       const ts = Date.now();
-      if (!currentSess || ts >= currentSess.expiresAt || isJtiRevoked(vaultJti, ts)) {
+      if (!currentSess || ts >= currentSess.expiresAt + SERVER_SESSION_GRACE_MS || isJtiRevoked(vaultJti, ts)) {
         clearInterval(keepAlive);
         closeVaultSseClient(res, "Session expired.");
         return;
@@ -4377,36 +4377,53 @@ export function registerVaultRoutes(app: express.Application) {
       return withScopeWriteLock(scope, async () => {
         try {
           await syncScopeFromCloudIfNewer(scope, true);
-        const { id } = req.params;
-        const { name, folder, description, isProtected } = parseVaultRequestBody(req);
-        const items = loadItems();
-        const index = items.findIndex((i) => i.id === id);
-        if (index === -1) return sendVaultError(res, 404, "NOT_FOUND", "Item not found.");
+          const { id } = req.params;
+          const cached = getIdempotentResponse(`${scope}:patch:${id}`, req);
+          if (cached) return res.status(cached.status).json(cached.body);
 
-        const existing = items[index];
-        const nextFolder =
-          scope === "secret"
-            ? typeof folder === "string" && folder.trim() ? normalizeSecretSubFolder(folder) : normalizeSecretSubFolder(existing.folder)
-            : typeof folder === "string" && folder.trim() ? folder.trim() : existing.folder;
+          const { name, folder, description, isProtected, expectedUpdatedAt, forceOverwrite } = parseVaultRequestBody(req);
+          const items = loadItems();
+          const index = items.findIndex((i) => i.id === id);
+          if (index === -1) return sendVaultError(res, 404, "NOT_FOUND", "Item not found.");
 
-        const updated: VaultItem = {
-          ...existing,
-          name: typeof name === "string" && name.trim() ? name.trim() : existing.name,
-          description: typeof description === "string" ? description.trim() : existing.description,
-          folder: nextFolder,
-          isProtected: scope === "secret" ? true : typeof isProtected === "boolean" ? isProtected : existing.isProtected,
-          revision: (existing.revision || 1) + 1,
-          updatedAt: new Date().toISOString()
-        };
-        items[index] = updated;
-        const revision = await saveItemsDurable(scope, items, { type: "upsert", item: updated });
-        const { storageMode, durable } = getEffectiveStorageStatus();
-        appendAuditLog(req, "item_updated", scope, "success", `Updated metadata for ${auditName(updated.name)}.`);
-        return res.json({ success: true, persisted: durable, durable, storageMode, item: updated, revision, message: "Item updated." });
-      } catch {
-        appendAuditLog(req, "item_update_failed", scope, "failure", `Failed to update item metadata in ${label}.`);
-        return sendVaultError(res, 500, "ITEM_UPDATE_ERROR", "Could not update item.");
-      }
+          const existing = items[index];
+          if (
+            typeof expectedUpdatedAt === "string" &&
+            expectedUpdatedAt.trim() &&
+            !forceOverwrite &&
+            existing.updatedAt &&
+            existing.updatedAt > expectedUpdatedAt.trim()
+          ) {
+            return sendVaultError(res, 409, "SYNC_CONFLICT", "This item was updated from another device. Refreshing latest version.", {
+              serverItem: existing
+            });
+          }
+
+          const nextFolder =
+            scope === "secret"
+              ? typeof folder === "string" && folder.trim() ? normalizeSecretSubFolder(folder) : normalizeSecretSubFolder(existing.folder)
+              : typeof folder === "string" && folder.trim() ? folder.trim() : existing.folder;
+
+          const updated: VaultItem = {
+            ...existing,
+            name: typeof name === "string" && name.trim() ? name.trim() : existing.name,
+            description: typeof description === "string" ? description.trim() : existing.description,
+            folder: nextFolder,
+            isProtected: scope === "secret" ? true : typeof isProtected === "boolean" ? isProtected : existing.isProtected,
+            revision: (existing.revision || 1) + 1,
+            updatedAt: new Date().toISOString()
+          };
+          items[index] = updated;
+          const revision = await saveItemsDurable(scope, items, { type: "upsert", item: updated });
+          const { storageMode, durable } = getEffectiveStorageStatus();
+          appendAuditLog(req, "item_updated", scope, "success", `Updated metadata for ${auditName(updated.name)}.`);
+          const responseBody = { success: true, persisted: durable, durable, storageMode, item: updated, revision, message: "Item updated." };
+          storeIdempotentResponse(`${scope}:patch:${id}`, req, 200, responseBody);
+          return res.json(responseBody);
+        } catch {
+          appendAuditLog(req, "item_update_failed", scope, "failure", `Failed to update item metadata in ${label}.`);
+          return sendVaultError(res, 500, "ITEM_UPDATE_ERROR", "Could not update item.");
+        }
       });
     });
 
@@ -6006,7 +6023,7 @@ export function registerVaultRoutes(app: express.Application) {
       const vSess = activeTokens.get(vaultJti);
       const sSess = activeSecretTokens.get(secretJti);
       const ts = Date.now();
-      if (!vSess || ts >= vSess.expiresAt || !sSess || ts >= sSess.expiresAt || isJtiRevoked(vaultJti, ts) || isJtiRevoked(secretJti, ts)) {
+      if (!vSess || ts >= vSess.expiresAt + SERVER_SESSION_GRACE_MS || !sSess || ts >= sSess.expiresAt + SERVER_SESSION_GRACE_MS || isJtiRevoked(vaultJti, ts) || isJtiRevoked(secretJti, ts)) {
         clearInterval(keepAlive);
         closeSecretSseClient(res, "Secret Vault session expired.");
         return;

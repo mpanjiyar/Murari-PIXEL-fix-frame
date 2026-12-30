@@ -500,3 +500,35 @@ export function subscribeVaultActivityTs(
   return () => window.removeEventListener('storage', onStorage);
 }
 
+/**
+ * Computes a local wall-clock expiry deadline immune to client/server clock skew.
+ * Prefers (server.expiresAt - server.serverTime), then server.expiresIn, then fallbackMs.
+ */
+export function computeLocalSessionDeadline(
+  data: { expiresAt?: unknown; privateExpiresAt?: unknown; serverTime?: unknown; expiresIn?: unknown; privateExpiresIn?: unknown } | null | undefined,
+  fallbackMs: number = VAULT_INACTIVITY_TIMEOUT_MS,
+  field: 'main' | 'secret' = 'main',
+  now: number = Date.now()
+): number {
+  const safeFallback = Number.isFinite(fallbackMs) && fallbackMs > 0 ? fallbackMs : VAULT_INACTIVITY_TIMEOUT_MS;
+  const rawExp = field === 'secret' ? data?.privateExpiresAt ?? data?.expiresAt : data?.expiresAt;
+  const rawServerNow = data?.serverTime;
+  const rawExpiresIn = field === 'secret' ? data?.privateExpiresIn ?? data?.expiresIn : data?.expiresIn;
+
+  if (typeof rawExp === 'number' && Number.isFinite(rawExp) && typeof rawServerNow === 'number' && Number.isFinite(rawServerNow)) {
+    const remainingMs = Math.max(0, rawExp - rawServerNow);
+    return now + remainingMs;
+  }
+  if (typeof rawExpiresIn === 'number' && Number.isFinite(rawExpiresIn) && rawExpiresIn > 0) {
+    return now + rawExpiresIn * 1000;
+  }
+  return now + safeFallback;
+}
+
+/**
+ * Clamps remote cross-tab activity timestamps so a clock-skewed tab cannot push deadlines into the distant future.
+ */
+export function clampRemoteActivityTs(remoteTs: number, now: number = Date.now()): number {
+  if (!Number.isFinite(remoteTs) || remoteTs <= 0) return 0;
+  return remoteTs > now + 5000 ? now : remoteTs;
+}

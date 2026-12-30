@@ -150,7 +150,10 @@ const BookingAppointmentSection = lazyWithRetry(() => import('./components/Booki
 const PixelFixFaq = lazyWithRetry(() => import('./components/PixelFixFaq').then(m => ({ default: m.PixelFixFaq })), 'PixelFixFaq');
 const CoverageMap = lazyWithRetry(() => import('./components/CoverageMap'), 'CoverageMap');
 const SmpsCalculator = lazyWithRetry(() => import('./components/SmpsCalculator'), 'SmpsCalculator');
-const PhotoResizer = lazyWithRetry(() => import('./components/PhotoResizer'), 'PhotoResizer');
+const loadPhotoResizerModule = () =>
+  import('./components/PhotoResizer').then((m) => ({
+    default: m.default || m.PhotoResizer,
+  }));
 const QRCodeGenerator = lazyWithRetry(() => import('./components/QRCodeGenerator').then(m => ({ default: m.QRCodeGenerator })), 'QRCodeGenerator');
 const PrivacyPolicyPage = lazyWithRetry(() => import('./components/PrivacyPolicyPage').then(m => ({ default: m.PrivacyPolicyPage })), 'PrivacyPolicyPage');
 const BeepDiagnostician = lazyWithRetry(() => import('./components/BeepDiagnostician').then(m => ({ default: m.BeepDiagnostician })), 'BeepDiagnostician');
@@ -681,14 +684,14 @@ export default function App() {
     setIsVaultOpen(false);
   }, []);
 
-  const handleVaultSessionTimeout = useCallback(() => {
+  const handleVaultSessionTimeout = useCallback((reason?: string) => {
     setIsVaultOpen(false);
     setActiveTab('home');
     if (window.location.pathname === '/vault' || window.location.hash === '#vault') {
       window.history.pushState(null, '', '/');
     }
     window.scrollTo({ top: 0, behavior: 'smooth' });
-    triggerToast('Vault locked after 5 minutes of inactivity.');
+    triggerToast(reason && reason.trim() ? reason.trim() : 'Vault locked after 5 minutes of inactivity.');
   }, []);
 
   const [selectedChartProduct, setSelectedChartProduct] = useState<string>('all');
@@ -3052,6 +3055,14 @@ export default function App() {
   const [previewMode, setPreviewMode] = useState<'finished' | 'comparison'>('finished');
   const [isSmpsCalculatorOpen, setIsSmpsCalculatorOpen] = useState(false);
   const [isPhotoResizerOpen, setIsPhotoResizerOpen] = useState(false);
+  const [photoResizerLoadKey, setPhotoResizerLoadKey] = useState(0);
+  const PhotoResizerComponent = useMemo(
+    () =>
+      React.lazy(() =>
+        retryDynamicImport(loadPhotoResizerModule, 'PhotoResizer', 2)
+      ),
+    [photoResizerLoadKey]
+  );
   const [packageSearchQuery, setPackageSearchQuery] = useState('');
   const [packageCategoryFilter, setPackageCategoryFilter] = useState<'all' | 'it' | 'photo'>('all');
   const [activeGalleryFilter, setActiveGalleryFilter] = useState<string>('all');
@@ -7562,27 +7573,54 @@ export default function App() {
               </div>
             </div>
 
-            {/* Photo Resizer & Compressor Tool Section (Expandable) */}
+            {/* Photo Resizer & Image Optimizer Section (Expandable) */}
             <ScrollReveal variant="slide-in-up" delay={0.05}>
-              <div className={`border border-dashed border-brand/25 rounded-2xl p-4 bg-brand/5 flex flex-col md:flex-row items-center justify-between gap-4 mb-4`}>
-                <div className="flex items-center gap-3 text-left w-full md:w-auto">
-                  <div className="p-2 rounded-lg bg-brand/10 text-brand shrink-0">
+              <div
+                className={`border rounded-2xl p-4 sm:p-5 flex flex-col md:flex-row items-start md:items-center justify-between gap-4 mb-4 ${
+                  currentTheme === 'light'
+                    ? 'bg-slate-50 border-slate-200'
+                    : currentTheme === 'mono'
+                      ? 'bg-zinc-950 border-white/15'
+                      : 'bg-zinc-900/50 border-white/10'
+                }`}
+              >
+                <div className="flex items-center gap-3.5 text-left w-full md:w-auto min-w-0">
+                  <div
+                    className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 border ${
+                      currentTheme === 'light'
+                        ? 'bg-white border-slate-200 text-slate-800'
+                        : currentTheme === 'mono'
+                          ? 'bg-white/5 border-white/15 text-white'
+                          : 'bg-brand/10 border-brand/20 text-brand'
+                    }`}
+                  >
                     <SlidersHorizontal size={18} />
                   </div>
-                  <div className="text-left">
-                    <div className="flex items-center gap-1.5 mb-0.5">
-                      <span className="text-[9px] uppercase font-mono bg-brand/20 text-brand px-1.5 py-0.5 rounded font-extrabold tracking-wide">FREE UTILITY</span>
-                      <span className="text-[9px] text-brand uppercase font-mono font-extrabold tracking-wider animate-pulse">● Live Optimizer</span>
-                    </div>
-                    <h4 className={`text-sm font-black uppercase tracking-tight ${currentTheme === 'light' ? 'text-slate-900' : 'text-white'}`}>
+                  <div className="text-left min-w-0">
+                    <h4
+                      className={`text-sm sm:text-base font-semibold tracking-tight ${
+                        currentTheme === 'light' ? 'text-slate-900' : 'text-white'
+                      }`}
+                    >
                       High-Speed Image Optimizer & Resizer
                     </h4>
+                    <p
+                      className={`text-xs mt-0.5 ${
+                        currentTheme === 'light' ? 'text-slate-600' : 'text-zinc-400'
+                      }`}
+                    >
+                      Resize, compare, convert to WebP/JPEG/PNG/AVIF, and batch-export directly in your browser.
+                    </p>
                   </div>
                 </div>
                 <button
                   type="button"
-                  onClick={() => setIsPhotoResizerOpen(!isPhotoResizerOpen)}
-                  className="bg-brand hover:bg-brand-hover text-white font-extrabold uppercase text-[11px] tracking-wider px-4 py-2.5 rounded-xl shadow-md hover:shadow-brand/20 active:scale-95 transition-all cursor-pointer flex items-center gap-1.5 shrink-0 w-full md:w-auto justify-center"
+                  onClick={() => setIsPhotoResizerOpen((open) => !open)}
+                  className={`min-h-[42px] px-4 rounded-xl text-xs font-semibold transition-colors cursor-pointer flex items-center gap-1.5 shrink-0 w-full md:w-auto justify-center ${
+                    currentTheme === 'mono'
+                      ? 'bg-white hover:bg-zinc-200 text-black'
+                      : 'bg-brand hover:bg-brand-hover text-white'
+                  }`}
                 >
                   {isPhotoResizerOpen ? 'Close Resizer' : 'Open Resizer Tool'}
                 </button>
@@ -7592,16 +7630,20 @@ export default function App() {
             <AnimatePresence>
               {isPhotoResizerOpen && (
                 <motion.div
-                  initial={{ opacity: 0, height: 0 }}
-                  animate={{ opacity: 1, height: 'auto' }}
-                  exit={{ opacity: 0, height: 0 }}
-                  transition={{ duration: 0.25, ease: 'easeInOut' }}
-                  className="overflow-hidden mb-6"
+                  initial={{ opacity: 0, y: -8 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={{ opacity: 0, y: -8 }}
+                  transition={{ duration: 0.2, ease: 'easeOut' }}
+                  className="mb-6"
                 >
-                  <div className="py-2">
-                    <SectionErrorBoundary sectionName="Photo Resizer" currentTheme={currentTheme}>
+                  <div className="py-1">
+                    <SectionErrorBoundary
+                      sectionName="Photo Resizer"
+                      currentTheme={currentTheme}
+                      onReset={() => setPhotoResizerLoadKey((k) => k + 1)}
+                    >
                       <React.Suspense fallback={<ComponentLoader minHeight="min-h-[300px]" />}>
-                        <PhotoResizer currentTheme={currentTheme} />
+                        <PhotoResizerComponent currentTheme={currentTheme} />
                       </React.Suspense>
                     </SectionErrorBoundary>
                   </div>

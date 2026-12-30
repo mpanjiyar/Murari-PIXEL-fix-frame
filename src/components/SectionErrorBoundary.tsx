@@ -9,6 +9,7 @@ interface SectionErrorBoundaryProps {
   currentTheme?: 'light' | 'normal' | 'mono';
   silent?: boolean;
   minHeight?: string;
+  onReset?: () => void;
 }
 
 interface SectionErrorBoundaryState {
@@ -19,7 +20,7 @@ interface SectionErrorBoundaryState {
 
 /**
  * Component-level error boundary so a single failed lazy module (e.g. ReviewQRCode,
- * GallerySection, or an offline chunk) never crashes the entire application.
+ * GallerySection, PhotoResizer, or an offline chunk) never crashes the entire application.
  */
 export class SectionErrorBoundary extends Component<
   SectionErrorBoundaryProps,
@@ -60,6 +61,14 @@ export class SectionErrorBoundary extends Component<
   }
 
   handleRetry = () => {
+    if (typeof window !== 'undefined') {
+      try {
+        sessionStorage.removeItem('tv_chunk_reload_guard');
+      } catch {
+        // Ignore private browsing restrictions
+      }
+    }
+    this.props.onReset?.();
     this.setState((prev) => ({
       hasError: false,
       error: null,
@@ -69,6 +78,11 @@ export class SectionErrorBoundary extends Component<
 
   handleHardReload = () => {
     if (typeof window !== 'undefined') {
+      try {
+        sessionStorage.removeItem('tv_chunk_reload_guard');
+      } catch {
+        // Ignore private browsing restrictions
+      }
       window.location.reload();
     }
   };
@@ -80,26 +94,34 @@ export class SectionErrorBoundary extends Component<
       }
 
       const isLight = this.props.currentTheme === 'light';
+      const isMono = this.props.currentTheme === 'mono';
       const isChunk = isChunkLoadError(this.state.error);
       const label = this.props.sectionName || 'This section';
+      const detail = this.state.error?.message?.trim() || '';
 
       return (
         <div
-          className={`w-full ${this.props.minHeight || 'min-h-[180px]'} flex flex-col items-center justify-center text-center gap-3 p-6 rounded-2xl border ${
+          className={`w-full ${this.props.minHeight || 'min-h-[200px]'} flex flex-col items-center justify-center text-center gap-4 p-6 sm:p-8 rounded-2xl border ${
             isLight
               ? 'bg-slate-50 border-slate-200 text-slate-700'
-              : 'bg-zinc-900/60 border-white/10 text-zinc-300'
+              : isMono
+                ? 'bg-zinc-950 border-white/15 text-zinc-300'
+                : 'bg-zinc-900/60 border-white/10 text-zinc-300'
           }`}
           role="alert"
         >
           <div
-            className={`w-10 h-10 rounded-xl flex items-center justify-center ${
-              isLight ? 'bg-amber-50 text-amber-600' : 'bg-amber-500/10 text-amber-400'
+            className={`w-11 h-11 rounded-xl flex items-center justify-center border ${
+              isLight
+                ? 'bg-amber-50 border-amber-200 text-amber-600'
+                : isMono
+                  ? 'bg-white/5 border-white/15 text-white'
+                  : 'bg-amber-500/10 border-amber-500/20 text-amber-400'
             }`}
           >
             <AlertTriangle size={20} />
           </div>
-          <div className="space-y-1 max-w-sm">
+          <div className="space-y-1.5 max-w-md">
             <h3
               className={`text-sm font-semibold ${
                 isLight ? 'text-slate-900' : 'text-white'
@@ -109,15 +131,39 @@ export class SectionErrorBoundary extends Component<
             </h3>
             <p className={`text-xs leading-relaxed ${isLight ? 'text-slate-600' : 'text-zinc-400'}`}>
               {isChunk
-                ? 'A newer version of the site may be available, or your connection dropped briefly.'
-                : 'Something interrupted this module. The rest of the website is working normally.'}
+                ? 'A newer version of the site may be available, or the module download was interrupted. Retry or reload to fetch the latest version.'
+                : 'Something interrupted this module. The rest of the website continues to work normally.'}
             </p>
+            {detail && (
+              <details className="pt-1 text-left">
+                <summary
+                  className={`cursor-pointer text-[11px] font-medium text-center select-none ${
+                    isLight ? 'text-slate-500 hover:text-slate-700' : 'text-zinc-500 hover:text-zinc-300'
+                  }`}
+                >
+                  Technical detail
+                </summary>
+                <p
+                  className={`mt-2 px-3 py-2 rounded-lg text-[11px] font-mono break-words border ${
+                    isLight
+                      ? 'bg-white border-slate-200 text-slate-600'
+                      : 'bg-black/40 border-white/10 text-zinc-400'
+                  }`}
+                >
+                  {detail.slice(0, 220)}
+                </p>
+              </details>
+            )}
           </div>
-          <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
+          <div className="flex flex-wrap items-center justify-center gap-2.5 pt-1">
             <button
               type="button"
               onClick={this.handleRetry}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-semibold bg-brand hover:bg-brand-hover text-white transition-colors cursor-pointer"
+              className={`inline-flex items-center justify-center gap-1.5 min-h-[40px] px-4 py-2 rounded-xl text-xs font-semibold transition-colors cursor-pointer ${
+                isMono
+                  ? 'bg-white hover:bg-zinc-200 text-black'
+                  : 'bg-brand hover:bg-brand-hover text-white'
+              }`}
             >
               <RefreshCw size={13} />
               <span>Retry</span>
@@ -125,7 +171,7 @@ export class SectionErrorBoundary extends Component<
             <button
               type="button"
               onClick={this.handleHardReload}
-              className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-semibold border transition-colors cursor-pointer ${
+              className={`inline-flex items-center justify-center gap-1.5 min-h-[40px] px-4 py-2 rounded-xl text-xs font-semibold border transition-colors cursor-pointer ${
                 isLight
                   ? 'bg-white border-slate-200 text-slate-700 hover:bg-slate-100'
                   : 'bg-white/5 border-white/10 text-zinc-200 hover:bg-white/10'

@@ -73,7 +73,9 @@ import {
   subscribeVaultBroadcast,
   publishVaultActivityTs,
   readVaultActivityTs,
-  subscribeVaultActivityTs
+  subscribeVaultActivityTs,
+  computeLocalSessionDeadline,
+  clampRemoteActivityTs
 } from './vault/vaultTypes';
 import {
   vaultRequest,
@@ -100,7 +102,7 @@ export interface PixelFixVaultProps {
   currentTheme?: string;
   isFullScreenPage?: boolean;
   onBackToWebsite?: () => void;
-  onSessionTimeout?: () => void;
+  onSessionTimeout?: (reason?: string) => void;
   isEmbeddedTab?: boolean;
 }
 
@@ -188,6 +190,10 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
   const vaultExpiresAtRef = useRef<number | null>(null);
   const keepaliveInFlightRef = useRef<boolean>(false);
   const lastUserActivityRef = useRef<number>(Date.now());
+  const mainWarnedLowRef = useRef<boolean>(false);
+  const secretWarnedLowRef = useRef<boolean>(false);
+  const mainTimeoutMsRef = useRef<number>(VAULT_INACTIVITY_TIMEOUT_MS);
+  const secretTimeoutMsRef = useRef<number>(VAULT_INACTIVITY_TIMEOUT_MS);
   const [vaultRemainingSec, setVaultRemainingSec] = useState(0);
   const [mainAuthError, setMainAuthError] = useState<string | null>(null);
   const [mainNeedsReload, setMainNeedsReload] = useState(false);
@@ -297,6 +303,10 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
   useEffect(() => { mainRevisionRef.current = mainRevision; }, [mainRevision]);
   useEffect(() => { secretRevisionRef.current = secretRevision; }, [secretRevision]);
   useEffect(() => { offlineQueueRef.current = offlineQueue; }, [offlineQueue]);
+  useEffect(() => {
+    mainTimeoutMsRef.current = Math.max(1, vaultSettings.mainTimeoutMinutes || 5) * 60 * 1000;
+    secretTimeoutMsRef.current = Math.max(1, vaultSettings.secretTimeoutMinutes || 5) * 60 * 1000;
+  }, [vaultSettings.mainTimeoutMinutes, vaultSettings.secretTimeoutMinutes]);
 
   useEffect(() => {
     setVisibleCount(PAGE_SIZE);
@@ -421,7 +431,7 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
     setConfirmState(null);
     setActiveView('ALL');
     if (reason) setMainAuthError(reason);
-    if (triggeredTimeout) onSessionTimeout?.();
+    if (triggeredTimeout) onSessionTimeout?.(reason);
   }, [clearSecretSession, onSessionTimeout]);
 
   const handleDashboardSettingsUpdated = useCallback((s: Partial<VaultSettings>) => {
@@ -445,13 +455,14 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
           : true
     );
     const now = Date.now();
-    const exp = typeof data.expiresAt === 'number'
-      ? data.expiresAt
-      : now + ((Number(data.expiresIn) || 300) * 1000);
+    const configuredMainMs = Math.max(1, Number(data.settings?.mainTimeoutMinutes) || vaultSettings.mainTimeoutMinutes || 5) * 60 * 1000;
+    const exp = computeLocalSessionDeadline(data, configuredMainMs, 'main', now);
     setVaultExpiresAt(exp);
     vaultExpiresAtRef.current = exp;
     setVaultRemainingSec(Math.max(0, Math.round((exp - now) / 1000)));
     lastUserActivityRef.current = now;
+    publishVaultActivityTs('main', now);
+    mainWarnedLowRef.current = false;
     setMainInitialized(true);
     setMainAuthError(null);
     setMainNeedsReload(false);
@@ -473,11 +484,12 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
     const now = Date.now();
     secretUnlockedAtRef.current = now;
     lastUserActivityRef.current = now;
+    publishVaultActivityTs('secret', now);
+    secretWarnedLowRef.current = false;
     setPrivateToken(data.privateToken);
     privateTokenRef.current = data.privateToken;
-    const exp = typeof data.expiresAt === 'number'
-      ? data.expiresAt
-      : now + ((Number(data.expiresIn) || 300) * 1000);
+    const configuredSecretMs = Math.max(1, vaultSettings.secretTimeoutMinutes || 5) * 60 * 1000;
+    const exp = computeLocalSessionDeadline(data, configuredSecretMs, 'main', now);
     setPrivateExpiresAt(exp);
     privateExpiresAtRef.current = exp;
     setSecretRemainingSec(Math.max(0, Math.round((exp - now) / 1000)));
@@ -655,7 +667,8 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
     };
   }, [flushOfflineQueue, syncMainVault, syncSecretVault]);
 
-  // Unified 1Hz inactivity countdown for BOTH Main Vault and Secret Vault
+  // Single stable 1Hz timestamp-based inactivity countdown for BOTH Main Vault and Secret Vault.
+  // Never depends on changing expiresAt state, so the interval is never destroyed/recreated on pings.
   useEffect(() => {
     if (!isMainUnlocked) return;
     const tick = () => {
@@ -664,6 +677,12 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
       if (vExp) {
         const vLeft = Math.max(0, Math.round((vExp - now) / 1000));
         setVaultRemainingSec(vLeft);
+        if (vLeft > 60) {
+          mainWarnedLowRef.current = false;
+        } else if (vLeft > 0 && !mainWarnedLowRef.current) {
+          mainWarnedLowRef.current = true;
+          showToast('info', 'Vault will auto-lock in under 1 minute of inactivity.');
+        }
         if (vLeft <= 0) {
           clearMainSession('Vault locked automatically after 5 minutes of inactivity.', true);
           return;
@@ -673,8 +692,14 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
       if (privateTokenRef.current && sExp) {
         const sLeft = Math.max(0, Math.round((sExp - now) / 1000));
         setSecretRemainingSec(sLeft);
+        if (sLeft > 60) {
+          secretWarnedLowRef.current = false;
+        } else if (sLeft > 0 && !secretWarnedLowRef.current) {
+          secretWarnedLowRef.current = true;
+          showToast('info', 'Secret Vault will auto-lock in under 1 minute of inactivity.');
+        }
         if (sLeft <= 0) {
-          clearSecretSession('Secret Vault locked automatically after inactivity.', true);
+          clearSecretSession('Secret Vault locked automatically after 5 minutes of inactivity.', true);
         }
       }
     };
@@ -685,16 +710,18 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
     };
     document.addEventListener('visibilitychange', onResume);
     window.addEventListener('focus', onResume);
+    window.addEventListener('pageshow', onResume);
     return () => {
       clearInterval(interval);
       document.removeEventListener('visibilitychange', onResume);
       window.removeEventListener('focus', onResume);
+      window.removeEventListener('pageshow', onResume);
     };
-  }, [isMainUnlocked, vaultExpiresAt, privateExpiresAt, clearMainSession, clearSecretSession]);
+  }, [isMainUnlocked, clearMainSession, clearSecretSession, showToast]);
 
   // Activity-gated keepalive: ONLY extends expiry on genuine user interaction.
   // Bypasses the normal 15s throttle when <75s remain so an active user is NEVER prematurely logged out.
-  // Syncs updated expiry timestamps across browser tabs via BroadcastChannel.
+  // Syncs local clock-skew-safe expiry timestamps across browser tabs.
   const lastPingRef = useRef<number>(0);
   const lastMouseSampleRef = useRef<number>(0);
   const sendActivityPingRef = useRef<(force?: boolean) => Promise<void>>(async () => {});
@@ -704,36 +731,46 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
     lastUserActivityRef.current = now;
     publishVaultActivityTs('main', now);
     if (privateTokenRef.current) publishVaultActivityTs('secret', now);
-    // Immediately reflect reset 5-minute countdown locally so active users never see a stale timer
-    const nextMainExp = now + VAULT_INACTIVITY_TIMEOUT_MS;
+    // Immediately reset local countdown deadline so active users always see a fresh 5:00
+    const nextMainExp = now + mainTimeoutMsRef.current;
     if (vaultExpiresAtRef.current !== null && nextMainExp > vaultExpiresAtRef.current) {
       vaultExpiresAtRef.current = nextMainExp;
-      setVaultRemainingSec(Math.round(VAULT_INACTIVITY_TIMEOUT_MS / 1000));
+      mainWarnedLowRef.current = false;
+      setVaultRemainingSec(Math.round(mainTimeoutMsRef.current / 1000));
     }
     if (privateTokenRef.current && privateExpiresAtRef.current !== null) {
-      const nextSecretExp = now + VAULT_INACTIVITY_TIMEOUT_MS;
+      const nextSecretExp = now + secretTimeoutMsRef.current;
       if (nextSecretExp > privateExpiresAtRef.current) {
         privateExpiresAtRef.current = nextSecretExp;
-        setSecretRemainingSec(Math.round(VAULT_INACTIVITY_TIMEOUT_MS / 1000));
+        secretWarnedLowRef.current = false;
+        setSecretRemainingSec(Math.round(secretTimeoutMsRef.current / 1000));
       }
     }
     void sendActivityPingRef.current(force);
   }, []);
 
-  // Synchronize activity timestamps across browser tabs (stores timestamp only, never tokens)
+  // Synchronize activity timestamps across browser tabs (stores clamped timestamp only, never tokens)
   useEffect(() => {
     if (!isMainUnlocked) return;
-    const syncFromRemoteTs = (remoteTs: number) => {
+    const syncFromRemoteTs = (rawRemoteTs: number) => {
+      const remoteTs = clampRemoteActivityTs(rawRemoteTs);
       if (remoteTs <= lastUserActivityRef.current) return;
       lastUserActivityRef.current = remoteTs;
-      const nextMainExp = remoteTs + VAULT_INACTIVITY_TIMEOUT_MS;
+      const nextMainExp = remoteTs + mainTimeoutMsRef.current;
       if (vaultExpiresAtRef.current === null || nextMainExp > vaultExpiresAtRef.current) {
         vaultExpiresAtRef.current = nextMainExp;
-        setVaultRemainingSec(Math.max(0, Math.round((nextMainExp - Date.now()) / 1000)));
+        const left = Math.max(0, Math.round((nextMainExp - Date.now()) / 1000));
+        if (left > 60) mainWarnedLowRef.current = false;
+        setVaultRemainingSec(left);
       }
-      if (privateTokenRef.current && privateExpiresAtRef.current !== null && nextMainExp > privateExpiresAtRef.current) {
-        privateExpiresAtRef.current = nextMainExp;
-        setSecretRemainingSec(Math.max(0, Math.round((nextMainExp - Date.now()) / 1000)));
+      if (privateTokenRef.current && privateExpiresAtRef.current !== null) {
+        const nextSecretExp = remoteTs + secretTimeoutMsRef.current;
+        if (nextSecretExp > privateExpiresAtRef.current) {
+          privateExpiresAtRef.current = nextSecretExp;
+          const sLeft = Math.max(0, Math.round((nextSecretExp - Date.now()) / 1000));
+          if (sLeft > 60) secretWarnedLowRef.current = false;
+          setSecretRemainingSec(sLeft);
+        }
       }
     };
     const existingTs = readVaultActivityTs('main');
@@ -771,7 +808,21 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
           retry: false
         });
         if (res.status === 401) {
-          clearMainSession('Your Vault session expired. Please sign in again.', true);
+          // Confirm server really invalidated this token before locking out
+          const verifyRes = await vaultRequest('/api/vault/verify-token', {
+            method: 'GET',
+            token: vaultTokenRef.current,
+            retry: false,
+            passive: true
+          });
+          if (verifyRes.ok && verifyRes.data?.valid) return;
+          const inactive = (vaultExpiresAtRef.current ?? Infinity) <= Date.now();
+          clearMainSession(
+            inactive
+              ? 'Vault locked automatically after 5 minutes of inactivity.'
+              : 'Your Vault session was invalidated on the server. Please sign in again.',
+            true
+          );
           return;
         }
         if (res.ok && res.data) {
@@ -786,24 +837,21 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
               setAllowDownload(res.data.role === 'admin' ? true : res.data.allowDownload);
             }
           }
-          const nextVExp = typeof res.data.expiresAt === 'number' ? res.data.expiresAt : undefined;
-          if (nextVExp) {
-            const serverNow = typeof res.data.serverTime === 'number' ? res.data.serverTime : ts;
-            const localVExp = nextVExp - (serverNow - ts);
-            setVaultExpiresAt(localVExp);
-            vaultExpiresAtRef.current = localVExp;
-            setVaultRemainingSec(Math.max(0, Math.round((localVExp - ts) / 1000)));
-          }
-          let nextSExp: number | undefined;
+          const localVExp = computeLocalSessionDeadline(res.data, mainTimeoutMsRef.current, 'main', ts);
+          setVaultExpiresAt(localVExp);
+          vaultExpiresAtRef.current = localVExp;
+          setVaultRemainingSec(Math.max(0, Math.round((localVExp - ts) / 1000)));
+          if ((localVExp - ts) > 60_000) mainWarnedLowRef.current = false;
+
+          let localSExp: number | undefined;
           if (res.data.privateActive && res.data.privateToken) {
             setPrivateToken(res.data.privateToken);
             privateTokenRef.current = res.data.privateToken;
-            if (typeof res.data.privateExpiresAt === 'number') {
-              nextSExp = res.data.privateExpiresAt;
-              setPrivateExpiresAt(nextSExp);
-              privateExpiresAtRef.current = nextSExp;
-              setSecretRemainingSec(Math.max(0, Math.round((nextSExp - ts) / 1000)));
-            }
+            localSExp = computeLocalSessionDeadline(res.data, secretTimeoutMsRef.current, 'secret', ts);
+            setPrivateExpiresAt(localSExp);
+            privateExpiresAtRef.current = localSExp;
+            setSecretRemainingSec(Math.max(0, Math.round((localSExp - ts) / 1000)));
+            if ((localSExp - ts) > 60_000) secretWarnedLowRef.current = false;
           } else if (
             privateTokenRef.current &&
             res.data.privateActive === false &&
@@ -811,16 +859,14 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
           ) {
             clearSecretSession('Secret Vault locked after inactivity.', true);
           }
-          if (nextVExp) {
-            publishVaultBroadcast({
-              sourceId: sourceIdRef.current,
-              scope: 'vault',
-              action: 'activity',
-              expiresAt: nextVExp,
-              privateExpiresAt: nextSExp,
-              timestamp: ts
-            });
-          }
+          publishVaultBroadcast({
+            sourceId: sourceIdRef.current,
+            scope: 'vault',
+            action: 'activity',
+            expiresAt: localVExp,
+            privateExpiresAt: localSExp,
+            timestamp: ts
+          });
         }
       } finally {
         keepaliveInFlightRef.current = false;
@@ -830,15 +876,13 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
     sendActivityPingRef.current = sendActivityPing;
 
     const handleDiscreteActivity = () => {
-      lastUserActivityRef.current = Date.now();
-      void sendActivityPing(false);
+      recordUserActivity(false);
     };
     const handlePointerMove = () => {
       const now = Date.now();
       if (now - lastMouseSampleRef.current < 1_000) return;
       lastMouseSampleRef.current = now;
-      lastUserActivityRef.current = now;
-      void sendActivityPing(false);
+      recordUserActivity(false);
     };
     const events: Array<keyof WindowEventMap> = ['pointerdown', 'click', 'keydown', 'input', 'touchstart', 'scroll'];
     events.forEach((ev) => window.addEventListener(ev, handleDiscreteActivity, { passive: true, capture: true }));
@@ -850,7 +894,7 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
       window.removeEventListener('mousemove', handlePointerMove);
       window.removeEventListener('pointermove', handlePointerMove);
     };
-  }, [isMainUnlocked, clearMainSession, clearSecretSession]);
+  }, [isMainUnlocked, clearMainSession, clearSecretSession, recordUserActivity]);
 
   // Real-time Main Vault SSE with instant ticket reuse, delta catch-up, focus sync & adaptive polling
   useEffect(() => {
@@ -901,7 +945,19 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
         });
         if (closed) return;
         if (ticketRes.status === 401) {
-          clearMainSession('Your Vault session expired. Please sign in again.', true);
+          const verifyRes = await vaultRequest('/api/vault/verify-token', {
+            method: 'GET',
+            token: vaultTokenRef.current,
+            retry: false,
+            passive: true
+          });
+          if (verifyRes.ok && verifyRes.data?.valid) {
+            sseLive = false;
+            restartPoll(4000);
+            scheduleReconnect();
+            return;
+          }
+          clearMainSession('Your Vault session was invalidated on the server. Please sign in again.', true);
           return;
         }
         if (!ticketRes.ok || !ticketRes.data?.ticket) {
@@ -1516,9 +1572,19 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
   const handleRenameMoveSave = async (payload: { id: string; name: string; folder: string; description: string }) => {
     const scope = isSecretScopeActive ? 'secret' : 'main';
     const url = `${currentApiBase}/items/${encodeURIComponent(payload.id)}`;
+    const sourceList = isSecretScopeActive ? secretItems : mainItems;
+    const currentItem = sourceList.find((it) => it.id === payload.id);
+
+    const requestBody = {
+      name: payload.name,
+      folder: payload.folder,
+      description: payload.description,
+      ...(currentItem?.updatedAt ? { expectedUpdatedAt: currentItem.updatedAt } : {}),
+      clientRequestId: createClientRequestId('ren')
+    };
 
     if (typeof navigator !== 'undefined' && navigator.onLine === false) {
-      queueOfflineOp({ scope, method: 'PATCH', url, body: payload, label: `Update ${payload.name}` });
+      queueOfflineOp({ scope, method: 'PATCH', url, body: requestBody, label: `Update ${payload.name}` });
       return { ok: false, error: 'Offline: change queued locally and NOT saved to the server yet. Reconnect to sync.' };
     }
 
@@ -1526,9 +1592,18 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
       method: 'PATCH',
       token: vaultTokenRef.current,
       privateToken: isSecretScopeActive ? privateTokenRef.current : undefined,
-      body: { name: payload.name, folder: payload.folder, description: payload.description },
+      body: requestBody,
       retry: false
     });
+    if (res.status === 409 && res.data?.serverItem) {
+      const latest: VaultItem = res.data.serverItem;
+      if (isSecretScopeActive) {
+        setSecretItems((prev) => upsertItemList(prev, latest));
+      } else {
+        setMainItems((prev) => upsertItemList(prev, latest));
+      }
+      return { ok: false, error: 'Another device updated this item just now. Loaded the latest version — please review and save again.' };
+    }
     if (!res.ok || !res.data?.item || res.data?.persisted === false) {
       return { ok: false, error: res.errorMessage || 'Backend did not confirm permanent persistence. Please retry.' };
     }
