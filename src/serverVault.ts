@@ -5359,8 +5359,10 @@ export function registerVaultRoutes(app: express.Application) {
                 : storageHealth.storageMode === "firebase_firestore"
                   ? "Connected to Firebase Firestore (AES-256-GCM encrypted chunks). Grant roles/storage.objectAdmin to enable direct Cloud Storage bucket uploads."
                   : storageHealth.storageMode === "ephemeral_tmp"
-                    ? "Running on temporary (/tmp) storage. Grant IAM access for Firebase Admin SDK or connect durable cloud storage to prevent loss on restart."
-                    : "Encrypted local atomic storage with fsync and rotating recovery snapshots. Grant IAM access to activate Firebase Cloud persistence."
+                    ? "Running on temporary (/tmp) storage. Connect durable cloud storage to prevent data loss on restart."
+                    : storageHealth.cloudHealth.status === "permission_denied"
+                      ? "Firebase Admin returned PERMISSION_DENIED on the server, so Vault is falling back to local server disk. Use Google Drive Backup for off-site copies, grant roles/datastore.user on a user-owned GCP project, or switch to Cloud SQL / client-side cloud sync."
+                      : "Encrypted local server disk storage with atomic writes and rotating snapshots (does not replicate across separate deployments)."
           },
           security: {
             encryptionActive: keyStatus.active,

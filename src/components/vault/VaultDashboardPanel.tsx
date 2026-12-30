@@ -48,6 +48,7 @@ export interface VaultDashboardPanelProps {
   onSessionExpired?: () => void;
   onRestored?: () => void;
   onOpenTrash?: () => void;
+  onOpenBackups?: () => void;
   onNotify?: (type: 'success' | 'error' | 'info', message: string) => void;
 }
 
@@ -59,6 +60,7 @@ export const VaultDashboardPanel: React.FC<VaultDashboardPanelProps> = ({
   onSessionExpired,
   onRestored,
   onOpenTrash,
+  onOpenBackups,
   onNotify
 }) => {
   const p = getVaultPalette(currentTheme, false);
@@ -608,23 +610,49 @@ export const VaultDashboardPanel: React.FC<VaultDashboardPanelProps> = ({
                           ? 'Firebase Firestore (Durable)'
                           : overview.storageHealth.storageMode === 'ephemeral_tmp'
                             ? 'Temporary (/tmp) — Warning'
-                            : 'Persistent Local Disk'}
+                            : overview.storageHealth.cloudHealth?.status === 'permission_denied'
+                              ? 'Local Disk Fallback (Firebase IAM Blocked)'
+                              : overview.storageHealth.cloudHealth?.status === 'unavailable'
+                                ? 'Local Disk Fallback (Cloud Unreachable)'
+                                : 'Local Disk Only (No Cloud Sync)'}
                     </span>
                   </div>
-                  <button
-                    type="button"
-                    disabled={checkingIntegrity}
-                    onClick={() => void handleVerifyIntegrity()}
-                    className={`h-8 px-3 rounded-lg text-[11px] font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50 ${p.secondaryBtn}`}
-                  >
-                    {checkingIntegrity ? <Loader2 size={12} className="animate-spin" /> : <RefreshCw size={12} />}
-                    <span>{checkingIntegrity ? 'Scanning...' : 'Verify Integrity'}</span>
-                  </button>
+                  <div className="flex flex-wrap items-center gap-2">
+                    {onOpenBackups && overview.storageHealth.storageMode !== 'firebase_cloud' && overview.storageHealth.storageMode !== 'firebase_firestore' && (
+                      <button
+                        type="button"
+                        onClick={onOpenBackups}
+                        className={`h-8 px-3 rounded-lg text-[11px] font-semibold inline-flex items-center gap-1.5 cursor-pointer ${p.primaryBtn}`}
+                      >
+                        <DatabaseBackup size={12} />
+                        <span>Google Drive Backup</span>
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      disabled={checkingIntegrity}
+                      onClick={() => void handleVerifyIntegrity()}
+                      className={`h-8 px-3 rounded-lg text-[11px] font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50 ${p.secondaryBtn}`}
+                    >
+                      {checkingIntegrity ? <Loader2 size={12} className="animate-spin" /> : <RefreshCw size={12} />}
+                      <span>{checkingIntegrity ? 'Scanning...' : 'Verify Integrity'}</span>
+                    </button>
+                  </div>
                 </div>
 
                 {overview.storageHealth.warningMessage && (
                   <p className="text-[11px] leading-relaxed opacity-95">
                     {overview.storageHealth.warningMessage}
+                  </p>
+                )}
+
+                {overview.storageHealth.cloudHealth?.status === 'permission_denied' && (
+                  <p className="text-[11px] leading-relaxed opacity-90">
+                    Cloud sync to Firebase project{' '}
+                    <span className="font-mono font-semibold">{overview.storageHealth.cloudHealth.projectId}</span>{' '}
+                    (database <span className="font-mono font-semibold">{overview.storageHealth.cloudHealth.databaseId}</span>)
+                    was rejected with <span className="font-mono font-semibold">PERMISSION_DENIED</span>.
+                    Local disk files do not survive serverless redeploys — use Google Drive Backup now or switch to Cloud SQL / client-side cloud sync.
                   </p>
                 )}
 

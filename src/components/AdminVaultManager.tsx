@@ -34,7 +34,13 @@ import {
   CloudUpload,
   ExternalLink
 } from 'lucide-react';
-import { uploadVaultBackupToGoogleDrive, type DriveBackupResult } from '../lib/vaultGoogleDriveBackup';
+import {
+  ensureDriveAccessToken,
+  listDriveVaultBackups,
+  uploadVaultBackupToGoogleDrive,
+  type DriveBackupListEntry,
+  type DriveBackupResult
+} from '../lib/vaultGoogleDriveBackup';
 import {
   VaultItem,
   VaultFolder,
@@ -176,6 +182,8 @@ export const AdminVaultManager: React.FC<AdminVaultManagerProps> = ({ adminKey, 
   const [confirmDriveBackup, setConfirmDriveBackup] = useState(false);
   const [backingUpToDrive, setBackingUpToDrive] = useState(false);
   const [lastDriveBackup, setLastDriveBackup] = useState<DriveBackupResult | null>(null);
+  const [driveBackups, setDriveBackups] = useState<DriveBackupListEntry[] | null>(null);
+  const [loadingDriveBackups, setLoadingDriveBackups] = useState(false);
 
   // Modals (scope-aware!)
   const [editorState, setEditorState] = useState<{ scope: VaultScope; item: VaultItem | null } | null>(null);
@@ -1204,6 +1212,20 @@ export const AdminVaultManager: React.FC<AdminVaultManagerProps> = ({ adminKey, 
         backupLabel.trim() || 'techvanta-vault-backup'
       );
       setLastDriveBackup(result);
+      setDriveBackups((prev) =>
+        prev
+          ? [
+              {
+                id: result.fileId,
+                name: result.fileName,
+                size: result.sizeBytes,
+                createdTime: result.createdAt,
+                webViewLink: result.fileUrl
+              },
+              ...prev.filter((b) => b.id !== result.fileId)
+            ]
+          : null
+      );
       notify('success', `Saved "${result.fileName}" to Google Drive (TechVanta Vault Backups).`);
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Google Drive backup failed.';
@@ -1215,6 +1237,28 @@ export const AdminVaultManager: React.FC<AdminVaultManagerProps> = ({ adminKey, 
       );
     } finally {
       setBackingUpToDrive(false);
+    }
+  };
+
+  const handleLoadDriveBackups = async () => {
+    setLoadingDriveBackups(true);
+    try {
+      const token = await ensureDriveAccessToken(false);
+      const list = await listDriveVaultBackups(token);
+      setDriveBackups(list);
+      if (list.length === 0) {
+        notify('info', 'No backups found in Google Drive folder "TechVanta Vault Backups" yet.');
+      }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Could not load Google Drive backups.';
+      notify(
+        'error',
+        msg === 'DRIVE_AUTH_EXPIRED'
+          ? 'Google Drive session expired. Sign in again to view Drive backups.'
+          : msg
+      );
+    } finally {
+      setLoadingDriveBackups(false);
     }
   };
 
@@ -2108,36 +2152,78 @@ export const AdminVaultManager: React.FC<AdminVaultManagerProps> = ({ adminKey, 
       </form>
 
       {/* Off-site Google Drive Backup (uses existing Google Workspace OAuth, no extra API key) */}
-      <div className={`rounded-2xl border p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${p.panelAlt}`}>
-        <div className="space-y-1 min-w-0">
-          <div className={`text-xs font-semibold flex items-center gap-2 ${p.heading}`}>
-            <CloudUpload size={15} className="shrink-0" />
-            <span>Off-site Google Drive Backup</span>
+      <div className={`rounded-2xl border p-4 space-y-3 ${p.panelAlt}`}>
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="space-y-1 min-w-0">
+            <div className={`text-xs font-semibold flex items-center gap-2 ${p.heading}`}>
+              <CloudUpload size={15} className="shrink-0" />
+              <span>Off-site Google Drive Backup</span>
+            </div>
+            <p className={`text-[11px] leading-relaxed ${p.muted}`}>
+              Save a timestamped backup of {mainItems.length} main items{secretToken ? ` and ${secretItems.length} secret items` : ''} directly to a <strong>TechVanta Vault Backups</strong> folder in your Google Drive using your Google account sign-in (no extra API keys).
+            </p>
+            {lastDriveBackup && (
+              <a
+                href={lastDriveBackup.fileUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className={`inline-flex items-center gap-1 text-[11px] font-medium hover:underline pt-0.5 ${p.isLight ? 'text-blue-700' : 'text-blue-400'}`}
+              >
+                <span>Last Drive backup: {lastDriveBackup.fileName} ({formatBytes(lastDriveBackup.sizeBytes)})</span>
+                <ExternalLink size={11} />
+              </a>
+            )}
           </div>
-          <p className={`text-[11px] leading-relaxed ${p.muted}`}>
-            Save a timestamped backup of {mainItems.length} main items{secretToken ? ` and ${secretItems.length} secret items` : ''} directly to a <strong>TechVanta Vault Backups</strong> folder in your Google Drive using your Google account sign-in (no extra API keys).
-          </p>
-          {lastDriveBackup && (
-            <a
-              href={lastDriveBackup.fileUrl}
-              target="_blank"
-              rel="noopener noreferrer"
-              className={`inline-flex items-center gap-1 text-[11px] font-medium hover:underline pt-0.5 ${p.isLight ? 'text-blue-700' : 'text-blue-400'}`}
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <button
+              type="button"
+              disabled={loadingDriveBackups}
+              onClick={() => void handleLoadDriveBackups()}
+              className={`h-10 px-3.5 rounded-xl text-xs font-medium inline-flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50 ${p.secondaryBtn}`}
             >
-              <span>Last Drive backup: {lastDriveBackup.fileName} ({formatBytes(lastDriveBackup.sizeBytes)})</span>
-              <ExternalLink size={11} />
-            </a>
-          )}
+              {loadingDriveBackups ? <Loader2 size={13} className="animate-spin" /> : <RefreshCw size={13} />}
+              <span>View Drive Backups</span>
+            </button>
+            <button
+              type="button"
+              disabled={backingUpToDrive}
+              onClick={() => setConfirmDriveBackup(true)}
+              className={`h-10 px-4 rounded-xl text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50 ${p.primaryBtn}`}
+            >
+              {backingUpToDrive ? <Loader2 size={14} className="animate-spin" /> : <CloudUpload size={14} />}
+              <span>{backingUpToDrive ? 'Uploading...' : 'Back up to Google Drive'}</span>
+            </button>
+          </div>
         </div>
-        <button
-          type="button"
-          disabled={backingUpToDrive}
-          onClick={() => setConfirmDriveBackup(true)}
-          className={`h-10 px-4 rounded-xl text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50 shrink-0 ${p.secondaryBtn}`}
-        >
-          {backingUpToDrive ? <Loader2 size={14} className="animate-spin" /> : <CloudUpload size={14} />}
-          <span>{backingUpToDrive ? 'Uploading...' : 'Back up to Google Drive'}</span>
-        </button>
+        {driveBackups !== null && (
+          <div className={`rounded-xl border divide-y ${p.border} ${p.divider}`}>
+            {driveBackups.length === 0 ? (
+              <div className={`px-3.5 py-3 text-[11px] ${p.subtle}`}>
+                No saved backups in Google Drive yet. Click &ldquo;Back up to Google Drive&rdquo; to create your first off-site copy.
+              </div>
+            ) : (
+              driveBackups.slice(0, 8).map((entry) => (
+                <div key={entry.id} className="px-3.5 py-2.5 flex items-center justify-between gap-3 text-[11px]">
+                  <div className="min-w-0">
+                    <div className={`font-medium truncate ${p.heading}`}>{entry.name}</div>
+                    <div className={p.subtle}>{formatExactDate(entry.createdTime)} · {formatBytes(entry.size)}</div>
+                  </div>
+                  {entry.webViewLink && (
+                    <a
+                      href={entry.webViewLink}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className={`inline-flex items-center gap-1 font-medium shrink-0 hover:underline ${p.isLight ? 'text-blue-700' : 'text-blue-400'}`}
+                    >
+                      <span>Open</span>
+                      <ExternalLink size={11} />
+                    </a>
+                  )}
+                </div>
+              ))
+            )}
+          </div>
+        )}
       </div>
 
       {confirmDriveBackup && (
@@ -2339,6 +2425,24 @@ export const AdminVaultManager: React.FC<AdminVaultManagerProps> = ({ adminKey, 
         </div>
       )}
 
+      {storageMode === 'persistent_local' && (
+        <div className={`px-4 py-2.5 rounded-xl border text-xs flex flex-wrap items-center justify-between gap-2 ${p.warningBox}`}>
+          <div className="flex items-center gap-2 min-w-0">
+            <AlertCircle size={14} className="shrink-0" />
+            <span>
+              Running on local server disk fallback — Firebase cloud sync is currently blocked by missing IAM permissions (<span className="font-mono">PERMISSION_DENIED</span>). Local disk does not sync across redeploys.
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setTab('backups')}
+            className={`h-7 px-3 rounded-lg text-[11px] font-semibold cursor-pointer shrink-0 ${p.warningBtn}`}
+          >
+            Open Backups &amp; Drive
+          </button>
+        </div>
+      )}
+
       {notice && (
         <div
           className={`px-4 py-2.5 rounded-xl border text-xs flex items-center gap-2 ${
@@ -2390,6 +2494,7 @@ export const AdminVaultManager: React.FC<AdminVaultManagerProps> = ({ adminKey, 
             setDashboardRefreshTick((t) => t + 1);
           }}
           onOpenTrash={() => setTab('trash')}
+          onOpenBackups={() => setTab('backups')}
           onNotify={notify}
         />
       )}

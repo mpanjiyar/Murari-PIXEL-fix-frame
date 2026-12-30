@@ -2817,10 +2817,10 @@ export const PixelFixVault: React.FC<PixelFixVaultProps> = ({
                 </div>
               )}
               {storageMode === 'persistent_local' && (
-                <div className={`flex items-start gap-2.5 px-4 py-2.5 rounded-xl border text-xs ${p.infoBox}`}>
-                  <AlertCircle size={15} className={`shrink-0 mt-0.5 ${p.accentText}`} />
+                <div className={`flex items-start gap-2.5 px-4 py-2.5 rounded-xl border text-xs ${p.warningBox}`}>
+                  <AlertCircle size={15} className="shrink-0 mt-0.5" />
                   <span>
-                    Saved to local server storage with live multi-session sync. Cloud replication across redeploys activates once Firebase cloud permissions are enabled.
+                    Saved to local server disk fallback (not cloud storage). Firebase cloud access is currently blocked (<span className="font-mono">PERMISSION_DENIED</span>) — files on local disk may not survive serverless redeploys. Create a Google Drive backup from Admin &rarr; Backups &amp; Sync.
                   </span>
                 </div>
               )}
