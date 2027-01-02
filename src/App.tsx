@@ -179,6 +179,7 @@ const AdminGmailManager = lazyWithRetry(() => import('./components/AdminGmailMan
 const AdminAnalyticsChart = lazyWithRetry(() => import('./components/AdminAnalyticsChart'), 'AdminAnalyticsChart');
 const TypingSpeedTest = lazyWithRetry(() => import('./components/tools/TypingSpeedTest').then(m => ({ default: m.TypingSpeedTest })), 'TypingSpeedTest');
 const SmartCalculator = lazyWithRetry(() => import('./components/tools/SmartCalculator').then(m => ({ default: m.SmartCalculator })), 'SmartCalculator');
+const CommandPalette = lazyWithRetry(() => import('./components/CommandPalette').then(m => ({ default: m.CommandPalette })), 'CommandPalette');
 import { TypingTestTriggerButton, CalculatorTriggerButton } from './components/tools/ToolTriggerButtons';
 
 import { initAuth, googleSignIn, googleSignOut } from './lib/driveAuth';
@@ -639,8 +640,20 @@ export default function App() {
 
 
   const [isVaultOpen, setIsVaultOpen] = useState(false);
+  const [isCommandPaletteOpen, setIsCommandPaletteOpen] = useState(false);
   const [isReelsModalOpen, setIsReelsModalOpen] = useState(false);
   const [reelsModalInitialTab, setReelsModalInitialTab] = useState<'checkout' | 'categories' | 'included' | 'faq'>('checkout');
+
+  useEffect(() => {
+    const handleGlobalKey = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setIsCommandPaletteOpen((prev) => !prev);
+      }
+    };
+    window.addEventListener('keydown', handleGlobalKey);
+    return () => window.removeEventListener('keydown', handleGlobalKey);
+  }, []);
 
   // Full-Screen Vault Route Navigators
   const openVaultPage = useCallback(() => {
@@ -15806,7 +15819,32 @@ export default function App() {
           }}
         />
       )}
-
+      {isCommandPaletteOpen && (
+        <React.Suspense fallback={null}>
+          <CommandPalette
+            isOpen={isCommandPaletteOpen}
+            onClose={() => setIsCommandPaletteOpen(false)}
+            currentTheme={currentTheme}
+            onNavigateTab={(tab) => {
+              setActiveTab(tab as any);
+              setIsVaultOpen(false);
+              window.scrollTo({ top: 0, behavior: 'smooth' });
+            }}
+            onOpenVault={openVaultPage}
+            onOpenReelsPack={() => {
+              setReelsModalInitialTab('checkout');
+              setIsReelsModalOpen(true);
+            }}
+            onCycleTheme={() =>
+              setCurrentTheme((prev) => (prev === 'light' ? 'normal' : prev === 'normal' ? 'mono' : 'light'))
+            }
+            onOpenAdmin={() => {
+              setActiveTab('dashboard');
+              window.scrollTo({ top: 0, behavior: 'smooth' });
+            }}
+          />
+        </React.Suspense>
+      )}
     </div>
   );
 }

@@ -108,10 +108,21 @@ export function sha256Hex(data: Buffer | string): string {
 let cachedMasterKey: Buffer | null = null;
 let cachedMasterKeySource: "env" | "keyfile" | "ephemeral" = "ephemeral";
 
-export function getMasterKeyStatus(): { source: "env" | "keyfile" | "ephemeral"; active: boolean } {
+export function getMasterKeyStatus(): {
+  source: "env" | "keyfile" | "ephemeral";
+  active: boolean;
+  keyVersion: string;
+  keyFingerprint: string | null;
+} {
+  const active = cachedMasterKey !== null && cachedMasterKey.length === 32;
+  const keyFingerprint = active && cachedMasterKey
+    ? crypto.createHash("sha256").update(cachedMasterKey).digest("hex").slice(0, 12)
+    : null;
   return {
     source: cachedMasterKeySource,
-    active: cachedMasterKey !== null && cachedMasterKey.length === 32
+    active,
+    keyVersion: "TVENC1",
+    keyFingerprint
   };
 }
 

@@ -16,6 +16,7 @@ import {
   verifyPasswordScryptSync
 } from "./server/vaultCrypto.js";
 import { buildZipArchive } from "./server/vaultZip.js";
+import { scanUploadBuffer } from "./server/vaultUploadScanner.js";
 import {
   deleteCloudEncryptedBlob,
   fetchCloudScopeData,
@@ -112,6 +113,8 @@ export interface VaultAuditEvent {
   message: string;
   ipMasked: string;
   device: string;
+  prevHash?: string;
+  hash?: string;
 }
 
 export interface VaultSettings {
@@ -1061,6 +1064,58 @@ function loadAuditLogs(): VaultAuditEvent[] {
   return cachedAuditLogs;
 }
 
+function computeAuditEventHash(entry: Omit<VaultAuditEvent, "hash">): string {
+  const canonical = JSON.stringify({
+    id: entry.id,
+    timestamp: entry.timestamp,
+    event: entry.event,
+    scope: entry.scope,
+    status: entry.status,
+    message: entry.message,
+    ipMasked: entry.ipMasked,
+    device: entry.device,
+    prevHash: entry.prevHash || "GENESIS"
+  });
+  return sha256Hex(canonical);
+}
+
+function verifyAuditLogChain(logs: VaultAuditEvent[]): {
+  intact: boolean;
+  chainedCount: number;
+  legacyCount: number;
+  brokenAtId: string | null;
+} {
+  let chainedCount = 0;
+  let legacyCount = 0;
+  for (let i = 0; i < logs.length; i++) {
+    const cur = logs[i];
+    if (!cur.hash) {
+      legacyCount += 1;
+      continue;
+    }
+    chainedCount += 1;
+    const expected = computeAuditEventHash({
+      id: cur.id,
+      timestamp: cur.timestamp,
+      event: cur.event,
+      scope: cur.scope,
+      status: cur.status,
+      message: cur.message,
+      ipMasked: cur.ipMasked,
+      device: cur.device,
+      prevHash: cur.prevHash
+    });
+    if (cur.hash !== expected) {
+      return { intact: false, chainedCount, legacyCount, brokenAtId: cur.id };
+    }
+    const older = logs[i + 1];
+    if (older && older.hash && cur.prevHash !== older.hash) {
+      return { intact: false, chainedCount, legacyCount, brokenAtId: cur.id };
+    }
+  }
+  return { intact: true, chainedCount, legacyCount, brokenAtId: null };
+}
+
 function appendAuditLog(
   req: express.Request | null,
   event: string,
@@ -1070,7 +1125,8 @@ function appendAuditLog(
 ): void {
   try {
     const logs = loadAuditLogs();
-    const entry: VaultAuditEvent = {
+    const prevHash = logs[0]?.hash || "GENESIS";
+    const base: Omit<VaultAuditEvent, "hash"> = {
       id: `evt_${Date.now()}_${crypto.randomBytes(3).toString("hex")}`,
       timestamp: new Date().toISOString(),
       event,
@@ -1078,7 +1134,12 @@ function appendAuditLog(
       status,
       message,
       ipMasked: req ? maskIp(getClientIp(req)) : "System",
-      device: req ? summarizeDevice(req) : "Server"
+      device: req ? summarizeDevice(req) : "Server",
+      prevHash
+    };
+    const entry: VaultAuditEvent = {
+      ...base,
+      hash: computeAuditEventHash(base)
     };
     const next = [entry, ...logs].slice(0, MAX_AUDIT_LOG_ENTRIES);
     cachedAuditLogs = next;
@@ -4467,10 +4528,21 @@ export function registerVaultRoutes(app: express.Application) {
       const rawExt = path.extname(safeOriginalRaw).toLowerCase().replace(".", "");
       if (BLOCKED_DANGEROUS_EXTENSIONS.has(rawExt)) {
         const msg = `Files with .${rawExt} extension are blocked for security. Compress inside a .zip archive instead.`;
+        appendAuditLog(req, "upload_blocked", scope, "warning", `Blocked upload extension .${rawExt} for ${auditName(safeOriginalRaw)}.`);
         return {
           status: 400,
           isError: true,
           body: { success: false, ok: false, code: "FILE_TYPE_BLOCKED", error: msg, message: msg, retryable: false }
+        };
+      }
+      const scanResult = scanUploadBuffer(safeOriginalRaw, fileBuffer);
+      if (!scanResult.safe) {
+        const msg = scanResult.reason || "Upload blocked by security scanner.";
+        appendAuditLog(req, "upload_blocked", scope, "warning", `Security scan rejected ${auditName(safeOriginalRaw)} (${scanResult.code || "BLOCKED"}).`);
+        return {
+          status: 400,
+          isError: true,
+          body: { success: false, ok: false, code: scanResult.code || "UPLOAD_BLOCKED", error: msg, message: msg, retryable: false }
         };
       }
       const ext = /^[a-z0-9]{1,10}$/.test(rawExt) ? rawExt : "bin";
@@ -5369,11 +5441,14 @@ export function registerVaultRoutes(app: express.Application) {
             encryptionAlgorithm: "AES-256-GCM",
             passwordHashAlgorithm: "scrypt",
             keySource: keyStatus.source === "env" ? "Environment Variable" : keyStatus.source === "keyfile" ? "Server Keyfile" : "Session Key",
+            keyVersion: keyStatus.keyVersion,
+            keyFingerprint: keyStatus.keyFingerprint,
             failedAuthCount,
             failedOpsCount,
             activeLockouts:
               Array.from(authRateLimitMap.values()).filter((r) => r.lockedUntil > now).length +
-              Array.from(secretAuthRateLimitMap.values()).filter((r) => r.lockedUntil > now).length
+              Array.from(secretAuthRateLimitMap.values()).filter((r) => r.lockedUntil > now).length,
+            auditIntegrity: verifyAuditLogChain(logs)
           },
           permissions: {
             allowViewerDownloads: perms.allowViewerDownloads,
@@ -5869,8 +5944,8 @@ export function registerVaultRoutes(app: express.Application) {
         return sendVaultError(
           res,
           401,
-          "INVALID_PRIVATE_PASSWORD",
-          "Incorrect Secret Vault password. Please check your credentials and try again."
+          "INVALID_CREDENTIALS",
+          "Incorrect password. Please check your credentials and try again."
         );
       }
 

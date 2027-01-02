@@ -11,6 +11,12 @@ import crypto from "crypto";
 import { registerVaultRoutes } from "./src/serverVault";
 import { reelsRouter } from "./src/server/reelsRouter";
 import { bookingRouter } from "./src/server/bookingRouter";
+import {
+  brotliCompressionMiddleware,
+  createSlidingWindowLimiter,
+  registerHealthRoute,
+  requestObservabilityAndHeaders
+} from "./src/server/securityAndReliability";
 
 dotenv.config();
 
@@ -28,17 +34,34 @@ app.set("trust proxy", 1);
 app.set("etag", false);
 const PORT = process.env.PORT ? parseInt(process.env.PORT, 10) : 3000;
 
-// Request logging middleware for API requests
-app.use((req, res, next) => {
-  if (req.url.startsWith('/api')) {
-    const startTime = Date.now();
-    res.on('finish', () => {
-      const elapsed = Date.now() - startTime;
-      console.log(`[API] ${req.method} ${req.url} -> ${res.statusCode} (${elapsed}ms)`);
-    });
-  }
-  next();
-});
+// Structured JSON API logging, rolling p50/p95/p99 latency + SLO tracking, request ID, and security headers
+app.use(requestObservabilityAndHeaders);
+
+// Brotli compression for text/JSON/JS/CSS when supported (skips images & SSE streams)
+app.use(brotliCompressionMiddleware);
+
+// Baseline sliding-window rate limits to protect proxy and mutation routes
+app.use(
+  "/api/image-proxy",
+  createSlidingWindowLimiter({ name: "image-proxy", windowMs: 60_000, maxRequests: 120 })
+);
+app.use(
+  "/api",
+  createSlidingWindowLimiter({
+    name: "api-write",
+    windowMs: 60_000,
+    maxRequests: 240,
+    skip: (req) =>
+      req.method === "GET" ||
+      req.method === "HEAD" ||
+      req.path === "/vault/session/ping" ||
+      req.path === "/vault/events" ||
+      req.path === "/vault/private-folder/events"
+  })
+);
+
+// Expose read-only health, p50/p95 latency, and SLO error-budget endpoint
+registerHealthRoute(app);
 
 // Compress text/JSON/JS/CSS responses while skipping binary images & SSE streams
 app.use(compression({

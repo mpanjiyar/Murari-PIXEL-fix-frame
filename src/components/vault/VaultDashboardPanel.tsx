@@ -1082,6 +1082,27 @@ export const VaultDashboardPanel: React.FC<VaultDashboardPanelProps> = ({
             <div className="flex items-center gap-2 flex-wrap">
               <Activity size={15} className={p.accentText} />
               <h3 className={`text-sm font-semibold ${p.heading}`}>Security & Activity Logs</h3>
+              {overview.security.auditIntegrity && (
+                <span
+                  className={`text-[10px] font-medium inline-flex items-center gap-1 ${
+                    overview.security.auditIntegrity.intact
+                      ? p.isLight ? 'text-emerald-700' : 'text-emerald-400'
+                      : p.isLight ? 'text-rose-700' : 'text-rose-400'
+                  }`}
+                  title={
+                    overview.security.auditIntegrity.intact
+                      ? `${overview.security.auditIntegrity.chainedCount} hash-chained event(s) verified intact`
+                      : `Audit chain mismatch at event ${overview.security.auditIntegrity.brokenAtId || 'unknown'}`
+                  }
+                >
+                  {overview.security.auditIntegrity.intact ? <ShieldCheck size={11} /> : <ShieldAlert size={11} />}
+                  <span>
+                    {overview.security.auditIntegrity.intact
+                      ? 'Chain verified'
+                      : 'Chain mismatch'}
+                  </span>
+                </span>
+              )}
               <div className={`flex items-center gap-1 p-0.5 rounded-lg border ml-0 sm:ml-2 ${p.border} ${p.subtleSurface}`}>
                 <button
                   type="button"

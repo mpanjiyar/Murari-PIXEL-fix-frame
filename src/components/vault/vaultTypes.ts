@@ -194,9 +194,17 @@ export interface VaultAdminOverview {
     encryptionAlgorithm: string;
     passwordHashAlgorithm: string;
     keySource: string;
+    keyVersion?: string;
+    keyFingerprint?: string | null;
     failedAuthCount: number;
     failedOpsCount?: number;
     activeLockouts: number;
+    auditIntegrity?: {
+      intact: boolean;
+      chainedCount: number;
+      legacyCount: number;
+      brokenAtId: string | null;
+    };
   };
   permissions?: VaultPermissionsSummary;
   sync?: {
